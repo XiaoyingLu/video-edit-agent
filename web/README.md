@@ -1,6 +1,6 @@
 # Frame web editor
 
-The React + TypeScript frontend for the local-first Video Edit Agent. The Create screen creates a real project folder through the local API and uploads selected source videos into that project's `source/` directory. The Storyboard screen can now run the existing scene-understanding pipeline and display extracted representative frames. Timeline editing and rendering are still prototype-only.
+The React + TypeScript frontend for the local-first Video Edit Agent. The Create screen creates a real project folder through the local API and uploads selected source videos into that project's `source/` directory. The Storyboard screen runs the existing scene-understanding pipeline and displays extracted representative frames. The Edit screen persists trim, split, and inclusion decisions. Export compiles the selected clips into an approved timeline and invokes the verified FFmpeg shot renderer to create a downloadable MP4.
 
 ## Run with Docker Compose
 
@@ -12,7 +12,7 @@ docker compose up --build web-api web
 
 Open http://localhost:5173. The API is also available at http://localhost:8000/api/health.
 
-Projects and uploaded source files are stored under `./projects/<project-id>/` on the host, because the repository is mounted at `/workspace` inside the API container. The API never overwrites an existing uploaded filename; it adds a short suffix when needed. Analysis artifacts and representative frames are stored inside each project's `.video-agent/` directory; source videos are never modified.
+Projects and uploaded source files are stored under `./projects/<project-id>/` on the host, because the repository is mounted at `/workspace` inside the API container. The API never overwrites an existing uploaded filename; it adds a short suffix when needed. Multi-file uploads are staged as a batch and committed only after every file passes validation and size checks; a failed batch leaves no partial source files or project-media entries. Analysis artifacts and representative frames are stored inside each project's `.video-agent/` directory; source videos are never modified.
 
 The API starts Ollama automatically through Compose. Before the first analysis, pull the configured vision model into the Ollama volume:
 
@@ -20,7 +20,7 @@ The API starts Ollama automatically through Compose. Before the first analysis, 
 docker compose exec ollama ollama pull qwen2.5vl:3b
 ```
 
-Create a project and upload your footage. Use **All projects** in the left sidebar to reopen an existing project; completed storyboards and saved edit decisions are restored from that project folder. Analysis starts automatically as soon as the upload completes; the storyboard shows progress and refreshes with detected scenes when processing finishes. If analysis fails, you can retry from the Storyboard screen. The first run can take several minutes depending on video length and hardware. Compatible frame observations are checkpointed so interrupted runs can resume. In the Edit screen, save your trim, split, and inclusion decisions before leaving the project; these decisions are restored when you reopen it. Rendering/export is not connected yet.
+Create a project and upload your footage. Use **All projects** in the left sidebar to reopen an existing project; completed storyboards and saved edit decisions are restored from that project folder. Analysis starts automatically as soon as the upload completes; the storyboard shows progress and refreshes with detected scenes when processing finishes. If analysis fails, you can retry from the Storyboard screen. The first run can take several minutes depending on video length and hardware. Compatible frame observations are checkpointed so interrupted runs can resume. In the Edit screen, save your trim, split, and inclusion decisions before leaving the project; these decisions are restored when you reopen it. In Export, choose an aspect ratio and resolution, then render the included clips into a new MP4 under the project's `exports/` directory. The API returns that file as a download; original source videos remain unchanged.
 
 To stop the services, press Ctrl+C or run `docker compose down`.
 
