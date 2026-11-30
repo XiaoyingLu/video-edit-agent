@@ -224,7 +224,6 @@ def test_export_project_requires_at_least_one_included_clip(tmp_path, monkeypatc
     assert "at least one scene" in response.json()["detail"]
 
 
-
 def test_upload_media_commits_duplicate_filenames_as_distinct_files(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -278,9 +277,7 @@ def test_upload_media_rolls_back_batch_when_later_file_exceeds_limit(
     assert not list(tmp_path.glob(f".{project['id']}-upload-*"))
 
 
-def test_upload_media_never_overwrites_existing_source_file(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_upload_media_never_overwrites_existing_source_file(tmp_path: Path, monkeypatch) -> None:
     from fastapi.testclient import TestClient
 
     monkeypatch.setattr(web_api, "PROJECTS_DIR", tmp_path)
@@ -299,6 +296,7 @@ def test_upload_media_never_overwrites_existing_source_file(
     assert uploaded["name"] != "clip.mp4"
     assert existing.read_bytes() == b"existing-video"
     assert Path(uploaded["path"]).read_bytes() == b"new-video"
+
 
 def test_get_project_media_serves_uploaded_video(tmp_path: Path, monkeypatch) -> None:
     from fastapi.testclient import TestClient
