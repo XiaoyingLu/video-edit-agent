@@ -224,6 +224,105 @@ def test_export_project_requires_at_least_one_included_clip(tmp_path, monkeypatc
     assert "at least one scene" in response.json()["detail"]
 
 
+def test_upload_media_commits_duplicate_filenames_as_distinct_files(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(web_api, "PROJECTS_DIR", tmp_path)
+    project = web_api.create_project(web_api.ProjectCreate(name="Upload project"))
+
+    response = TestClient(web_api.app).post(
+        f"/api/projects/{project['id']}/media",
+        files=[
+            ("files", ("clip.mp4", b"first-video", "video/mp4")),
+            ("files", ("clip.mp4", b"second-video", "video/mp4")),
+        ],
+    )
+
+    assert response.status_code == 201
+    media = response.json()["media"]
+    assert len(media) == 2
+    assert len({item["name"] for item in media}) == 2
+    assert media[0]["name"] == "clip.mp4"
+    assert media[1]["name"].startswith("clip-")
+    assert {Path(item["path"]).read_bytes() for item in media} == {
+        b"first-video",
+        b"second-video",
+    }
+
+
+def test_upload_media_rolls_back_batch_when_later_file_exceeds_limit(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(web_api, "PROJECTS_DIR", tmp_path)
+    monkeypatch.setattr(web_api, "MAX_UPLOAD_BYTES", 4)
+    project = web_api.create_project(web_api.ProjectCreate(name="Upload project"))
+
+    response = TestClient(web_api.app).post(
+        f"/api/projects/{project['id']}/media",
+        files=[
+            ("files", ("valid.mp4", b"1234", "video/mp4")),
+            ("files", ("too-large.mov", b"12345", "video/quicktime")),
+        ],
+    )
+
+    assert response.status_code == 413
+    assert "upload limit" in response.json()["detail"]
+    saved_project = web_api.get_project(project["id"])
+    assert saved_project["media"] == []
+    assert list((tmp_path / project["id"] / "source").iterdir()) == []
+    assert not list(tmp_path.glob(f".{project['id']}-upload-*"))
+
+
+def test_upload_media_rolls_back_promoted_files_when_project_write_fails(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(web_api, "PROJECTS_DIR", tmp_path)
+    project = web_api.create_project(web_api.ProjectCreate(name="Upload project"))
+    original_write = web_api._write_project
+
+    def fail_media_write(folder: Path, payload: dict) -> None:
+        if payload["media"]:
+            raise OSError("simulated project metadata write failure")
+        original_write(folder, payload)
+
+    monkeypatch.setattr(web_api, "_write_project", fail_media_write)
+    response = TestClient(web_api.app, raise_server_exceptions=False).post(
+        f"/api/projects/{project['id']}/media",
+        files=[("files", ("clip.mp4", b"video-content", "video/mp4"))],
+    )
+
+    assert response.status_code == 500
+    assert web_api.get_project(project["id"])["media"] == []
+    assert list((tmp_path / project["id"] / "source").iterdir()) == []
+
+
+def test_upload_media_never_overwrites_existing_source_file(tmp_path: Path, monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(web_api, "PROJECTS_DIR", tmp_path)
+    project = web_api.create_project(web_api.ProjectCreate(name="Upload project"))
+    source_dir = tmp_path / project["id"] / "source"
+    existing = source_dir / "clip.mp4"
+    existing.write_bytes(b"existing-video")
+
+    response = TestClient(web_api.app).post(
+        f"/api/projects/{project['id']}/media",
+        files=[("files", ("clip.mp4", b"new-video", "video/mp4"))],
+    )
+
+    assert response.status_code == 201
+    uploaded = response.json()["media"][0]
+    assert uploaded["name"] != "clip.mp4"
+    assert existing.read_bytes() == b"existing-video"
+    assert Path(uploaded["path"]).read_bytes() == b"new-video"
+
+
 def test_get_project_media_serves_uploaded_video(tmp_path: Path, monkeypatch) -> None:
     from fastapi.testclient import TestClient
 
