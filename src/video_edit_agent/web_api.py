@@ -253,6 +253,7 @@ async def upload_media(
 
     return project
 
+
 @app.get("/api/projects/{project_id}")
 def get_project(project_id: str) -> dict:
     return _read_project(_project_path(project_id))
