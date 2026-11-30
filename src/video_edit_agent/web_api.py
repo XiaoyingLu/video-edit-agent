@@ -210,13 +210,29 @@ async def upload_media(
                         output.write(chunk)
                 staged_files.append((staged_file, destination, original_name, size))
 
-            for staged_file, destination, _, _ in staged_files:
-                staged_file.replace(destination)
+            committed_files = []
+            for staged_file, destination, original_name, size in staged_files:
+                while True:
+                    try:
+                        # Hard-link promotion is atomic and fails rather than
+                        # overwriting a filename created by a concurrent upload.
+                        os.link(staged_file, destination)
+                        break
+                    except FileExistsError:
+                        stem = Path(original_name).stem
+                        extension = Path(original_name).suffix.lower()
+                        candidate = source_dir / f"{stem}-{uuid.uuid4().hex[:8]}{extension}"
+                        if candidate.name in reserved_names:
+                            continue
+                        destination = candidate
+                        reserved_names.add(destination.name)
                 promoted.append(destination)
+                staged_file.unlink()
+                committed_files.append((destination, size))
 
             saved = [
                 {"name": destination.name, "size_bytes": size, "path": str(destination)}
-                for _, destination, _, size in staged_files
+                for destination, size in committed_files
             ]
             project["media"].extend(saved)
             project["analysis_status"] = "not_started"
