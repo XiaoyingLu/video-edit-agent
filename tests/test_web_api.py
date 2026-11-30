@@ -277,7 +277,6 @@ def test_upload_media_rolls_back_batch_when_later_file_exceeds_limit(
     assert not list(tmp_path.glob(f".{project['id']}-upload-*"))
 
 
-
 def test_upload_media_rolls_back_promoted_files_when_project_write_fails(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -301,6 +300,7 @@ def test_upload_media_rolls_back_promoted_files_when_project_write_fails(
     assert response.status_code == 500
     assert web_api.get_project(project["id"])["media"] == []
     assert list((tmp_path / project["id"] / "source").iterdir()) == []
+
 
 def test_upload_media_never_overwrites_existing_source_file(tmp_path: Path, monkeypatch) -> None:
     from fastapi.testclient import TestClient
