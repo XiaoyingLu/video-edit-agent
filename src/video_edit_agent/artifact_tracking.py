@@ -81,6 +81,8 @@ def _source_snapshot(
     root: Path,
     previous: dict[str, Any] | None = None,
     excluded_paths: set[Path] | None = None,
+    *,
+    force_hash: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """Fingerprint source videos while excluding generated artifacts."""
     previous = previous or {}
@@ -99,7 +101,11 @@ def _source_snapshot(
         unchanged_stat = old.get("size") == stat.st_size and old.get("mtime_ns") == stat.st_mtime_ns
         quick_digest = _quick_sha256(source)
         same_content_sample = unchanged_stat and quick_digest == old.get("quick_sha256")
-        digest = old.get("sha256") if same_content_sample else _sha256(source)
+        digest = (
+            _sha256(source)
+            if force_hash or not same_content_sample
+            else old.get("sha256")
+        )
         snapshot[key] = {
             "size": stat.st_size,
             "mtime_ns": stat.st_mtime_ns,
@@ -173,9 +179,16 @@ def validate_artifact(
     artifact_path: Path,
     *,
     expected_config: dict[str, Any] | None = None,
+    verify_source_content: bool = False,
     _visited: set[str] | None = None,
 ) -> bool:
-    """Validate a tracked artifact recursively; return False for legacy untracked files."""
+    """Validate a tracked artifact recursively; return False for legacy untracked files.
+
+    verify_source_content bypasses the sampled-hash fast path and computes a
+    complete SHA-256 digest for every source video. This is more expensive but
+    detects changes outside the sampled blocks, even when size and mtime are
+    preserved.
+    """
     root = folder.expanduser().resolve()
     artifact = artifact_path.expanduser().resolve()
     manifest = _load_manifest(root)
@@ -209,7 +222,12 @@ def validate_artifact(
             Path(item) if Path(item).is_absolute() else root / item
             for item in manifest["artifacts"]
         }
-        current_sources = _source_snapshot(root, record.get("sources"), excluded_paths)
+        current_sources = _source_snapshot(
+            root,
+            record.get("sources"),
+            excluded_paths,
+            force_hash=verify_source_content,
+        )
         expected_sources = record.get("sources") or {}
         if set(current_sources) != set(expected_sources):
             raise StaleArtifactError(
@@ -236,7 +254,12 @@ def validate_artifact(
                     f"Dependency '{dependency}' required by '{key}' is missing; "
                     "rerun the upstream stage."
                 )
-            validate_artifact(root, dependency_path, _visited=visited)
+            validate_artifact(
+                root,
+                dependency_path,
+                verify_source_content=verify_source_content,
+                _visited=visited,
+            )
             actual_hash = _sha256(dependency_path)
             expected_hash = record.get("dependency_hashes", {}).get(dependency)
             if expected_hash and actual_hash != expected_hash:
@@ -258,8 +281,12 @@ def validate_artifact(
     return True
 
 
-def validate_all_artifacts(folder: Path) -> list[str]:
-    """Return tracked artifacts that fail validation, without stopping at the first."""
+def validate_all_artifacts(
+    folder: Path,
+    *,
+    verify_source_content: bool = False,
+) -> list[str]:
+    """Return stale artifacts, optionally using full source-file hashes."""
     root = folder.expanduser().resolve()
     manifest = _load_manifest(root)
     stale: list[str] = []
@@ -268,7 +295,11 @@ def validate_all_artifacts(folder: Path) -> list[str]:
         if not path.is_absolute():
             path = root / path
         try:
-            validate_artifact(root, path)
+            validate_artifact(
+                root,
+                path,
+                verify_source_content=verify_source_content,
+            )
         except StaleArtifactError as exc:
             stale.append(f"{key}: {exc}")
     return stale
