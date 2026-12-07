@@ -126,3 +126,37 @@ def test_downstream_selection_rejects_stale_source_artifacts(tmp_path):
 
     with pytest.raises(StaleArtifactError, match="Source video"):
         build_draft_selection(tmp_path)
+
+
+def test_full_source_hash_detects_unsampled_change_with_preserved_stat(tmp_path):
+    source = _write(tmp_path / "trip.mp4", "a" * (10 * 1024 * 1024))
+    artifact = _write(tmp_path / ".video-agent" / "understanding.json", '{"ok": true}')
+    register_artifact(tmp_path, artifact)
+    original_stat = source.stat()
+
+    content = bytearray(source.read_bytes())
+    content[7 * 1024 * 1024] = ord("b")
+    source.write_bytes(content)
+    os.utime(source, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+
+    # The sampled fast path cannot see this byte, but strict verification must.
+    assert validate_artifact(tmp_path, artifact) is True
+    with pytest.raises(StaleArtifactError, match="Source video"):
+        validate_artifact(tmp_path, artifact, verify_source_content=True)
+
+
+def test_validate_all_artifacts_can_request_full_source_hashes(tmp_path):
+    source = _write(tmp_path / "trip.mp4", "a" * (10 * 1024 * 1024))
+    artifact = _write(tmp_path / ".video-agent" / "understanding.json", '{"ok": true}')
+    register_artifact(tmp_path, artifact)
+    original_stat = source.stat()
+
+    content = bytearray(source.read_bytes())
+    content[7 * 1024 * 1024] = ord("b")
+    source.write_bytes(content)
+    os.utime(source, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+
+    assert validate_all_artifacts(tmp_path) == []
+    stale = validate_all_artifacts(tmp_path, verify_source_content=True)
+    assert len(stale) == 1
+    assert "Source video" in stale[0]
