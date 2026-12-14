@@ -101,11 +101,7 @@ def _source_snapshot(
         unchanged_stat = old.get("size") == stat.st_size and old.get("mtime_ns") == stat.st_mtime_ns
         quick_digest = _quick_sha256(source)
         same_content_sample = unchanged_stat and quick_digest == old.get("quick_sha256")
-        digest = (
-            _sha256(source)
-            if force_hash or not same_content_sample
-            else old.get("sha256")
-        )
+        digest = _sha256(source) if force_hash or not same_content_sample else old.get("sha256")
         snapshot[key] = {
             "size": stat.st_size,
             "mtime_ns": stat.st_mtime_ns,
