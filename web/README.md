@@ -34,8 +34,11 @@ npm run dev
 
 When running outside Compose, configure Vite's `/api` proxy to point at the API host reachable from your machine.
 
-## Build
+## Test and build
 
 ```bash
+npm test
 npm run build
 ```
+
+CI runs both on every pull request.

@@ -46,6 +46,27 @@ jobs:
           path: coverage-${{ matrix.python-version }}.xml
           if-no-files-found: ignore
 
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Audit dependencies
+        run: npm audit
+      - name: Test
+        run: npm test
+      - name: Type check and build
+        run: npm run build
+
   docker-build:
     runs-on: ubuntu-latest
     steps:
