@@ -1,0 +1,29 @@
+# Video Edit Agent
+
+A local-first editor that turns personal footage into a reviewed, rendered film.
+
+## Language
+
+**Scene**:
+A continuous stretch of source footage found by scene detection. One Scene can supply several Clips.
+_Avoid_: Shot, story scene
+
+**Story beat**:
+A planned part of the story, such as the opening or the ending, made up of one or more Shots.
+_Avoid_: Scene, planned scene
+
+**Shot**:
+A planned moment in the storyboard that needs footage. A Clip fills it.
+_Avoid_: Clip, scene
+
+**Clip**:
+A trimmed piece of a Scene placed in the edit, with its own in and out points and position.
+_Avoid_: Shot, scene, segment
+
+**Transition**:
+How a Clip enters from the Clip before it. It belongs to the incoming Clip and overlaps the two, so it shortens the film.
+_Avoid_: Effect
+
+**Cut**:
+An instant change from one Clip to the next, with no overlap. The first Clip in the film always enters with a Cut.
+_Avoid_: Hard cut, no transition
