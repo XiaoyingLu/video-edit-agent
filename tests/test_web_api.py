@@ -165,7 +165,15 @@ def test_export_project_renders_included_clips_and_returns_mp4(tmp_path, monkeyp
         encoding="utf-8",
     )
 
-    def fake_render(folder, *, timeline_path, output_path, output_aspect_ratio, output_resolution):
+    def fake_render(
+        folder,
+        *,
+        timeline_path,
+        output_path,
+        output_aspect_ratio,
+        output_resolution,
+        output_frame_rate,
+    ):
         from video_edit_agent.editing.timeline_schemas import ProjectDraftTimeline
 
         timeline = ProjectDraftTimeline.model_validate_json(timeline_path.read_text())
@@ -174,6 +182,7 @@ def test_export_project_renders_included_clips_and_returns_mp4(tmp_path, monkeyp
         assert timeline.aspect_ratio == "9:16"
         assert output_aspect_ratio == "9:16"
         assert output_resolution == "720p"
+        assert output_frame_rate == 24
         output_path.write_bytes(b"rendered-mp4")
 
     monkeypatch.setattr(web_api, "render_approved_shot_timeline", fake_render)
@@ -182,6 +191,7 @@ def test_export_project_renders_included_clips_and_returns_mp4(tmp_path, monkeyp
         json={
             "aspect_ratio": "9:16",
             "resolution": "720p",
+            "frame_rate": 24,
             "clips": [
                 {
                     "clip_id": "clip-1",

@@ -101,6 +101,7 @@ class ExportRequest(BaseModel):
     clips: list[EditDecision] = Field(max_length=2000)
     aspect_ratio: Literal["16:9", "9:16", "1:1"] = "16:9"
     resolution: Literal["720p", "1080p", "4k"] = "1080p"
+    frame_rate: Literal[24, 30, 60] = 30
 
 
 class ProjectCreate(BaseModel):
@@ -512,6 +513,7 @@ def export_project(project_id: str, request: ExportRequest) -> FileResponse:
             output_path=output_path,
             output_aspect_ratio=request.aspect_ratio,
             output_resolution=request.resolution,
+            output_frame_rate=request.frame_rate,
         )
     except (FileNotFoundError, FileExistsError, ValueError, RenderError) as exc:
         output_path.unlink(missing_ok=True)

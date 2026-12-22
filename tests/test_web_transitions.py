@@ -1,6 +1,7 @@
 import json
 import shutil
 import subprocess
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -87,37 +88,58 @@ def test_export_plans_transitions_between_included_clips(tmp_path, monkeypatch) 
     ]
 
 
-def test_export_renders_every_transition_with_real_ffmpeg(tmp_path, monkeypatch) -> None:
-    ffmpeg, ffprobe = shutil.which("ffmpeg"), shutil.which("ffprobe")
-    if ffmpeg is None or ffprobe is None:
+def _footage(path: Path) -> None:
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None or shutil.which("ffprobe") is None:
         pytest.skip("FFmpeg and ffprobe are required for the export integration test")
-    client, url, path = _project(tmp_path, monkeypatch)
-    source = path / "source" / "clip.mp4"
     subprocess.run(
         [ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=30:duration=12"]
         + ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=12"]
-        + ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(source)],
+        + ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"]
+        + [str(path / "source" / "clip.mp4")],
         check=True,
     )
-    names = ["Cut", "Cross dissolve", "Cut", "Fade through black", "Wipe", "Slide"]
-    clips = [_clip(index, name) for index, name in enumerate(names)]
 
-    response = client.post(url + "/export", json={"clips": clips, "resolution": "720p"})
 
+def _export(client: TestClient, url: str, film: Path, **request) -> dict[str, dict]:
+    """Export a film and return its probed streams by type."""
+    response = client.post(url + "/export", json={"resolution": "720p", **request})
     assert response.status_code == 200, response.text
-    film = tmp_path / "film.mp4"
     film.write_bytes(response.content)
     probe = subprocess.run(
-        [ffprobe, "-v", "error", "-show_entries", "stream=codec_type,duration", "-of", "json"]
-        + [str(film)],
+        ["ffprobe", "-v", "error", "-of", "json", "-show_entries"]
+        + ["stream=codec_type,duration,avg_frame_rate", str(film)],
         check=True,
         capture_output=True,
         text=True,
     )
-    durations = {
-        stream["codec_type"]: float(stream["duration"])
-        for stream in json.loads(probe.stdout)["streams"]
-    }
+    return {stream["codec_type"]: stream for stream in json.loads(probe.stdout)["streams"]}
+
+
+def test_export_renders_every_transition_with_real_ffmpeg(tmp_path, monkeypatch) -> None:
+    client, url, path = _project(tmp_path, monkeypatch)
+    _footage(path)
+    names = ["Cut", "Cross dissolve", "Cut", "Fade through black", "Wipe", "Slide"]
+    clips = [_clip(index, name) for index, name in enumerate(names)]
+
+    streams = _export(client, url, tmp_path / "film.mp4", clips=clips, frame_rate=24)
+
     # Six 2-second clips, less four overlaps of 0.5 seconds.
-    assert durations["video"] == pytest.approx(10, abs=0.15)
-    assert durations["audio"] == pytest.approx(10, abs=0.15)
+    assert float(streams["video"]["duration"]) == pytest.approx(10, abs=0.15)
+    assert float(streams["audio"]["duration"]) == pytest.approx(10, abs=0.15)
+
+
+def test_export_uses_the_chosen_frame_rate_with_real_ffmpeg(tmp_path, monkeypatch) -> None:
+    client, url, path = _project(tmp_path, monkeypatch)
+    _footage(path)
+    clips = [_clip(0, "Cut"), _clip(1, "Cross dissolve")]
+
+    # The same film each time, so a cached render at another rate must not be reused.
+    for frame_rate in (24, 30, 60):
+        film = tmp_path / f"film-{frame_rate}.mp4"
+        video = _export(client, url, film, clips=clips, frame_rate=frame_rate)["video"]
+        assert Fraction(video["avg_frame_rate"]) == pytest.approx(frame_rate, abs=0.01)
+        assert float(video["duration"]) == pytest.approx(3.5, abs=0.1)
+
+    rejected = client.post(url + "/export", json={"clips": clips, "frame_rate": 25})
+    assert rejected.status_code == 422
