@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import tempfile
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -157,7 +158,7 @@ async def upload_media(
 
     prepared = []
     for upload in files:
-        original_name = Path(upload.filename or "").name
+        original_name = Path((upload.filename or "").replace("\\", "/")).name
         extension = Path(original_name).suffix.lower()
         if not original_name or extension not in VIDEO_EXTENSIONS:
             for pending in files:
@@ -168,37 +169,88 @@ async def upload_media(
             )
         prepared.append((upload, original_name, extension))
 
-    saved = []
+    source_dir = path / "source"
+    source_dir.mkdir(parents=True, exist_ok=True)
+    reserved_names: set[str] = set()
+    destinations = []
     for upload, original_name, extension in prepared:
-        destination = path / "source" / original_name
-        if destination.exists():
+        destination = source_dir / original_name
+        if destination.exists() or destination.name in reserved_names:
             stem = Path(original_name).stem
-            destination = path / "source" / f"{stem}-{uuid.uuid4().hex[:8]}{extension}"
-        size = 0
-        try:
-            with destination.open("xb") as output:
-                while chunk := await upload.read(CHUNK_SIZE):
-                    size += len(chunk)
-                    if size > MAX_UPLOAD_BYTES:
-                        raise HTTPException(
-                            status_code=413,
-                            detail=f"{original_name} exceeds the 20 GB upload limit",
-                        )
-                    output.write(chunk)
-        except Exception:
-            destination.unlink(missing_ok=True)
-            raise
-        finally:
-            await upload.close()
-        saved.append({"name": destination.name, "size_bytes": size, "path": str(destination)})
+            while True:
+                candidate = source_dir / f"{stem}-{uuid.uuid4().hex[:8]}{extension}"
+                if not candidate.exists() and candidate.name not in reserved_names:
+                    destination = candidate
+                    break
+        reserved_names.add(destination.name)
+        destinations.append((upload, original_name, destination))
 
-    project["media"].extend(saved)
-    project["analysis_status"] = "not_started"
-    project["analysis_progress"] = {}
-    (path / ".video-agent" / "understanding.json").unlink(missing_ok=True)
-    (path / ".video-agent" / "understanding-checkpoint.json").unlink(missing_ok=True)
-    project["updated_at"] = datetime.now(UTC).isoformat()
-    _write_project(path, project)
+    promoted: list[Path] = []
+    try:
+        # Stage the complete batch outside the project folder so analysis cannot
+        # discover partially uploaded media. Promote files only after every
+        # upload has passed validation and its size limit.
+        with tempfile.TemporaryDirectory(
+            prefix=f".{project_id}-upload-",
+            dir=PROJECTS_DIR,
+        ) as staging_directory:
+            staging_path = Path(staging_directory)
+            staged_files = []
+            for index, (upload, original_name, destination) in enumerate(destinations):
+                staged_file = staging_path / f"{index:04d}.upload"
+                size = 0
+                with staged_file.open("xb") as output:
+                    while chunk := await upload.read(CHUNK_SIZE):
+                        size += len(chunk)
+                        if size > MAX_UPLOAD_BYTES:
+                            raise HTTPException(
+                                status_code=413,
+                                detail=f"{original_name} exceeds the 20 GB upload limit",
+                            )
+                        output.write(chunk)
+                staged_files.append((staged_file, destination, original_name, size))
+
+            committed_files = []
+            for staged_file, destination, original_name, size in staged_files:
+                while True:
+                    try:
+                        # Hard-link promotion is atomic and fails rather than
+                        # overwriting a filename created by a concurrent upload.
+                        os.link(staged_file, destination)
+                        break
+                    except FileExistsError:
+                        stem = Path(original_name).stem
+                        extension = Path(original_name).suffix.lower()
+                        candidate = source_dir / f"{stem}-{uuid.uuid4().hex[:8]}{extension}"
+                        if candidate.name in reserved_names:
+                            continue
+                        destination = candidate
+                        reserved_names.add(destination.name)
+                promoted.append(destination)
+                staged_file.unlink()
+                committed_files.append((destination, size))
+
+            saved = [
+                {"name": destination.name, "size_bytes": size, "path": str(destination)}
+                for destination, size in committed_files
+            ]
+            project["media"].extend(saved)
+            project["analysis_status"] = "not_started"
+            project["analysis_progress"] = {}
+            (path / ".video-agent" / "understanding.json").unlink(missing_ok=True)
+            (path / ".video-agent" / "understanding-checkpoint.json").unlink(missing_ok=True)
+            project["updated_at"] = datetime.now(UTC).isoformat()
+            _write_project(path, project)
+    except Exception:
+        # If promotion or metadata persistence fails, leave neither orphaned
+        # source files nor a partially committed upload batch.
+        for destination in promoted:
+            destination.unlink(missing_ok=True)
+        raise
+    finally:
+        for upload in files:
+            await upload.close()
+
     return project
 
 
