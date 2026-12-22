@@ -39,3 +39,17 @@ _Avoid_: Soundtrack, audio track
 **Footage sound**:
 The sound recorded with the footage, which each Clip carries into the film.
 _Avoid_: Original audio, clip audio
+
+**Title**:
+Words the person places over the footage. The film has three kinds: Opening title, Closing title and Clip title.
+_Avoid_: Overlay, text, caption
+
+**Opening title**:
+The Title that belongs to the start of the film, whichever Clip is there.
+
+**Closing title**:
+The Title that belongs to the end of the film, whichever Clip is there.
+
+**Clip title**:
+A Title that belongs to one Clip and moves with it.
+_Avoid_: Lower third
