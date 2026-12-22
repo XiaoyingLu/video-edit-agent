@@ -15,18 +15,30 @@ class MediaToolError(MediaError):
     """Raised when ffprobe is unavailable or cannot inspect a media file."""
 
 
+def _is_generated(relative_path: Path, *, is_web_project: bool) -> bool:
+    """Identify videos the app wrote itself, which must never be treated as footage."""
+    # The prefix also covers temporary ".video-agent-render-*" files beside a render's output.
+    if any(part.startswith(".video-agent") for part in relative_path.parts):
+        return True
+    # Only web projects reserve exports/; elsewhere it may hold a user's own footage.
+    return is_web_project and relative_path.parts[0] == "exports"
+
+
 def discover_videos(folder: Path) -> list[Path]:
-    """Recursively find supported video files in deterministic order."""
+    """Recursively find source videos in deterministic order, skipping generated ones."""
     if not folder.exists():
         raise FileNotFoundError(f"Input folder does not exist: {folder}")
     if not folder.is_dir():
         raise NotADirectoryError(f"Input path is not a directory: {folder}")
 
+    is_web_project = (folder / "project.json").is_file()
     return sorted(
         (
             path
             for path in folder.rglob("*")
-            if path.is_file() and path.suffix.lower() in SUPPORTED_VIDEO_SUFFIXES
+            if path.suffix.lower() in SUPPORTED_VIDEO_SUFFIXES
+            and not _is_generated(path.relative_to(folder), is_web_project=is_web_project)
+            and path.is_file()
         ),
         key=lambda path: path.as_posix().lower(),
     )
