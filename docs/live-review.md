@@ -8,7 +8,7 @@ video-agent review-serve ./my-video-project
 
 Open the printed URL in your browser. The server hosts the existing tabbed review workspace and adds a **Save as draft revision** action to the visual timeline page. Reordering shots and changing source in/out points can then be saved directly into a new file under `.video-agent/timeline-revisions/` without exporting JSON or returning to the terminal.
 
-By default, the server binds only to `127.0.0.1` and chooses an available port. It uses a per-run session token and same-origin checks for its write endpoint. It serves generated `.video-agent` review artifacts and common source-media formats from the selected project folder, while blocking environment files and common development directories.
+By default, the server binds only to `127.0.0.1` and chooses an available port. It uses a per-run session token and same-origin checks for its write endpoint. It serves generated `.video-agent` review artifacts and common source-media formats from the selected project folder, while blocking environment files and common development directories. Requests must use a `127.0.0.1` or `localhost` address.
 
 ### Using Docker
 

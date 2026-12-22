@@ -4,8 +4,10 @@ import json
 import secrets
 import threading
 from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
+
+from .review_http import LocalReviewRequestHandler
 
 
 def start_timeline_review_server(
@@ -23,7 +25,7 @@ def start_timeline_review_server(
     submitted = threading.Event()
     endpoint = f"/__video-agent/timeline/{token}"
 
-    class TimelineReviewHandler(SimpleHTTPRequestHandler):
+    class TimelineReviewHandler(LocalReviewRequestHandler):
         def do_POST(self) -> None:
             if self.path != endpoint:
                 self.send_error(404)
@@ -53,9 +55,6 @@ def start_timeline_review_server(
             self.end_headers()
             self.wfile.write(body)
             submitted.set()
-
-        def log_message(self, format: str, *args: object) -> None:
-            return
 
     handler = partial(TimelineReviewHandler, directory=str(root))
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)

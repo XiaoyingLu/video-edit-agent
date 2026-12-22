@@ -21,6 +21,7 @@ from typing import Annotated, Literal
 
 from fastapi import BackgroundTasks, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, model_validator
 
@@ -61,6 +62,9 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT"],
     allow_headers=["*"],
 )
+# Reject other host names so a website cannot reach this API through DNS rebinding.
+# "web-api" is the Compose service name that the Vite development proxy sends.
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "web-api"])
 
 
 class EditDecision(BaseModel):
@@ -70,6 +74,7 @@ class EditDecision(BaseModel):
     start_seconds: float = Field(ge=0)
     end_seconds: float = Field(gt=0)
     included: bool = True
+    transition: Literal["Cut", "Cross dissolve", "Fade", "Wipe", "Slide"] = "Cut"
 
     @model_validator(mode="after")
     def validate_interval(self):
@@ -79,6 +84,8 @@ class EditDecision(BaseModel):
 
 
 class EditDecisions(BaseModel):
+    """Clips in the order they play."""
+
     clips: list[EditDecision] = Field(max_length=2000)
 
 
