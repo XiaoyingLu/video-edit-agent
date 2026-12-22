@@ -280,3 +280,99 @@ def test_background_analysis_fails_closed_when_runtime_capabilities_are_missing(
     assert saved["analysis_status"] == "failed"
     assert "inspect_media" in saved["analysis_error"]
     assert called is False
+
+
+@pytest.mark.parametrize("status", ["queued", "running"])
+def test_startup_makes_interrupted_analysis_retryable(tmp_path: Path, monkeypatch, status) -> None:
+    from fastapi.testclient import TestClient
+
+    project = _create_project(tmp_path, monkeypatch)
+    project["analysis_status"] = status
+    web_api._write_project(tmp_path / project["id"], project)
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "project.json").write_text("{", encoding="utf-8")
+
+    with TestClient(web_api.app) as client:
+        saved = client.get(f"/api/projects/{project['id']}").json()
+
+    assert saved["analysis_status"] == "failed"
+    assert "interrupted" in saved["analysis_error"]
+    tasks = BackgroundTasks()
+    assert web_api.start_project_analysis(project["id"], tasks)["analysis_status"] == "queued"
+    assert len(tasks.tasks) == 1
+
+
+def test_startup_keeps_finished_analysis(tmp_path: Path, monkeypatch) -> None:
+    project = _create_project(tmp_path, monkeypatch)
+    project["analysis_status"] = "completed"
+    web_api._write_project(tmp_path / project["id"], project)
+
+    web_api._recover_interrupted_analyses()
+
+    assert web_api.get_project(project["id"]) == project
+
+
+@pytest.mark.parametrize("status", ["queued", "running"])
+def test_upload_is_rejected_during_analysis(tmp_path: Path, monkeypatch, status) -> None:
+    from fastapi.testclient import TestClient
+
+    project = _create_project(tmp_path, monkeypatch)
+    project["analysis_status"] = status
+    web_api._write_project(tmp_path / project["id"], project)
+
+    response = TestClient(web_api.app).post(
+        f"/api/projects/{project['id']}/media", files=[("files", ("new.mp4", b"new"))]
+    )
+
+    assert response.status_code == 409
+    assert list((tmp_path / project["id"] / "source").iterdir()) == []
+    assert web_api.get_project(project["id"]) == project
+
+
+def test_analysis_cannot_start_during_upload(tmp_path: Path, monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+
+    project = _create_project(tmp_path, monkeypatch)
+    save_uploads = web_api._save_uploads
+    statuses = []
+
+    async def save_while_starting_analysis(path, prepared):
+        with pytest.raises(HTTPException) as exc_info:
+            web_api.start_project_analysis(project["id"], BackgroundTasks())
+        statuses.append(exc_info.value.status_code)
+        return await save_uploads(path, prepared)
+
+    monkeypatch.setattr(web_api, "_save_uploads", save_while_starting_analysis)
+    response = TestClient(web_api.app).post(
+        f"/api/projects/{project['id']}/media", files=[("files", ("new.mp4", b"new"))]
+    )
+
+    assert response.status_code == 201
+    assert [item["name"] for item in response.json()["media"]] == ["clip.mp4", "new.mp4"]
+    assert statuses == [409]
+    tasks = BackgroundTasks()
+    assert web_api.start_project_analysis(project["id"], tasks)["analysis_status"] == "queued"
+
+
+def test_analysis_keeps_project_changes_made_while_running(tmp_path: Path, monkeypatch) -> None:
+    project = _create_project(tmp_path, monkeypatch)
+    path = tmp_path / project["id"]
+
+    def fake_understand_folder(_folder, *, provider, progress_callback):
+        web_api._update_project(path, lambda saved: saved.update(name="Renamed"))
+        progress_callback("scene_completed", {})
+        return SimpleNamespace(video_count=1, scene_count=0, model_dump=lambda mode: {})
+
+    monkeypatch.setattr(
+        web_api,
+        "probe_runtime_capabilities",
+        lambda _path: SimpleNamespace(require=lambda *_names: None),
+    )
+    monkeypatch.setattr(web_api, "understand_folder", fake_understand_folder)
+
+    web_api._run_project_analysis(project["id"])
+
+    saved = web_api.get_project(project["id"])
+    assert saved["name"] == "Renamed"
+    assert saved["analysis_status"] == "completed"

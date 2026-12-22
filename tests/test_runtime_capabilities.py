@@ -112,3 +112,17 @@ def test_discover_videos_rejects_missing_project_without_leaking_errors(monkeypa
     report = capabilities.probe_runtime_capabilities(Path(tmp_path) / "missing")
 
     assert report.media_files == ()
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        "Filters:\n  T.. = Timeline support\n  A = Audio input/output\n  ------\n"
+        " TS overlay  VV->V  Overlay a video.\n .. scale  V->V  Scale the input.\n",
+        "Filters:\n  T.. = Timeline support\n  A = Audio input/output\n"
+        " TSC overlay  VV->V  Overlay a video.\n ..C scale  V->V  Scale the input.\n",
+    ],
+    ids=["two-flag-columns", "three-flag-columns"],
+)
+def test_listed_names_supports_old_and_new_ffmpeg_filter_layouts(output):
+    assert capabilities._listed_names(output) == {"overlay", "scale"}
