@@ -88,12 +88,7 @@ def _source_snapshot(
     previous = previous or {}
     excluded = {path.resolve() for path in (excluded_paths or set())}
     snapshot: dict[str, dict[str, Any]] = {}
-    artifact_dir = root / ".video-agent"
-    sources = [
-        path
-        for path in discover_videos(root)
-        if not path.is_relative_to(artifact_dir) and path.resolve() not in excluded
-    ]
+    sources = [path for path in discover_videos(root) if path.resolve() not in excluded]
     for source in sorted(sources, key=lambda item: item.as_posix()):
         key = _key(root, source)
         stat = source.stat()

@@ -16,6 +16,42 @@ def test_discover_videos_is_recursive_and_case_insensitive(tmp_path: Path) -> No
     assert [path.name for path in found] == ["clip.MP4", "coast.mov"]
 
 
+def _touch(root: Path, *names: str) -> None:
+    for name in names:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).touch()
+
+
+def _found(root: Path) -> list[str]:
+    return [path.relative_to(root).as_posix() for path in discover_videos(root)]
+
+
+def test_discover_videos_skips_generated_videos(tmp_path: Path) -> None:
+    # A project stored below a .video-agent folder must still find its own footage.
+    root = tmp_path / ".video-agent" / "project"
+    _touch(
+        root,
+        "clip.mp4",
+        ".video-agent/rendered.mp4",
+        ".video-agent/render-cache/key.mp4",
+        ".video-agent-render-abc.mp4",
+    )
+
+    assert _found(root) == ["clip.mp4"]
+
+
+def test_discover_videos_skips_exports_only_in_web_projects(tmp_path: Path) -> None:
+    _touch(tmp_path, "source/clip.mp4", "source/exports/drone.mp4", "exports/video-1.mp4")
+    assert _found(tmp_path) == [
+        "exports/video-1.mp4",
+        "source/clip.mp4",
+        "source/exports/drone.mp4",
+    ]
+
+    _touch(tmp_path, "project.json")
+    assert _found(tmp_path) == ["source/clip.mp4", "source/exports/drone.mp4"]
+
+
 def test_discover_videos_rejects_missing_folder(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         discover_videos(tmp_path / "missing")
