@@ -2,6 +2,46 @@ export type Shot = { id: number; title: string; place: string; duration: number;
 
 export const formatTime = (seconds: number) => `${Math.floor(seconds / 60).toString().padStart(2, "0")}:${Math.floor(seconds % 60).toString().padStart(2, "0")}`;
 
+export const transitions = ["Cut", "Cross dissolve", "Fade through black", "Wipe", "Slide"];
+
+/** Clips that will be in the film, in play order. */
+const filmShots = (shots: Shot[]) => shots.filter(shot => shot.selected);
+
+/** The first clip in the film has nothing before it, so it always enters with a cut. */
+export const isFirstInFilm = (shots: Shot[], id: number) => filmShots(shots)[0]?.id === id;
+
+/**
+ * How long each clip overlaps the one before it, given durations and transitions in play order.
+ * The export applies the same rules in editing/web_transitions.py. Both are tested against
+ * tests/fixtures/web_transitions.json.
+ */
+export const transitionOverlaps = (clips: { duration: number; transition: string }[]) => clips.map((clip, index) => {
+  if (index === 0 || clip.transition === "Cut") return 0;
+  const shorter = Math.min(clips[index - 1].duration, clip.duration);
+  if (shorter < 0.4 - 1e-6) return 0;
+  return Math.floor(Math.min(0.5, shorter * 0.25) * 1000 + 1e-6) / 1000;
+});
+
+/** Length of the exported film, with transition overlaps taken off. */
+export const filmSeconds = (shots: Shot[]) => {
+  const clips = filmShots(shots);
+  const overlaps = transitionOverlaps(clips);
+  return clips.reduce((total, clip, index) => total + clip.duration - overlaps[index], 0);
+};
+
+/** Split a clip in two at its midpoint. The footage is continuous, so the second half starts with a cut. */
+export const splitShot = (shots: Shot[], id: number): Shot[] => {
+  const newId = Math.max(0, ...shots.map(shot => shot.id)) + 1;
+  const trim = (shot: Shot, start: number, end: number): Shot => ({
+    ...shot, start, end, duration: end - start, place: formatTime(start) + " – " + formatTime(end),
+  });
+  return shots.flatMap(shot => {
+    if (shot.id !== id) return [shot];
+    const midpoint = (shot.start + shot.end) / 2;
+    return [trim(shot, shot.start, midpoint), { ...trim(shot, midpoint, shot.end), id: newId, transition: "Cut" }];
+  });
+};
+
 /** Convert the storyboard into the edit decisions stored by the API, in play order. */
 export const toEditClips = (shots: Shot[]) => shots.filter(shot => shot.sceneId && shot.sourceVideoPath).map(shot => ({
   clip_id: String(shot.id),
@@ -85,7 +125,8 @@ export const buildShots = (projectId: string, scenes: any[], savedClips: any[], 
       sceneId: scene.scene_id,
       sourceVideoPath: scene.source_video_path,
       note: [scene.story_function, scene.dominant_mood].filter(Boolean).join(" · "),
-      transition: clip.transition ?? "Cut",
+      // "Fade" is the earlier name for a fade through black.
+      transition: clip.transition === "Fade" ? "Fade through black" : clip.transition ?? "Cut",
       selected: clip.included !== false,
     };
   });
