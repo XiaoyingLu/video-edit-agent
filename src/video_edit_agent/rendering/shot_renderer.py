@@ -517,6 +517,7 @@ def _render_and_validate_shot_output(
     destination: Path,
     width: int,
     height: int,
+    frame_rate: float,
     expected_duration: float,
     timeout_seconds: float,
     dry_run: bool,
@@ -562,6 +563,7 @@ def _render_and_validate_shot_output(
             temporary_path,
             width,
             height,
+            frame_rate=frame_rate,
             fit_mode=fit_mode,
             crop_anchors=crop_anchors,
             crop_paths=crop_paths,
@@ -667,6 +669,7 @@ def render_approved_shot_timeline(
     music_loudness_range: float = 11.0,
     output_aspect_ratio: str | None = None,
     output_resolution: str | None = None,
+    output_frame_rate: float = 30.0,
     reframe_mode: str = "center",
     crop_anchors_path: Path | None = None,
     beat_punch_in: bool = False,
@@ -674,6 +677,8 @@ def render_approved_shot_timeline(
     """Render only approved shots after every proposed shot has a decision."""
     if timeout_seconds <= 0:
         raise ValueError("timeout_seconds must be greater than zero")
+    if output_frame_rate <= 0:
+        raise ValueError("output_frame_rate must be greater than zero")
     if fit_mode not in {"crop", "pad"}:
         raise ValueError("fit_mode must be crop or pad")
     if reframe_mode not in {"center", "face"}:
@@ -837,6 +842,7 @@ def render_approved_shot_timeline(
         "ffmpeg_version": ffmpeg_version[0] if ffmpeg_version else "unknown",
         "width": width,
         "height": height,
+        "frame_rate": output_frame_rate,
         "expected_duration": expected_duration,
         "fit_mode": fit_mode,
         "reframe_mode": reframe_mode,
@@ -937,6 +943,7 @@ def render_approved_shot_timeline(
             destination=destination,
             width=width,
             height=height,
+            frame_rate=output_frame_rate,
             expected_duration=expected_duration,
             timeout_seconds=timeout_seconds,
             dry_run=dry_run,
