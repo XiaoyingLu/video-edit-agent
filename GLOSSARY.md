@@ -4,6 +4,10 @@ A local-first editor that turns personal footage into a reviewed, rendered film.
 
 ## Language
 
+**Edit**:
+Everything the person can change about the film: its shape, Clips, music, titles and captions. The film is made from it at export. A first draft is the Edit as the AI first builds it.
+_Avoid_: Timeline, edit document, edit decisions, project
+
 **Scene**:
 A continuous stretch of source footage found by scene detection. One Scene can supply several Clips.
 _Avoid_: Shot, story scene
@@ -17,7 +21,7 @@ A planned moment in the storyboard that needs footage. A Clip fills it.
 _Avoid_: Clip, scene
 
 **Clip**:
-A trimmed piece of a Scene placed in the edit, with its own in and out points and position.
+A trimmed piece of a Scene placed in the Edit, with its own in and out points and position.
 _Avoid_: Shot, scene, segment
 
 **Transition**:

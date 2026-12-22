@@ -1,0 +1,15 @@
+# The browser saves its own Edit
+
+The browser editor keeps everything the person can change (shape, Clips, music, titles and captions) in one versioned file, `edit.json`, beside `project.json`. Each export converts it into the timeline, titles and music settings the renderer needs. We chose this because the Edit should hold only the person's choices, while the command-line files also carry approvals, scores and target-length rules made for a different way of working.
+
+## Considered Options
+
+- **Adopt the command-line timeline (`optimized-timeline.json`).** One format for Clips, but every browser edit would have to satisfy approval and target-length rules, and titles and music would still live in other files.
+- **Promote the edit document (`edit-document.json`).** It has video, audio and title tracks and looks made for the job. But it stores fixed start and end times, so one trim means rewriting every later Clip, and it doesn't record which Scene a Clip came from. It remains a copy of the command-line timeline.
+
+## Consequences
+
+- The browser and the command line share footage and its analysis, but each keeps its own version of the film. Neither reads or changes the other's, so a browser export must ignore command-line files such as `user-overrides.json`. Moving a film between them would need a deliberate import.
+- The Edit is outside `.video-agent` because that folder mostly holds results that can be generated again, and the Edit can't be.
+- Projects with only `edit-decisions.json` open from it, with their shape taken from `project.json`. The first save creates `edit.json` and leaves the old file untouched.
+- The editor refuses to overwrite an Edit saved by a newer version of itself. It also refuses a save based on an out-of-date copy, such as one from a second tab, and asks the person to reload.
