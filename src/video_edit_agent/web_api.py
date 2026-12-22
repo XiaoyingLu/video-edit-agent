@@ -7,16 +7,22 @@ remain delegated to the existing video-agent pipeline.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import tempfile
+import threading
 import uuid
+from collections import Counter
+from collections.abc import Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import BackgroundTasks, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, model_validator
 
@@ -28,12 +34,28 @@ from .rendering.shot_renderer import RenderError, render_approved_shot_timeline
 from .runtime_capabilities import probe_runtime_capabilities
 from .understanding.pipeline import understand_folder
 
+_LOGGER = logging.getLogger(__name__)
+
 PROJECTS_DIR = Path(os.environ.get("VIDEO_PROJECTS_DIR", "/workspace/projects")).resolve()
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024 * 1024
 CHUNK_SIZE = 1024 * 1024
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".mkv", ".avi", ".webm"}
 
-app = FastAPI(title="Video Edit Agent API", version="0.1.0")
+ACTIVE_ANALYSIS_STATUSES = {"queued", "running"}
+
+# Analysis runs in this process, so in-process state is enough to coordinate it.
+# Hold the lock only for short project.json updates, never during uploads or analysis.
+_project_lock = threading.RLock()
+_active_uploads: Counter[str] = Counter()
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    _recover_interrupted_analyses()
+    yield
+
+
+app = FastAPI(title="Video Edit Agent API", version="0.1.0", lifespan=_lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -41,6 +63,9 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT"],
     allow_headers=["*"],
 )
+# Reject other host names so a website cannot reach this API through DNS rebinding.
+# "web-api" is the Compose service name that the Vite development proxy sends.
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "web-api"])
 
 
 class EditDecision(BaseModel):
@@ -50,6 +75,7 @@ class EditDecision(BaseModel):
     start_seconds: float = Field(ge=0)
     end_seconds: float = Field(gt=0)
     included: bool = True
+    transition: Literal["Cut", "Cross dissolve", "Fade", "Wipe", "Slide"] = "Cut"
 
     @model_validator(mode="after")
     def validate_interval(self):
@@ -59,6 +85,8 @@ class EditDecision(BaseModel):
 
 
 class EditDecisions(BaseModel):
+    """Clips in the order they play."""
+
     clips: list[EditDecision] = Field(max_length=2000)
 
 
@@ -92,9 +120,39 @@ def _read_project(path: Path) -> dict:
 
 
 def _write_project(path: Path, project: dict) -> None:
-    temporary = path / "project.json.tmp"
-    temporary.write_text(json.dumps(project, indent=2), encoding="utf-8")
-    temporary.replace(path / "project.json")
+    write_json_atomic(path / "project.json", project)
+
+
+def _update_project(path: Path, change: Callable[[dict], None]) -> dict:
+    """Apply a change to the latest saved project so concurrent updates are kept."""
+    with _project_lock:
+        project = _read_project(path)
+        change(project)
+        project["updated_at"] = datetime.now(UTC).isoformat()
+        _write_project(path, project)
+        return project
+
+
+def _recover_interrupted_analyses() -> None:
+    """Make analyses that a previous server process left unfinished retryable."""
+    if not PROJECTS_DIR.is_dir():
+        return
+
+    def mark_interrupted(project: dict) -> None:
+        project["analysis_status"] = "failed"
+        project["analysis_error"] = (
+            "Analysis was interrupted when the server stopped. Retry to resume it."
+        )
+        project["analysis_progress"] = {"event": "failed"}
+
+    for directory in PROJECTS_DIR.iterdir():
+        if not (directory / "project.json").is_file():
+            continue
+        try:
+            if _read_project(directory).get("analysis_status") in ACTIVE_ANALYSIS_STATUSES:
+                _update_project(directory, mark_interrupted)
+        except (OSError, ValueError) as exc:
+            _LOGGER.warning("Could not check project %s at startup: %s", directory.name, exc)
 
 
 @app.get("/api/health")
@@ -146,29 +204,10 @@ def create_project(request: ProjectCreate) -> dict:
     return project
 
 
-@app.post("/api/projects/{project_id}/media", status_code=201)
-async def upload_media(
-    project_id: str,
-    files: Annotated[list[UploadFile], File()],
+async def _save_uploads(
+    project_id: str, path: Path, prepared: list[tuple[UploadFile, str, str]]
 ) -> dict:
-    path = _project_path(project_id)
-    project = _read_project(path)
-    if not files:
-        raise HTTPException(status_code=400, detail="Choose at least one video file")
-
-    prepared = []
-    for upload in files:
-        original_name = Path((upload.filename or "").replace("\\", "/")).name
-        extension = Path(original_name).suffix.lower()
-        if not original_name or extension not in VIDEO_EXTENSIONS:
-            for pending in files:
-                await pending.close()
-            raise HTTPException(
-                status_code=400,
-                detail=f"Unsupported video file: {original_name or 'unnamed file'}",
-            )
-        prepared.append((upload, original_name, extension))
-
+    """Add a validated upload batch to the project, or leave the project unchanged."""
     source_dir = path / "source"
     source_dir.mkdir(parents=True, exist_ok=True)
     reserved_names: set[str] = set()
@@ -234,13 +273,15 @@ async def upload_media(
                 {"name": destination.name, "size_bytes": size, "path": str(destination)}
                 for destination, size in committed_files
             ]
-            project["media"].extend(saved)
-            project["analysis_status"] = "not_started"
-            project["analysis_progress"] = {}
-            (path / ".video-agent" / "understanding.json").unlink(missing_ok=True)
-            (path / ".video-agent" / "understanding-checkpoint.json").unlink(missing_ok=True)
-            project["updated_at"] = datetime.now(UTC).isoformat()
-            _write_project(path, project)
+
+            def add_media(project: dict) -> None:
+                project["media"].extend(saved)
+                project["analysis_status"] = "not_started"
+                project["analysis_progress"] = {}
+                (path / ".video-agent" / "understanding.json").unlink(missing_ok=True)
+                (path / ".video-agent" / "understanding-checkpoint.json").unlink(missing_ok=True)
+
+            return _update_project(path, add_media)
     except Exception:
         # If promotion or metadata persistence fails, leave neither orphaned
         # source files nor a partially committed upload batch.
@@ -248,10 +289,47 @@ async def upload_media(
             destination.unlink(missing_ok=True)
         raise
     finally:
-        for upload in files:
+        for upload, _, _ in prepared:
             await upload.close()
 
-    return project
+
+@app.post("/api/projects/{project_id}/media", status_code=201)
+async def upload_media(
+    project_id: str,
+    files: Annotated[list[UploadFile], File()],
+) -> dict:
+    path = _project_path(project_id)
+    _read_project(path)
+    if not files:
+        raise HTTPException(status_code=400, detail="Choose at least one video file")
+
+    prepared = []
+    for upload in files:
+        original_name = Path((upload.filename or "").replace("\\", "/")).name
+        extension = Path(original_name).suffix.lower()
+        if not original_name or extension not in VIDEO_EXTENSIONS:
+            for pending in files:
+                await pending.close()
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unsupported video file: {original_name or 'unnamed file'}",
+            )
+        prepared.append((upload, original_name, extension))
+
+    # Register the upload under the lock so that analysis cannot start part-way through it.
+    with _project_lock:
+        if _read_project(path).get("analysis_status") in ACTIVE_ANALYSIS_STATUSES:
+            raise HTTPException(
+                status_code=409, detail="Wait for analysis to finish before adding footage"
+            )
+        _active_uploads[project_id] += 1
+    try:
+        return await _save_uploads(project_id, path, prepared)
+    finally:
+        with _project_lock:
+            _active_uploads[project_id] -= 1
+            if not _active_uploads[project_id]:
+                del _active_uploads[project_id]
 
 
 @app.get("/api/projects/{project_id}")
@@ -262,18 +340,19 @@ def get_project(project_id: str) -> dict:
 def _run_project_analysis(project_id: str) -> None:
     """Run the existing resumable understanding pipeline as a background task."""
     path = _project_path(project_id)
-    project = _read_project(path)
-    project["analysis_status"] = "running"
-    project["analysis_error"] = None
-    project["analysis_progress"] = {"event": "starting"}
-    project["updated_at"] = datetime.now(UTC).isoformat()
-    _write_project(path, project)
+
+    def set_analysis(status: str, progress: dict, error: str | None = None) -> None:
+        def change(project: dict) -> None:
+            project["analysis_status"] = status
+            project["analysis_progress"] = progress
+            project["analysis_error"] = error
+
+        _update_project(path, change)
 
     def report(event: str, details: dict) -> None:
-        project["analysis_progress"] = {"event": event, **details}
-        project["updated_at"] = datetime.now(UTC).isoformat()
-        _write_project(path, project)
+        set_analysis("running", {"event": event, **details})
 
+    set_analysis("running", {"event": "starting"})
     try:
         capabilities = probe_runtime_capabilities(path)
         capabilities.require("inspect_media", "scene_understanding", "visual_analysis")
@@ -282,34 +361,38 @@ def _run_project_analysis(project_id: str) -> None:
         artifact = path / ".video-agent" / "understanding.json"
         write_json_atomic(artifact, result.model_dump(mode="json"))
         (path / ".video-agent" / "understanding-checkpoint.json").unlink(missing_ok=True)
-        project["analysis_status"] = "completed"
-        project["analysis_progress"] = {
-            "event": "completed",
-            "video_count": result.video_count,
-            "scene_count": result.scene_count,
-        }
-        project["analysis_error"] = None
+        set_analysis(
+            "completed",
+            {
+                "event": "completed",
+                "video_count": result.video_count,
+                "scene_count": result.scene_count,
+            },
+        )
     except Exception as exc:
-        project["analysis_status"] = "failed"
-        project["analysis_error"] = str(exc)
-        project["analysis_progress"] = {"event": "failed"}
-    project["updated_at"] = datetime.now(UTC).isoformat()
-    _write_project(path, project)
+        set_analysis("failed", {"event": "failed"}, str(exc))
 
 
 @app.post("/api/projects/{project_id}/analyze", status_code=202)
 def start_project_analysis(project_id: str, background_tasks: BackgroundTasks) -> dict:
     path = _project_path(project_id)
-    project = _read_project(path)
-    if project.get("analysis_status") in {"queued", "running"}:
-        return project
-    if not project.get("media"):
-        raise HTTPException(status_code=400, detail="Upload at least one video before analysis")
-    project["analysis_status"] = "queued"
-    project["analysis_error"] = None
-    project["analysis_progress"] = {"event": "queued"}
-    project["updated_at"] = datetime.now(UTC).isoformat()
-    _write_project(path, project)
+
+    def queue(project: dict) -> None:
+        project["analysis_status"] = "queued"
+        project["analysis_error"] = None
+        project["analysis_progress"] = {"event": "queued"}
+
+    with _project_lock:
+        project = _read_project(path)
+        if project.get("analysis_status") in ACTIVE_ANALYSIS_STATUSES:
+            return project
+        if project_id in _active_uploads:
+            raise HTTPException(
+                status_code=409, detail="Wait for the upload to finish before analysis"
+            )
+        if not project.get("media"):
+            raise HTTPException(status_code=400, detail="Upload at least one video before analysis")
+        project = _update_project(path, queue)
     background_tasks.add_task(_run_project_analysis, project_id)
     return project
 
@@ -346,9 +429,7 @@ def save_edit_decisions(project_id: str, request: EditDecisions) -> dict:
     payload = request.model_dump(mode="json")
     artifact = path / ".video-agent" / "edit-decisions.json"
     write_json_atomic(artifact, payload)
-    project = _read_project(path)
-    project["updated_at"] = datetime.now(UTC).isoformat()
-    _write_project(path, project)
+    _update_project(path, lambda _project: None)  # Refresh updated_at.
     return payload
 
 

@@ -5,9 +5,9 @@ import {
   Layers3, LayoutDashboard, ListMusic, Maximize2, MoreHorizontal, Pause, Play,
   Plus, Scissors, Settings2, Sparkles, Star, Trash2, WandSparkles, X,
 } from "lucide-react";
+import { buildShots, formatTime, toEditClips, type Shot } from "./edits";
 
 type Stage = "Create" | "Storyboard" | "Edit" | "Export";
-type Shot = { id: number; title: string; place: string; duration: number; start: number; end: number; image: string; note: string; transition: string; selected: boolean; confidence?: number; sceneId?: string; sourceVideoPath?: string };
 
 const initialShots: Shot[] = [
   { id: 1, title: "First light over the coast", place: "Ocean viewpoint · 00:18", duration: 8.4, start: 2.1, end: 10.5, image: "photo-1500375592092-40eb2168fd21", note: "Strong establishing shot with beautiful morning light.", transition: "Cut", selected: true },
@@ -18,45 +18,6 @@ const initialShots: Shot[] = [
 ];
 const image = (id: string) => `https://images.unsplash.com/${id}?auto=format&fit=crop&w=1000&q=85`;
 const shotImage = (value: string) => value.startsWith("/api/") ? value : image(value);
-const formatTime = (seconds: number) => `${Math.floor(seconds / 60).toString().padStart(2, "0")}:${Math.floor(seconds % 60).toString().padStart(2, "0")}`;
-
-const selectScenesForBrief = (scenes: any[], briefText: string, durationLabel: string) => {
-  if (scenes.length === 0) return scenes;
-  const stopWords = new Set(["the", "and", "for", "with", "from", "that", "this", "into", "your", "film", "video", "some", "few", "make", "want", "about", "then", "than", "over", "under", "while", "there", "their", "have", "keep", "more", "less"]);
-  const terms = [...new Set((briefText.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter(word => word.length > 2 && !stopWords.has(word)))];
-  const durationNumbers = durationLabel.match(/\d+(?:\.\d+)?/g)?.map(Number) ?? [];
-  const durationUnit = /min/i.test(durationLabel) ? 60 : 1;
-  const targetSeconds = durationNumbers.length > 1
-    ? (durationNumbers[0] + durationNumbers[1]) / 2 * durationUnit
-    : durationNumbers.length === 1 ? durationNumbers[0] * durationUnit : 75;
-  const ranked = scenes.map((scene, index) => {
-    const summary = String(scene.summary ?? "").toLowerCase();
-    const details = [scene.story_function, scene.dominant_mood, scene.primary_subject, scene.temporal_summary, scene.setting]
-      .filter(Boolean).join(" ").toLowerCase();
-    const score = terms.reduce((total, term) => total + (summary.includes(term) ? 3 : details.includes(term) ? 1 : 0), 0);
-    const confidence = (scene.observations ?? []).reduce((sum: number, item: any) => sum + Number(item.confidence ?? 0), 0)
-      / Math.max(1, (scene.observations ?? []).length);
-    return { scene, index, score: score || confidence };
-  });
-  ranked.sort((a, b) => b.score - a.score || a.index - b.index);
-  const selected: Array<{ scene: any; index: number; used: number }> = [];
-  let remaining = Math.max(1, targetSeconds);
-  for (const item of ranked) {
-    if (remaining <= 0.5) break;
-    const available = Math.max(0, Number(item.scene.end_seconds) - Number(item.scene.start_seconds));
-    if (!available) continue;
-    const used = Math.min(available, remaining);
-    selected.push({ ...item, used });
-    remaining -= used;
-  }
-  return selected
-    .sort((a, b) => a.index - b.index)
-    .map(({ scene, used }) => ({
-      ...scene,
-      end_seconds: Math.min(Number(scene.end_seconds), Number(scene.start_seconds) + Math.max(0.1, used)),
-    }));
-};
-
 const analysisPhase = (event: string) => {
   if (event === "queued" || event === "starting") return { title: "Getting analysis ready", detail: "Preparing your footage and vision model.", stage: 0 };
   if (event.startsWith("scene_detection")) return { title: "Finding scene boundaries", detail: "Scanning the video for meaningful cuts and changes. This step can take a while on long footage.", stage: 0 };
@@ -148,6 +109,16 @@ export default function App() {
     setNoticeIsError(isError);
     if (!isError) window.setTimeout(() => setNotice(current => current === message ? "" : current), 5000);
   };
+  const loadStoryboard = async (id: string, briefText: string, durationLabel: string) => {
+    const [analysisResponse, editsResponse] = await Promise.all([
+      fetch("/api/projects/" + id + "/analysis"),
+      fetch("/api/projects/" + id + "/edit-decisions"),
+    ]);
+    // Autosave would overwrite saved edits that failed to load, so do not continue without them.
+    if (!analysisResponse.ok || !editsResponse.ok) throw new Error("Could not load the storyboard");
+    const [analysis, edits] = await Promise.all([analysisResponse.json(), editsResponse.json()]);
+    return buildShots(id, analysis.scenes ?? [], edits.clips ?? [], briefText, durationLabel);
+  };
   const createProject = async () => {
     setCreatingProject(true);
     try {
@@ -216,54 +187,7 @@ export default function App() {
       setAnalysisProgress(project.analysis_progress ?? {});
       setShots([]);
       if (project.analysis_status === "completed") {
-        const [analysisResponse, editsResponse] = await Promise.all([
-          fetch("/api/projects/" + id + "/analysis"),
-          fetch("/api/projects/" + id + "/edit-decisions"),
-        ]);
-        if (!analysisResponse.ok) throw new Error("Could not load the storyboard");
-        const analysis = await analysisResponse.json();
-        const edits = editsResponse.ok ? await editsResponse.json() : { clips: [] };
-        const clipsByScene = new Map<string, any[]>();
-        for (const clip of edits.clips ?? []) {
-          const list = clipsByScene.get(clip.scene_id) ?? [];
-          list.push(clip);
-          clipsByScene.set(clip.scene_id, list);
-        }
-        let nextId = 1;
-        const restored: Shot[] = selectScenesForBrief(analysis.scenes ?? [], project.brief ?? brief, project.target_duration ?? duration).flatMap((scene: any, index: number) => {
-          const firstFrame = scene.observations?.[0]?.frame_path;
-          const frameUrl = firstFrame
-            ? "/api/projects/" + id + "/frames/" + firstFrame.split("/").map(encodeURIComponent).join("/")
-            : "";
-          const savedClips = clipsByScene.get(scene.scene_id);
-          const clipRecords = savedClips?.length ? savedClips : [{
-            start_seconds: scene.start_seconds,
-            end_seconds: scene.end_seconds,
-            included: true,
-          }];
-          return clipRecords.map((clip: any) => {
-            const start = clip.start_seconds ?? scene.start_seconds;
-            const end = clip.end_seconds ?? scene.end_seconds;
-            const savedId = Number.parseInt(clip.clip_id ?? "", 10);
-            const clipId = Number.isFinite(savedId) && savedId > 0 ? savedId : nextId;
-            nextId = Math.max(nextId, clipId + 1);
-            return {
-              id: clipId,
-              title: scene.summary || "Scene " + (index + 1),
-              place: formatTime(start) + " – " + formatTime(end),
-              duration: Math.max(0.1, end - start),
-              start,
-              end,
-              image: frameUrl,
-              confidence: scene.observations?.[0]?.confidence,
-              sceneId: scene.scene_id,
-              sourceVideoPath: scene.source_video_path,
-              note: [scene.story_function, scene.dominant_mood].filter(Boolean).join(" · "),
-              transition: "Cut",
-              selected: clip.included !== false,
-            };
-          });
-        });
+        const restored = await loadStoryboard(id, project.brief ?? brief, project.target_duration ?? duration);
         setShots(restored);
         setActive(restored[0]?.id ?? 0);
       }
@@ -318,37 +242,15 @@ export default function App() {
         const response = await fetch("/api/projects/" + projectId);
         if (!response.ok) throw new Error("Could not read project status");
         const project = await response.json();
+        // Load the storyboard first: changing the status ends this polling effect.
+        const nextShots = project.analysis_status === "completed" ? await loadStoryboard(projectId, brief, duration) : null;
         if (cancelled) return;
         setAnalysisStatus(project.analysis_status);
         setAnalysisProgress(project.analysis_progress ?? {});
-        if (project.analysis_status === "completed") {
-          const resultResponse = await fetch("/api/projects/" + projectId + "/analysis");
-          if (!resultResponse.ok) throw new Error("Analysis completed but its result could not be loaded");
-          const result = await resultResponse.json();
-          const nextShots: Shot[] = selectScenesForBrief(result.scenes ?? [], brief, duration).map((scene: any, index: number) => {
-            const firstFrame = scene.observations?.[0]?.frame_path;
-            const frameUrl = firstFrame
-              ? "/api/projects/" + projectId + "/frames/" + firstFrame.split("/").map(encodeURIComponent).join("/")
-              : "";
-            return {
-              id: index + 1,
-              title: scene.summary || "Scene " + (index + 1),
-              place: formatTime(scene.start_seconds) + " – " + formatTime(scene.end_seconds),
-              duration: Math.max(0.1, scene.end_seconds - scene.start_seconds),
-              start: scene.start_seconds,
-              end: scene.end_seconds,
-              image: frameUrl,
-              confidence: scene.observations?.[0]?.confidence,
-              sceneId: scene.scene_id,
-              sourceVideoPath: scene.source_video_path,
-              note: [scene.story_function, scene.dominant_mood].filter(Boolean).join(" · "),
-              transition: "Cut",
-              selected: true,
-            };
-          });
+        if (nextShots) {
           setShots(nextShots);
-          setActive(1);
-          announce("Analysis complete. " + nextShots.length + " scenes selected from your brief are ready in the storyboard.");
+          setActive(nextShots[0]?.id ?? 0);
+          announce("Analysis complete. " + nextShots.length + " scenes are ready in your storyboard.");
         } else if (project.analysis_status === "failed") {
           announce(project.analysis_error || "Footage analysis failed. You can retry.");
         }
@@ -376,14 +278,7 @@ export default function App() {
         body: JSON.stringify({
           aspect_ratio: format.startsWith("9:16") ? "9:16" : format.startsWith("1:1") ? "1:1" : "16:9",
           resolution: exportResolution,
-          clips: shots.filter(shot => shot.sceneId && shot.sourceVideoPath).map(shot => ({
-            clip_id: String(shot.id),
-            scene_id: shot.sceneId,
-            source_video_path: shot.sourceVideoPath,
-            start_seconds: shot.start,
-            end_seconds: shot.end,
-            included: shot.selected,
-          })),
+          clips: toEditClips(shots),
         }),
       });
       if (!response.ok) {
@@ -415,14 +310,7 @@ export default function App() {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          clips: shots.filter(shot => shot.sceneId && shot.sourceVideoPath).map(shot => ({
-            clip_id: String(shot.id),
-            scene_id: shot.sceneId,
-            source_video_path: shot.sourceVideoPath,
-            start_seconds: shot.start,
-            end_seconds: shot.end,
-            included: shot.selected,
-          })),
+          clips: toEditClips(shots),
         }),
       });
       if (!response.ok) {
@@ -447,14 +335,7 @@ export default function App() {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            clips: shots.filter(shot => shot.sceneId && shot.sourceVideoPath).map(shot => ({
-              clip_id: String(shot.id),
-              scene_id: shot.sceneId,
-              source_video_path: shot.sourceVideoPath,
-              start_seconds: shot.start,
-              end_seconds: shot.end,
-              included: shot.selected,
-            })),
+            clips: toEditClips(shots),
           }),
         });
         if (!response.ok) {
@@ -547,11 +428,11 @@ export default function App() {
               <div className="analysis-meter-label"><span>{progressLabel}</span>{progressPercent !== null ? <b>{progressPercent}%</b> : <b>In progress</b>}</div>
             </div>
             <div className="analysis-steps">{progressSteps.map((label, index) => {
-              const done = analysisStatus === "completed" || index < progressPhase.stage;
+              const done = index < progressPhase.stage;
               const activeStep = !done && index === progressPhase.stage;
               return <div key={label} className={"analysis-step " + (done ? "done" : activeStep ? "active" : "")}><span className="analysis-step-icon">{done ? <Check size={12}/> : activeStep ? <span className="analysis-step-dot" /> : index + 1}</span><span>{label}</span></div>;
             })}</div>
-            {(analysisProgress.video_path || analysisProgress.scene_index || analysisProgress.frame_index) && <div className="analysis-current">
+            {Boolean(analysisProgress.video_path || analysisProgress.scene_index || analysisProgress.frame_index) && <div className="analysis-current">
               {typeof analysisProgress.video_path === "string" && <span><b>Video</b> {analysisProgress.video_path}</span>}
               {typeof analysisProgress.scene_index === "number" && <span><b>Scene</b> {analysisProgress.scene_index}{typeof analysisProgress.scene_count === "number" ? " of " + analysisProgress.scene_count : ""}</span>}
               {typeof analysisProgress.frame_index === "number" && <span><b>Frame</b> {analysisProgress.frame_index}{typeof analysisProgress.frame_count === "number" ? " of " + analysisProgress.frame_count : ""}</span>}

@@ -5,35 +5,16 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from ..artifact_tracking import validate_artifact
 from ..rendering.social_crop_anchors import save_crop_anchors
+from .review_http import LocalReviewRequestHandler
 from .timeline_pipeline import apply_timeline_review, save_draft_timeline
 from .timeline_schemas import ProjectDraftTimeline
 from .timeline_visual_editor import TimelineVisualEditExport, apply_timeline_visual_edits
-
-_MEDIA_SUFFIXES = {
-    ".aac",
-    ".avi",
-    ".flac",
-    ".jpeg",
-    ".jpg",
-    ".m4a",
-    ".m4v",
-    ".mkv",
-    ".mov",
-    ".mp3",
-    ".mp4",
-    ".ogg",
-    ".png",
-    ".wav",
-    ".webm",
-    ".webp",
-}
-_BLOCKED_PARTS = {".git", ".venv", "venv", "__pycache__", "node_modules"}
 
 _SAVE_CONTROLS = """
 <section id="live-save"
@@ -175,32 +156,14 @@ class _ReviewWorkspaceServer(ThreadingHTTPServer):
     allow_reuse_address = True
 
 
-class _ReviewRequestHandler(SimpleHTTPRequestHandler):
+class _ReviewRequestHandler(LocalReviewRequestHandler):
     server_version = "VideoAgentReview/1.0"
     sys_version = ""
 
     def __init__(self, *args, **kwargs):
         server = args[2]
-        self.root = server.project_root
         self.token = server.session_token
-        super().__init__(*args, directory=str(self.root), **kwargs)
-
-    def log_message(self, _format, *args):
-        # Do not log request query strings, which may contain the session token.
-        return
-
-    def translate_path(self, path):
-        translated = Path(super().translate_path(path)).resolve()
-        try:
-            relative = translated.relative_to(self.root)
-        except ValueError:
-            return str(self.root / "__video_agent_not_found__")
-        parts = relative.parts
-        if any(part in _BLOCKED_PARTS or part.startswith(".env") for part in parts):
-            return str(self.root / "__video_agent_not_found__")
-        if ".video-agent" not in parts and translated.suffix.lower() not in _MEDIA_SUFFIXES:
-            return str(self.root / "__video_agent_not_found__")
-        return str(translated)
+        super().__init__(*args, directory=server.project_root, **kwargs)
 
     def do_GET(self):
         parsed = urlsplit(self.path)

@@ -1,0 +1,92 @@
+export type Shot = { id: number; title: string; place: string; duration: number; start: number; end: number; image: string; note: string; transition: string; selected: boolean; confidence?: number; sceneId?: string; sourceVideoPath?: string };
+
+export const formatTime = (seconds: number) => `${Math.floor(seconds / 60).toString().padStart(2, "0")}:${Math.floor(seconds % 60).toString().padStart(2, "0")}`;
+
+/** Convert the storyboard into the edit decisions stored by the API, in play order. */
+export const toEditClips = (shots: Shot[]) => shots.filter(shot => shot.sceneId && shot.sourceVideoPath).map(shot => ({
+  clip_id: String(shot.id),
+  scene_id: shot.sceneId,
+  source_video_path: shot.sourceVideoPath,
+  start_seconds: shot.start,
+  end_seconds: shot.end,
+  included: shot.selected,
+  transition: shot.transition,
+}));
+
+const selectScenesForBrief = (scenes: any[], briefText: string, durationLabel: string) => {
+  if (scenes.length === 0) return scenes;
+  const stopWords = new Set(["the", "and", "for", "with", "from", "that", "this", "into", "your", "film", "video", "some", "few", "make", "want", "about", "then", "than", "over", "under", "while", "there", "their", "have", "keep", "more", "less"]);
+  const terms = [...new Set((briefText.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter(word => word.length > 2 && !stopWords.has(word)))];
+  const durationNumbers = durationLabel.match(/\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+  const durationUnit = /min/i.test(durationLabel) ? 60 : 1;
+  const targetSeconds = durationNumbers.length > 1
+    ? (durationNumbers[0] + durationNumbers[1]) / 2 * durationUnit
+    : durationNumbers.length === 1 ? durationNumbers[0] * durationUnit : 75;
+  const ranked = scenes.map((scene, index) => {
+    const summary = String(scene.summary ?? "").toLowerCase();
+    const details = [scene.story_function, scene.dominant_mood, scene.primary_subject, scene.temporal_summary, scene.setting]
+      .filter(Boolean).join(" ").toLowerCase();
+    const score = terms.reduce((total, term) => total + (summary.includes(term) ? 3 : details.includes(term) ? 1 : 0), 0);
+    const confidence = (scene.observations ?? []).reduce((sum: number, item: any) => sum + Number(item.confidence ?? 0), 0)
+      / Math.max(1, (scene.observations ?? []).length);
+    return { scene, index, score: score || confidence };
+  });
+  ranked.sort((a, b) => b.score - a.score || a.index - b.index);
+  const selected: Array<{ scene: any; index: number; used: number }> = [];
+  let remaining = Math.max(1, targetSeconds);
+  for (const item of ranked) {
+    if (remaining <= 0.5) break;
+    const available = Math.max(0, Number(item.scene.end_seconds) - Number(item.scene.start_seconds));
+    if (!available) continue;
+    const used = Math.min(available, remaining);
+    selected.push({ ...item, used });
+    remaining -= used;
+  }
+  return selected
+    .sort((a, b) => a.index - b.index)
+    .map(({ scene, used }) => ({
+      ...scene,
+      end_seconds: Math.min(Number(scene.end_seconds), Number(scene.start_seconds) + Math.max(0.1, used)),
+    }));
+};
+
+/**
+ * Build the storyboard from detected scenes and saved edit decisions.
+ * Saved clips are used exactly as saved. Without any, scenes are chosen from the brief.
+ */
+export const buildShots = (projectId: string, scenes: any[], savedClips: any[], brief: string, duration: string): Shot[] => {
+  const scenesById = new Map<string, any>(scenes.map(scene => [scene.scene_id, scene]));
+  // Scene boundaries can move when footage is analyzed again, so skip clips that no longer fit.
+  const usable = savedClips.filter(clip => {
+    const scene = scenesById.get(clip.scene_id);
+    return scene && clip.start_seconds >= scene.start_seconds && clip.end_seconds <= scene.end_seconds;
+  });
+  const clips = usable.length ? usable : selectScenesForBrief(scenes, brief, duration);
+  let nextId = 1;
+  return clips.map(clip => {
+    const scene = scenesById.get(clip.scene_id);
+    const savedId = Number.parseInt(clip.clip_id ?? "", 10);
+    const id = savedId > 0 ? savedId : nextId;
+    nextId = Math.max(nextId, id + 1);
+    const start = clip.start_seconds;
+    const end = clip.end_seconds;
+    const firstFrame = scene.observations?.[0]?.frame_path;
+    return {
+      id,
+      title: scene.summary || "Scene " + (scenes.indexOf(scene) + 1),
+      place: formatTime(start) + " – " + formatTime(end),
+      duration: Math.max(0.1, end - start),
+      start,
+      end,
+      image: firstFrame
+        ? "/api/projects/" + projectId + "/frames/" + firstFrame.split("/").map(encodeURIComponent).join("/")
+        : "",
+      confidence: scene.observations?.[0]?.confidence,
+      sceneId: scene.scene_id,
+      sourceVideoPath: scene.source_video_path,
+      note: [scene.story_function, scene.dominant_mood].filter(Boolean).join(" · "),
+      transition: clip.transition ?? "Cut",
+      selected: clip.included !== false,
+    };
+  });
+};

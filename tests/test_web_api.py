@@ -137,7 +137,7 @@ def test_save_edit_decisions_rejects_interval_outside_detected_scene(
 def test_edit_decision_put_allows_frontend_cors_preflight() -> None:
     from fastapi.testclient import TestClient
 
-    response = TestClient(web_api.app).options(
+    response = TestClient(web_api.app, base_url="http://localhost").options(
         "/api/projects/example/edit-decisions",
         headers={
             "Origin": "http://localhost:5173",
@@ -177,7 +177,7 @@ def test_export_project_renders_included_clips_and_returns_mp4(tmp_path, monkeyp
         output_path.write_bytes(b"rendered-mp4")
 
     monkeypatch.setattr(web_api, "render_approved_shot_timeline", fake_render)
-    response = TestClient(web_api.app).post(
+    response = TestClient(web_api.app, base_url="http://localhost").post(
         f"/api/projects/{project['id']}/export",
         json={
             "aspect_ratio": "9:16",
@@ -204,7 +204,7 @@ def test_export_project_requires_at_least_one_included_clip(tmp_path, monkeypatc
     from fastapi.testclient import TestClient
 
     project = _create_project(tmp_path, monkeypatch)
-    response = TestClient(web_api.app).post(
+    response = TestClient(web_api.app, base_url="http://localhost").post(
         f"/api/projects/{project['id']}/export",
         json={
             "clips": [
@@ -232,7 +232,7 @@ def test_upload_media_commits_duplicate_filenames_as_distinct_files(
     monkeypatch.setattr(web_api, "PROJECTS_DIR", tmp_path)
     project = web_api.create_project(web_api.ProjectCreate(name="Upload project"))
 
-    response = TestClient(web_api.app).post(
+    response = TestClient(web_api.app, base_url="http://localhost").post(
         f"/api/projects/{project['id']}/media",
         files=[
             ("files", ("clip.mp4", b"first-video", "video/mp4")),
@@ -261,7 +261,7 @@ def test_upload_media_rolls_back_batch_when_later_file_exceeds_limit(
     monkeypatch.setattr(web_api, "MAX_UPLOAD_BYTES", 4)
     project = web_api.create_project(web_api.ProjectCreate(name="Upload project"))
 
-    response = TestClient(web_api.app).post(
+    response = TestClient(web_api.app, base_url="http://localhost").post(
         f"/api/projects/{project['id']}/media",
         files=[
             ("files", ("valid.mp4", b"1234", "video/mp4")),
@@ -292,7 +292,9 @@ def test_upload_media_rolls_back_promoted_files_when_project_write_fails(
         original_write(folder, payload)
 
     monkeypatch.setattr(web_api, "_write_project", fail_media_write)
-    response = TestClient(web_api.app, raise_server_exceptions=False).post(
+    response = TestClient(
+        web_api.app, base_url="http://localhost", raise_server_exceptions=False
+    ).post(
         f"/api/projects/{project['id']}/media",
         files=[("files", ("clip.mp4", b"video-content", "video/mp4"))],
     )
@@ -311,7 +313,7 @@ def test_upload_media_never_overwrites_existing_source_file(tmp_path: Path, monk
     existing = source_dir / "clip.mp4"
     existing.write_bytes(b"existing-video")
 
-    response = TestClient(web_api.app).post(
+    response = TestClient(web_api.app, base_url="http://localhost").post(
         f"/api/projects/{project['id']}/media",
         files=[("files", ("clip.mp4", b"new-video", "video/mp4"))],
     )
@@ -330,7 +332,7 @@ def test_get_project_media_serves_uploaded_video(tmp_path: Path, monkeypatch) ->
     source = tmp_path / project["id"] / "source" / "clip.mp4"
     source.write_bytes(b"fake-video-content")
 
-    response = TestClient(web_api.app).get(
+    response = TestClient(web_api.app, base_url="http://localhost").get(
         f"/api/projects/{project['id']}/media/source/clip.mp4",
         headers={"Range": "bytes=0-3"},
     )
@@ -347,7 +349,9 @@ def test_get_project_media_rejects_paths_outside_source(tmp_path: Path, monkeypa
     outside = tmp_path / project["id"] / "private.mp4"
     outside.write_bytes(b"not-public")
 
-    response = TestClient(web_api.app).get(f"/api/projects/{project['id']}/media/private.mp4")
+    response = TestClient(web_api.app, base_url="http://localhost").get(
+        f"/api/projects/{project['id']}/media/private.mp4"
+    )
 
     assert response.status_code == 404
 
@@ -379,3 +383,146 @@ def test_background_analysis_fails_closed_when_runtime_capabilities_are_missing(
     assert saved["analysis_status"] == "failed"
     assert "inspect_media" in saved["analysis_error"]
     assert called is False
+
+
+@pytest.mark.parametrize("status", ["queued", "running"])
+def test_startup_makes_interrupted_analysis_retryable(tmp_path: Path, monkeypatch, status) -> None:
+    from fastapi.testclient import TestClient
+
+    project = _create_project(tmp_path, monkeypatch)
+    project["analysis_status"] = status
+    web_api._write_project(tmp_path / project["id"], project)
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "project.json").write_text("{", encoding="utf-8")
+
+    with TestClient(web_api.app, base_url="http://localhost") as client:
+        saved = client.get(f"/api/projects/{project['id']}").json()
+
+    assert saved["analysis_status"] == "failed"
+    assert "interrupted" in saved["analysis_error"]
+    tasks = BackgroundTasks()
+    assert web_api.start_project_analysis(project["id"], tasks)["analysis_status"] == "queued"
+    assert len(tasks.tasks) == 1
+
+
+def test_startup_keeps_finished_analysis(tmp_path: Path, monkeypatch) -> None:
+    project = _create_project(tmp_path, monkeypatch)
+    project["analysis_status"] = "completed"
+    web_api._write_project(tmp_path / project["id"], project)
+
+    web_api._recover_interrupted_analyses()
+
+    assert web_api.get_project(project["id"]) == project
+
+
+@pytest.mark.parametrize("status", ["queued", "running"])
+def test_upload_is_rejected_during_analysis(tmp_path: Path, monkeypatch, status) -> None:
+    from fastapi.testclient import TestClient
+
+    project = _create_project(tmp_path, monkeypatch)
+    project["analysis_status"] = status
+    web_api._write_project(tmp_path / project["id"], project)
+
+    response = TestClient(web_api.app, base_url="http://localhost").post(
+        f"/api/projects/{project['id']}/media", files=[("files", ("new.mp4", b"new"))]
+    )
+
+    assert response.status_code == 409
+    assert list((tmp_path / project["id"] / "source").iterdir()) == []
+    assert web_api.get_project(project["id"]) == project
+
+
+def test_analysis_cannot_start_during_upload(tmp_path: Path, monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+
+    project = _create_project(tmp_path, monkeypatch)
+    save_uploads = web_api._save_uploads
+    statuses = []
+
+    async def save_while_starting_analysis(*args):
+        with pytest.raises(HTTPException) as exc_info:
+            web_api.start_project_analysis(project["id"], BackgroundTasks())
+        statuses.append(exc_info.value.status_code)
+        return await save_uploads(*args)
+
+    monkeypatch.setattr(web_api, "_save_uploads", save_while_starting_analysis)
+    response = TestClient(web_api.app, base_url="http://localhost").post(
+        f"/api/projects/{project['id']}/media", files=[("files", ("new.mp4", b"new"))]
+    )
+
+    assert response.status_code == 201
+    assert [item["name"] for item in response.json()["media"]] == ["clip.mp4", "new.mp4"]
+    assert statuses == [409]
+    tasks = BackgroundTasks()
+    assert web_api.start_project_analysis(project["id"], tasks)["analysis_status"] == "queued"
+
+
+def test_analysis_keeps_project_changes_made_while_running(tmp_path: Path, monkeypatch) -> None:
+    project = _create_project(tmp_path, monkeypatch)
+    path = tmp_path / project["id"]
+
+    def fake_understand_folder(_folder, *, provider, progress_callback):
+        web_api._update_project(path, lambda saved: saved.update(name="Renamed"))
+        progress_callback("scene_completed", {})
+        return SimpleNamespace(video_count=1, scene_count=0, model_dump=lambda mode: {})
+
+    monkeypatch.setattr(
+        web_api,
+        "probe_runtime_capabilities",
+        lambda _path: SimpleNamespace(require=lambda *_names: None),
+    )
+    monkeypatch.setattr(web_api, "understand_folder", fake_understand_folder)
+
+    web_api._run_project_analysis(project["id"])
+
+    saved = web_api.get_project(project["id"])
+    assert saved["name"] == "Renamed"
+    assert saved["analysis_status"] == "completed"
+
+
+@pytest.mark.parametrize(
+    ("host", "expected"),
+    [
+        ("localhost:8000", 200),
+        ("127.0.0.1:8000", 200),
+        ("web-api:8000", 200),
+        ("evil.example", 400),
+    ],
+)
+def test_api_only_accepts_local_host_names(tmp_path: Path, monkeypatch, host, expected) -> None:
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(web_api, "PROJECTS_DIR", tmp_path)
+    client = TestClient(web_api.app, base_url="http://localhost")
+
+    assert client.get("/api/projects", headers={"Host": host}).status_code == expected
+
+
+def test_edit_decisions_keep_play_order_and_transitions(tmp_path: Path, monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+
+    project = _create_project(tmp_path, monkeypatch)
+    path = tmp_path / project["id"]
+    (path / "source" / "clip.mp4").write_bytes(b"video")
+    scenes = [
+        {
+            "scene_id": f"scene-{index}",
+            "source_video_path": "source/clip.mp4",
+            "start_seconds": index,
+            "end_seconds": index + 1,
+        }
+        for index in range(2)
+    ]
+    web_api.write_json_atomic(path / ".video-agent" / "understanding.json", {"scenes": scenes})
+    clips = [
+        {**scenes[1], "clip_id": "2", "included": True, "transition": "Fade"},
+        {**scenes[0], "clip_id": "1", "included": False, "transition": "Cut"},
+    ]
+    client = TestClient(web_api.app, base_url="http://localhost")
+    url = f"/api/projects/{project['id']}/edit-decisions"
+
+    assert client.put(url, json={"clips": clips}).status_code == 200
+    assert client.get(url).json() == {"clips": clips}
+    clips[0]["transition"] = "Explode"
+    assert client.put(url, json={"clips": clips}).status_code == 422
