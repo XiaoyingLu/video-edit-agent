@@ -31,3 +31,11 @@ _Avoid_: Effect
 **Cut**:
 An instant change from one Clip to the next, with no overlap. The first Clip in the film always enters with a Cut.
 _Avoid_: Hard cut, no transition
+
+**Music**:
+The person's own song or sound file, played under the whole film.
+_Avoid_: Soundtrack, audio track
+
+**Footage sound**:
+The sound recorded with the footage, which each Clip carries into the film.
+_Avoid_: Original audio, clip audio
