@@ -221,7 +221,7 @@ def test_export_project_requires_at_least_one_included_clip(tmp_path, monkeypatc
     )
 
     assert response.status_code == 400
-    assert "at least one scene" in response.json()["detail"]
+    assert "at least one clip" in response.json()["detail"]
 
 
 def test_upload_media_commits_duplicate_filenames_as_distinct_files(
@@ -516,7 +516,7 @@ def test_edit_decisions_keep_play_order_and_transitions(tmp_path: Path, monkeypa
     ]
     web_api.write_json_atomic(path / ".video-agent" / "understanding.json", {"scenes": scenes})
     clips = [
-        {**scenes[1], "clip_id": "2", "included": True, "transition": "Fade"},
+        {**scenes[1], "clip_id": "2", "included": True, "transition": "Wipe"},
         {**scenes[0], "clip_id": "1", "included": False, "transition": "Cut"},
     ]
     client = TestClient(web_api.app, base_url="http://localhost")

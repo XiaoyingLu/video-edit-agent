@@ -24,12 +24,13 @@ from fastapi import BackgroundTasks, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .artifact_tracking import register_artifact
 from .atomic_io import write_json_atomic
 from .config import get_setting
 from .editing.timeline_schemas import DraftTimelineClip, ProjectDraftTimeline
+from .editing.web_transitions import plan_transitions
 from .rendering.shot_renderer import RenderError, render_approved_shot_timeline
 from .runtime_capabilities import probe_runtime_capabilities
 from .understanding.pipeline import understand_folder
@@ -75,7 +76,13 @@ class EditDecision(BaseModel):
     start_seconds: float = Field(ge=0)
     end_seconds: float = Field(gt=0)
     included: bool = True
-    transition: Literal["Cut", "Cross dissolve", "Fade", "Wipe", "Slide"] = "Cut"
+    transition: Literal["Cut", "Cross dissolve", "Fade through black", "Wipe", "Slide"] = "Cut"
+
+    @field_validator("transition", mode="before")
+    @classmethod
+    def rename_legacy_fade(cls, value: object) -> object:
+        """Accept the earlier name for a fade through black."""
+        return "Fade through black" if value == "Fade" else value
 
     @model_validator(mode="after")
     def validate_interval(self):
@@ -438,17 +445,19 @@ def export_project(project_id: str, request: ExportRequest) -> FileResponse:
     """Render the explicitly selected project clips into a downloadable MP4."""
     path = _project_path(project_id)
     if not request.clips or not any(clip.included for clip in request.clips):
-        raise HTTPException(status_code=400, detail="Include at least one scene before exporting")
+        raise HTTPException(status_code=400, detail="Include at least one clip before exporting")
 
     # Reuse the same source-scene and interval validation as autosave.
     save_edit_decisions(project_id, EditDecisions(clips=request.clips))
     understanding_path = path / ".video-agent" / "understanding.json"
     understanding = json.loads(understanding_path.read_text(encoding="utf-8"))
     scenes = {scene["scene_id"]: scene for scene in understanding.get("scenes", [])}
+    included = [clip for clip in request.clips if clip.included]
+    transitions = plan_transitions(
+        [(clip.end_seconds - clip.start_seconds, clip.transition) for clip in included]
+    )
     clips = []
-    for decision in request.clips:
-        if not decision.included:
-            continue
+    for decision, (transition, overlap) in zip(included, transitions, strict=True):
         scene = scenes[decision.scene_id]
         duration = decision.end_seconds - decision.start_seconds
         clips.append(
@@ -462,6 +471,8 @@ def export_project(project_id: str, request: ExportRequest) -> FileResponse:
                 combined_score=100.0,
                 scene_summary=scene.get("summary", ""),
                 pacing_target_seconds=min(12.0, max(0.1, duration)),
+                transition_in=transition,
+                transition_duration_seconds=overlap,
                 pacing_fit="within",
                 pacing_note="Selected in the web editor.",
                 decision="approved",
@@ -469,7 +480,7 @@ def export_project(project_id: str, request: ExportRequest) -> FileResponse:
             )
         )
 
-    duration = sum(clip.duration_seconds for clip in clips)
+    duration = sum(clip.duration_seconds - clip.transition_duration_seconds for clip in clips)
     timeline = ProjectDraftTimeline(
         project_path=str(path),
         source_selection=".video-agent/edit-decisions.json",
