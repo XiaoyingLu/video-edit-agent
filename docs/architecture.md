@@ -87,3 +87,14 @@ start/end points, so transition overlaps are represented as real timing rather t
 being inferred by downstream consumers. The document retains review decisions and
 references its source timeline; it is a planning/interchange artifact, not a render
 instruction or approval to modify source media.
+
+
+## Strict source fingerprint verification
+
+Artifact validation normally uses file size, modification time, and sampled SHA-256
+blocks to avoid rereading every byte of large source videos. For high-assurance
+audits, callers can use `validate_artifact(..., verify_source_content=True)` or
+`validate_all_artifacts(..., verify_source_content=True)` to force a complete
+SHA-256 pass over every source video. This detects content changes outside the
+sampled blocks, including changes made while preserving file size and modification
+time. Full verification is intentionally opt-in because it reads all source media.
