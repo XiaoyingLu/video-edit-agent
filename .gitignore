@@ -11,6 +11,10 @@ dist/
 build/
 *.egg-info/
 
+# Web
+node_modules/
+*.tsbuildinfo
+
 # Secrets and local configuration
 .env
 .env.*
