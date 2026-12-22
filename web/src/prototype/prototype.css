@@ -26,3 +26,5 @@
 .pt-switch{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:30;background:#fff;color:#16181d;border-radius:40px;display:flex;align-items:center;gap:12px;padding:7px 9px;box-shadow:0 8px 34px #000b;font-size:13px;white-space:nowrap}.pt-switch button{border:0;background:#e8eae3;border-radius:50%;width:32px;height:32px;display:grid;place-items:center}
 @media(max-width:1100px){.pt-workspace{grid-template-columns:66px 270px minmax(0,1fr)}.pt-script-layout{grid-template-columns:1fr}.pt-sticky{position:static;order:-1}}
 .pt .editor-layout .pt-screen{max-height:36vh}.pt-timing .trim-fields{flex-direction:column}
+.pt-workspace.wide{grid-template-columns:76px 420px minmax(0,1fr)}.pt-scene-small{margin:22px 0}.pt-scene-small header h2{font-size:16px}.pt-scene-small .pt-script-row{grid-template-columns:92px 1fr;gap:12px;padding:8px}.pt-scene-small .pt-thumb{height:66px}.pt-scene-small .pt-script-title{font-size:15px}.pt-scene-small .pt-script-speech{font-size:13px}.pt-words small{font-size:11px;color:#a9abb4}
+@media(max-width:1100px){.pt-workspace.wide{grid-template-columns:66px 330px minmax(0,1fr)}}

@@ -1,10 +1,10 @@
-// PROTOTYPE, throw away. Three layouts for story, music, titles and captions, switchable with ?variant=A|B|C
+// PROTOTYPE, throw away. Three layouts for story, music, titles and captions, switchable with ?variant=A|B|C|D. D is the one chosen.
 // on the editor's own page. Question: where does each belong? (issue 188)
 import { useEffect, useState } from "react";
 import { Aperture, ArrowLeft, ArrowRight, Check, Film, LayoutDashboard } from "lucide-react";
 import { useFilm } from "./film";
 import { VariantA } from "./VariantA";
-import { VariantB } from "./VariantB";
+import { VariantB, VariantD } from "./VariantB";
 import { VariantC } from "./VariantC";
 import "./prototype.css";
 
@@ -12,6 +12,7 @@ const variants = [
   { key: "A", name: "Everything on a timeline", View: VariantA },
   { key: "B", name: "One workspace, one tool at a time", View: VariantB },
   { key: "C", name: "The film as a script", View: VariantC },
+  { key: "D", name: "Chosen: B with C's script as Story", View: VariantD },
 ];
 const tasks = [["music", "Add music"], ["title", "Fix the title typo"], ["caption", "Fix the caption about the road"], ["draft", "Ask for a new draft"]];
 
