@@ -1,0 +1,13 @@
+{"clips":[
+{"src":"b","start":8,"end":13,"tr":"Cut","name":"Juggler by the fence"},
+{"src":"b","start":86,"end":90,"tr":"Cut","name":"Wheel, getting ready"},
+{"src":"a","start":40,"end":45,"tr":"Cross dissolve","name":"Harbour from the ferry"},
+{"src":"b","start":112,"end":113,"tr":"Cut","name":"Quick 1"},
+{"src":"b","start":138,"end":139,"tr":"Cut","name":"Quick 2"},
+{"src":"b","start":164,"end":165,"tr":"Cut","name":"Quick 3"},
+{"src":"a","start":56,"end":60,"tr":"Fade through black","name":"City across the water"},
+{"src":"b","start":166,"end":170,"tr":"Wipe","name":"Wheel, spinning"},
+{"src":"b","start":216,"end":220,"tr":"Slide","name":"Festival stage"},
+{"src":"a","start":120,"end":125,"tr":"Cross dissolve","name":"Bridge in the distance"}],
+"titles":[{"kind":"opening","text":"A day on the waterfront"},{"kind":"closing","text":"Until next summer"}],
+"captions":[{"clip":0,"from":1.5,"to":4.5,"text":"Not dropped it once so far."},{"clip":2,"from":1,"to":4,"text":"You can see the whole city from here."},{"clip":7,"from":0.8,"to":3.4,"text":"How is he still standing?"}]}

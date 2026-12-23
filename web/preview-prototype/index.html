@@ -1,0 +1,34 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>PROTOTYPE: film preview</title>
+<!-- PROTOTYPE, throw away. Question: how should the browser play the whole film?
+     ?variant=A live from originals, B live from small copies, C quick render, D the real export. Edits live in memory only. -->
+<link rel="icon" href="data:,"><style>
+@font-face{font-family:Lato;src:url(/media/Lato-Regular.ttf)}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui;background:#f4f2ee;color:#22201c;padding:16px 16px 90px}
+main{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:18px;max-width:1500px;margin:auto}h1{font-size:18px;margin:0 0 10px}h2{font-size:13px;margin:16px 0 6px}
+#box{background:#111;border-radius:10px;height:min(66vh,calc((100vw - 400px)*.5625));display:flex;justify-content:center;align-items:center;overflow:hidden}
+#stage{position:relative;overflow:hidden;background:#000;container-type:size;height:100%;aspect-ratio:16/9}
+#stage.p{aspect-ratio:9/16}#stage.s{aspect-ratio:1}
+#stage video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;visibility:hidden}
+.txt{position:absolute;z-index:9;left:50%;transform:translateX(-50%);color:#fff;font-family:Lato;text-align:center;white-space:nowrap;line-height:1.2}
+#title{top:50%;transform:translate(-50%,-50%);font-size:4.5cqw;background:#0000006b;padding:.94cqw}#cap{bottom:12cqh;font-size:3.5cqw}
+#wait{position:absolute;inset:0;z-index:12;background:#000a;color:#fff;display:grid;place-items:center;text-align:center;font-size:16px}[hidden]{display:none!important}
+.row{display:flex;gap:8px;align-items:center;margin:6px 0}#seek{flex:1}button,select,input[type=text]{font:inherit;padding:5px 9px;border:1px solid #bbb5a9;border-radius:6px;background:#fff}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #2660a4}
+#clips{display:flex;gap:4px;margin-top:10px}#clips button{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;padding:8px 5px}#clips .on{background:#dfe9f6;border-color:#2660a4}
+aside{background:#fff;border-radius:10px;padding:14px;font-size:13px}aside label{display:flex;gap:8px;align-items:center;margin:6px 0}aside input[type=text],aside select{flex:1;min-width:0}aside input[type=range]{flex:1}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}td{padding:2px 0}td+td{text-align:right}
+#bar{position:fixed;z-index:20;bottom:14px;left:50%;transform:translateX(-50%);background:#22201c;color:#fff;border-radius:12px;padding:8px;display:flex;gap:6px;white-space:nowrap}#bar button{background:none;color:#fff;border-color:#666}#bar .on{background:#fff;color:#22201c}
+@media(max-width:900px){main{grid-template-columns:1fr}#box{height:56vw}#bar{font-size:12px}}
+</style>
+<h1>Prototype: playing the whole film</h1><main><section>
+<div id="box"><div id="stage"><div id="title" class="txt" hidden></div><div id="cap" class="txt" hidden></div><div id="wait" hidden></div></div></div>
+<div class="row"><button id="play">Play</button><span id="now">0:00.0</span><input id="seek" type="range" min="0" step="0.05" value="0" aria-label="Position in film"><span id="len"></span></div>
+<div id="clips"></div><p id="about"></p></section>
+<aside><b id="cname"></b>
+<label>Starts at <input id="in" type="range" step="0.1"><span id="inv"></span></label><label>Ends at <input id="out" type="range" step="0.1"><span id="outv"></span></label>
+<label>Enters with <select id="tr"><option>Cut<option>Cross dissolve<option>Fade through black<option>Wipe<option>Slide</select></label><label><input id="mute" type="checkbox">Mute this Clip</label>
+<h2>Film</h2><label>Shape <select id="shape"><option value="">16:9<option value="p">9:16<option value="s">1:1</select></label>
+<label>Opening title <input id="t0" type="text"></label><label><input id="capon" type="checkbox" checked>Show captions (stand-in words)</label><div id="caps"></div>
+<label>Music <input id="mv" type="range" min="0" max="1" step="0.01" value="0.35"></label><label>Footage sound <input id="fv" type="range" min="0" max="1" step="0.01" value="0.8"></label><label><input id="dip" type="checkbox" checked>Lower music when people talk</label>
+<h2>How it's playing</h2><table id="stats"></table><button id="reset">Start counting again</button></aside></main>
+<div id="bar"></div><script src="player.js" type="module"></script></html>
