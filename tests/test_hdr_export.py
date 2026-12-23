@@ -1,4 +1,4 @@
-"""Export HDR footage and check its colors against what Chrome shows for the same clip."""
+"""Export HDR footage and check its colors against what Chrome shows for the same footage."""
 
 import json
 import shutil
@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from video_edit_agent import web_api
 from video_edit_agent.rendering.hdr_color import bt709_filters
 
-# HDR signal levels (red, green, blue), one per vertical bar of the generated clip.
+# HDR signal levels (red, green, blue), one per vertical bar of the generated footage.
 BARS = {
     "shadow": (0.2, 0.2, 0.2),
     "grey": (0.5, 0.5, 0.5),
@@ -23,7 +23,7 @@ BARS = {
     "red coat": (0.55, 0.22, 0.2),
 }
 
-# What Chrome 159 on an ordinary (SDR) display shows for each bar of hdr_clip(), read back from
+# What Chrome 159 on an ordinary (SDR) display shows for each bar of _hdr_footage(), read back from
 # the page. Measured, not calculated, so that these can disagree with the renderer.
 CHROME_HLG = {
     "shadow": (31, 31, 31),
@@ -45,7 +45,7 @@ CHROME_PQ = {
     "grass": (0, 126, 0),
     "red coat": (204, 0, 0),
 }
-# An ordinary clip shows the levels it was made with.
+# Ordinary footage shows the levels it was made with.
 ORDINARY = {name: tuple(round(level * 255) for level in bar) for name, bar in BARS.items()}
 # Too small a difference to notice, but room for H.264 compression.
 TOLERANCE = 5
@@ -57,8 +57,8 @@ def _needs_ffmpeg() -> None:
         pytest.skip("FFmpeg and ffprobe are required for the export integration test")
 
 
-def hdr_clip(path: Path, transfer: str = "arib-std-b67") -> None:
-    """Write a 2-second 10-bit HEVC clip, marked like an iPhone's unless told otherwise."""
+def _hdr_footage(path: Path, transfer: str = "arib-std-b67") -> None:
+    """Write a 2-second 10-bit HEVC video, marked like an iPhone's unless told otherwise."""
     pixels = b"".join(
         round(level * 65535).to_bytes(2, "little") for bar in BARS.values() for level in bar
     )
@@ -161,7 +161,7 @@ def _assert_marked_bt709(film: Path) -> None:
 
 
 def test_iphone_only_film_exports_the_colors_chrome_shows(tmp_path, monkeypatch) -> None:
-    hdr_clip(tmp_path / "iphone.mov")
+    _hdr_footage(tmp_path / "iphone.mov")
 
     film = _export(tmp_path, monkeypatch, [("iphone.mov", "Cut"), ("iphone.mov", "Cross dissolve")])
 
@@ -171,7 +171,7 @@ def test_iphone_only_film_exports_the_colors_chrome_shows(tmp_path, monkeypatch)
 
 
 def test_hdr10_film_exports_the_colors_chrome_shows(tmp_path, monkeypatch) -> None:
-    hdr_clip(tmp_path / "camera.mp4", "smpte2084")
+    _hdr_footage(tmp_path / "camera.mp4", "smpte2084")
 
     film = _export(tmp_path, monkeypatch, [("camera.mp4", "Cut")])
 
@@ -180,8 +180,8 @@ def test_hdr10_film_exports_the_colors_chrome_shows(tmp_path, monkeypatch) -> No
     _assert_colors(_colors(film, 1), CHROME_PQ, tolerance=8)
 
 
-def _ordinary_clip(path: Path, matrix: str, *, tagged: bool = True) -> None:
-    """Write a 2-second ordinary clip showing the bars' levels as they are."""
+def _ordinary_footage(path: Path, matrix: str, *, tagged: bool = True) -> None:
+    """Write a 2-second ordinary video showing the bars' levels as they are."""
     pixels = bytes(round(level * 255) for bar in BARS.values() for level in bar)
     tag = matrix if tagged else "unknown"
     subprocess.run(
@@ -202,9 +202,9 @@ def _ordinary_clip(path: Path, matrix: str, *, tagged: bool = True) -> None:
 @pytest.mark.parametrize("ordinary", ["bt709", "untagged", "smpte170m"])
 @pytest.mark.parametrize("hdr_first", [True, False])
 def test_mixed_film_keeps_every_clips_colors(tmp_path, monkeypatch, ordinary, hdr_first) -> None:
-    hdr_clip(tmp_path / "iphone.mov")
+    _hdr_footage(tmp_path / "iphone.mov")
     matrix = "bt709" if ordinary == "untagged" else ordinary
-    _ordinary_clip(tmp_path / "ordinary.mp4", matrix, tagged=ordinary != "untagged")
+    _ordinary_footage(tmp_path / "ordinary.mp4", matrix, tagged=ordinary != "untagged")
     names = ["iphone.mov", "ordinary.mp4"] if hdr_first else ["ordinary.mp4", "iphone.mov"]
 
     film = _export(tmp_path, monkeypatch, [(names[0], "Cut"), (names[1], "Cross dissolve")])

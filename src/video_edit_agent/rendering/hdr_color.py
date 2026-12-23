@@ -17,6 +17,8 @@ from typing import Any
 
 import numpy as np
 
+from .renderer import RenderError
+
 _LUT_SIZE = 65
 # Brightness of white paper in HDR video, and of the brightest highlight kept, in nits.
 _REFERENCE_WHITE = 203.0
@@ -93,19 +95,19 @@ def _is_hdr(stream: dict[str, Any]) -> bool:
 
 
 # Without accurate rounding, FFmpeg 7 on ARM darkens bt601 video by several levels.
-_TO_BT709 = (
+_BT709_OUTPUT = (
     "scale=out_color_matrix=bt709:out_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,"
     "format=yuv420p,"
     "setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709"
 )
 
 
-def _ordinary_filter(stream: dict[str, Any]) -> str:
+def _ordinary_clip_filter(stream: dict[str, Any]) -> str:
     """Match an ordinary Clip to the converted ones, which FFmpeg would otherwise guess at."""
     if stream.get("color_space", "unknown") == "unknown":
         # Players take unmarked video for bt709, but FFmpeg takes it for bt601.
-        return f"setparams=colorspace=bt709,{_TO_BT709}"
-    return _TO_BT709
+        return f"setparams=colorspace=bt709,{_BT709_OUTPUT}"
+    return _BT709_OUTPUT
 
 
 @contextmanager
@@ -123,16 +125,19 @@ def bt709_filters(video_streams: list[dict[str, Any]]) -> Iterator[list[str] | N
         filters = []
         for stream in video_streams:
             if not _is_hdr(stream):
-                filters.append(_ordinary_filter(stream))
+                filters.append(_ordinary_clip_filter(stream))
                 continue
             transfer = stream["color_transfer"]
             lut = Path(folder) / f"{transfer}.cube"
             if not lut.exists():
-                _write_lut(lut, transfer)
+                try:
+                    _write_lut(lut, transfer)
+                except OSError as exc:
+                    raise RenderError(f"could not prepare HDR color conversion: {exc}") from exc
             filters.append(
                 "scale=in_color_matrix=bt2020:out_range=pc,format=gbrp12le,"
                 f"lut3d=file={_escape(lut)}:interp=tetrahedral,"
                 # The last filter drops HDR notes to the screen, which no longer apply.
-                f"setparams=range=pc:colorspace=gbr,{_TO_BT709},sidedata=mode=delete"
+                f"setparams=range=pc:colorspace=gbr,{_BT709_OUTPUT},sidedata=mode=delete"
             )
         yield filters
