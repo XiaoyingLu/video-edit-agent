@@ -53,3 +53,7 @@ The Title that belongs to the end of the film, whichever Clip is there.
 **Clip title**:
 A Title that belongs to one Clip and moves with it.
 _Avoid_: Lower third
+
+**Caption**:
+Words shown on screen for speech in the footage. It belongs to the footage, so it appears in every Clip that includes that moment.
+_Avoid_: Subtitle, transcript, title
