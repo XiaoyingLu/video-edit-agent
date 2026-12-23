@@ -67,6 +67,21 @@ jobs:
       - name: Type check and build
         run: npm run build
 
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Make a tiny film in a real browser
+        run: docker compose run --rm --build browser-test
+      - name: Keep the screenshot and logs of a failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-test-results
+          path: browser-test-results
+          if-no-files-found: ignore
+
   docker-build:
     runs-on: ubuntu-latest
     steps:

@@ -15,6 +15,7 @@ dist
 .env.*
 !.env.example
 .video-agent
+**/node_modules
 # Personal footage and generated media should never enter the image build context.
 *.mp4
 *.mov

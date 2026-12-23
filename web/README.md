@@ -47,4 +47,4 @@ npm test
 npm run build
 ```
 
-CI runs both on every pull request.
+CI runs both on every pull request. It also makes a tiny film with the whole editor in a real browser; see [the browser test](../browser_tests/README.md).

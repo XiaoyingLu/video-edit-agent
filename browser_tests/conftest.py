@@ -1,0 +1,142 @@
+"""Run the real editor for the browser tests, with a fake Ollama and a throwaway projects folder."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from urllib.error import URLError
+from urllib.parse import urlsplit
+from urllib.request import urlopen
+
+import pytest
+from playwright.sync_api import Browser, Page, sync_playwright
+
+from tests.fake_ollama import FakeOllama
+
+WEB_DIR = Path(__file__).parents[1] / "web"
+RESULTS_DIR = Path(os.environ.get("BROWSER_TEST_RESULTS", "browser-test-results")).resolve()
+START_TIMEOUT_SECONDS = 60
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(item, call):
+    """Keep a screenshot of the page when a test fails."""
+    report = yield
+    if report.failed and "page" in getattr(item, "funcargs", {}):
+        try:
+            item.funcargs["page"].screenshot(
+                path=RESULTS_DIR / f"{item.name}-{report.when}.png", full_page=True
+            )
+        except Exception as exc:  # A broken page must not hide why the test failed.
+            report.sections.append(("Screenshot", f"Could not take a screenshot: {exc}"))
+    return report
+
+
+def _free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+@contextmanager
+def _server(name: str, command: list[str], ready_url: str, **options) -> Iterator[None]:
+    """Run a server until the block ends, keeping its output in the results folder."""
+    log_path = RESULTS_DIR / f"{name}.log"
+    with log_path.open("w", encoding="utf-8") as log:
+        process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, **options)
+        try:
+            deadline = time.monotonic() + START_TIMEOUT_SECONDS
+            while True:
+                try:
+                    with urlopen(ready_url, timeout=5):
+                        break
+                except (URLError, OSError) as exc:
+                    if process.poll() is not None or time.monotonic() > deadline:
+                        output = log_path.read_text(encoding="utf-8")
+                        raise RuntimeError(f"{name} did not start:\n{output}") from exc
+                    time.sleep(0.2)
+            yield
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def results_dir() -> Path:
+    """An empty folder for logs and screenshots."""
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    for old in [*RESULTS_DIR.glob("*.log"), *RESULTS_DIR.glob("*.png")]:
+        old.unlink()
+    return RESULTS_DIR
+
+
+@pytest.fixture
+def ollama() -> Iterator[FakeOllama]:
+    with FakeOllama() as server:
+        yield server
+
+
+@pytest.fixture
+def editor_url(ollama: FakeOllama, tmp_path: Path) -> Iterator[str]:
+    """The address of a running editor that has no projects yet."""
+    api_url = f"http://127.0.0.1:{_free_port()}"
+    web_port = _free_port()
+    web_url = f"http://127.0.0.1:{web_port}"
+    api_env = {
+        **os.environ,
+        "VIDEO_PROJECTS_DIR": str(tmp_path / "projects"),
+        "VISION_PROVIDER": "ollama",
+        "OLLAMA_BASE_URL": ollama.url,
+        # The model is fake, so it needs none of the memory a real one would.
+        "OLLAMA_MIN_MEMORY_GB": "0.01",
+    }
+    api_command = [sys.executable, "-m", "uvicorn", "video_edit_agent.web_api:app"]
+    api_command += ["--port", str(urlsplit(api_url).port)]
+    web_command = ["node", "node_modules/vite/bin/vite.js", "--host", "127.0.0.1"]
+    web_command += ["--port", str(web_port), "--strictPort"]
+    with (
+        _server("web-api", api_command, f"{api_url}/api/health", env=api_env),
+        _server(
+            "web", web_command, web_url, cwd=WEB_DIR, env={**os.environ, "WEB_API_URL": api_url}
+        ),
+    ):
+        yield web_url
+
+
+@pytest.fixture(scope="session")
+def browser() -> Iterator[Browser]:
+    # Playwright's own Chromium can't play H.264, which the editor's previews and films use.
+    chromium = shutil.which("chromium")
+    if chromium is None:
+        pytest.fail("Chromium is not installed. Run: docker compose run --rm --build browser-test")
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=chromium)
+        yield browser
+        browser.close()
+
+
+@pytest.fixture
+def page(browser: Browser, editor_url: str, results_dir: Path) -> Iterator[Page]:
+    """The editor, open in a browser that can only reach this computer."""
+    context = browser.new_context(base_url=editor_url, viewport={"width": 1440, "height": 1000})
+    context.route(
+        lambda url: urlsplit(url).hostname not in {"127.0.0.1", None}, lambda route: route.abort()
+    )
+    page = context.new_page()
+    with (results_dir / "browser.log").open("w", encoding="utf-8") as log:
+        page.on("console", lambda message: print(message.type, message.text, file=log, flush=True))
+        page.on("pageerror", lambda error: print("page error", error, file=log, flush=True))
+        page.goto("/")
+        yield page
+        context.close()
