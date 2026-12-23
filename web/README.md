@@ -38,7 +38,7 @@ npm install
 npm run dev
 ```
 
-When running outside Compose, configure Vite's `/api` proxy to point at the API host reachable from your machine.
+When running outside Compose, set `WEB_API_URL` to the API's address, such as `http://127.0.0.1:8000`.
 
 ## Test and build
 

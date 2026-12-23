@@ -16,4 +16,4 @@ Logs from the web app, the web API and the browser are saved in `browser-test-re
 
 Only the AI model is faked. The web app, web API, Scene detection and FFmpeg are the ones people use. The browser is Debian's Chromium, because the one that comes with Playwright can't play H.264 video.
 
-`tests/fake_ollama.py` answers in place of Ollama over HTTP, so the app's own requests, checks and retries still run. A test can make it slow, stopped, missing a model or give a bad answer through the `ollama` fixture. The ordinary tests can use it too.
+`tests/fake_ollama.py` answers in place of Ollama over HTTP, so the app's own requests, checks and retries still run. A test can make it slow, stopped, missing a model or give a bad answer through the `ollama` fixture. The ordinary tests can use the same `FakeOllama` class.

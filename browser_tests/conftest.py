@@ -90,7 +90,8 @@ def ollama() -> Iterator[FakeOllama]:
 @pytest.fixture
 def editor_url(ollama: FakeOllama, tmp_path: Path) -> Iterator[str]:
     """The address of a running editor that has no projects yet."""
-    api_url = f"http://127.0.0.1:{_free_port()}"
+    api_port = _free_port()
+    api_url = f"http://127.0.0.1:{api_port}"
     web_port = _free_port()
     web_url = f"http://127.0.0.1:{web_port}"
     api_env = {
@@ -102,7 +103,7 @@ def editor_url(ollama: FakeOllama, tmp_path: Path) -> Iterator[str]:
         "OLLAMA_MIN_MEMORY_GB": "0.01",
     }
     api_command = [sys.executable, "-m", "uvicorn", "video_edit_agent.web_api:app"]
-    api_command += ["--port", str(urlsplit(api_url).port)]
+    api_command += ["--port", str(api_port)]
     web_command = ["node", "node_modules/vite/bin/vite.js", "--host", "127.0.0.1"]
     web_command += ["--port", str(web_port), "--strictPort"]
     with (

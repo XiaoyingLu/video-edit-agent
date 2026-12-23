@@ -1,5 +1,8 @@
 """The fake Ollama server, used through the app's own client."""
 
+import threading
+import time
+
 import pytest
 
 from tests.fake_ollama import FakeOllama
@@ -58,6 +61,19 @@ def test_can_be_stopped_and_started_again_at_the_same_address(ollama) -> None:
         ask(ollama)
     ollama.start()
     assert ask(ollama)["description"] == "Fake answer"
+
+
+def test_stopping_drops_a_request_in_progress(ollama) -> None:
+    ollama.delay_seconds = 30
+
+    def stop_once_asked() -> None:
+        while not ollama.requests:
+            time.sleep(0.01)
+        ollama.stop()
+
+    threading.Thread(target=stop_once_asked, daemon=True).start()
+    with pytest.raises(ModelClientError, match="Could not reach Ollama"):
+        ask(ollama, timeout_seconds=10)
 
 
 def test_can_be_missing_a_model(ollama) -> None:

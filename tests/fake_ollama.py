@@ -57,7 +57,11 @@ class FakeOllama:
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self) -> None:
                 body = self.rfile.read(int(self.headers["Content-Length"]))
-                status, reply = fake._respond(self.path, json.loads(body))
+                payload = json.loads(body)
+                fake.requests.append((self.path, payload))
+                if fake._stopping.wait(fake.delay_seconds):
+                    return  # Stopped while answering, so the connection drops.
+                status, reply = fake._respond(self.path, payload)
                 content = json.dumps(reply).encode()
                 try:
                     self.send_response(status)
@@ -92,8 +96,6 @@ class FakeOllama:
         self.stop()
 
     def _respond(self, path: str, payload: dict) -> tuple[int, dict]:
-        self.requests.append((path, payload))
-        self._stopping.wait(self.delay_seconds)
         model = payload.get("model")
         if model in self.missing_models:
             return 404, {"error": f"model '{model}' not found"}

@@ -58,8 +58,11 @@ def _color_at(film: Path, seconds: float) -> str:
     return {red: "red", green: "green", blue: "blue"}[strongest]
 
 
-def _mean_volume_db(film: Path) -> float:
-    report = _run("ffmpeg", "-i", film, "-map", "0:a", "-af", "volumedetect", "-f", "null", "-")
+def _mean_volume_db(film: Path, start: float, end: float) -> float:
+    report = _run(
+        *("ffmpeg", "-ss", str(start), "-to", str(end), "-i", film),
+        *("-map", "0:a", "-af", "volumedetect", "-f", "null", "-"),
+    )
     match = re.search(r"mean_volume: (\S+) dB", report.stderr.decode())
     assert match, "The film has no sound to measure"
     return float(match[1])
@@ -109,7 +112,7 @@ def test_make_a_film_from_uploaded_footage(
     page.get_by_role("button", name="Preview film").click()
     page.get_by_role("combobox").filter(has_text="720p").select_option("720p")
     page.get_by_role("combobox").filter(has_text="9:16").select_option(label="9:16")
-    with page.expect_download() as download:
+    with page.expect_download(timeout=EXPORT_TIMEOUT_MS) as download:
         page.get_by_role("button", name="Render & download MP4").click()
         _wait_for(page, page.get_by_text("rendered and downloaded"), EXPORT_TIMEOUT_MS)
     assert download.value.suggested_filename == "Tiny-film.mp4"
@@ -125,5 +128,6 @@ def test_make_a_film_from_uploaded_footage(
     assert _color_at(film, 2.2) == "red"
     assert _color_at(film, 2.8) == "blue"
     assert _color_at(film, 6.2) == "blue"
-    assert _mean_volume_db(film) > -40
+    assert _mean_volume_db(film, 0, 2.4) > -40
+    assert _mean_volume_db(film, 2.6, 6.4) > -40
     assert _seconds_played_to_the_end(browser, film) == pytest.approx(6.5, abs=0.15)
