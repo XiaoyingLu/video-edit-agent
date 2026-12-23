@@ -1,4 +1,5 @@
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -237,7 +238,7 @@ def test_shot_renderer_supports_crop_and_pad_fit_modes(tmp_path):
         fit_mode="crop",
     )
     crop_graph = crop[crop.index("-filter_complex") + 1]
-    assert "force_original_aspect_ratio=increase,crop=1080:1920" in crop_graph
+    assert "force_original_aspect_ratio=increase:force_divisible_by=2,crop=1080:1920" in crop_graph
     pad = _build_shot_render_command(
         "ffmpeg",
         [(tmp_path / "one.mp4", 0, 2, False, "cut", 0)],
@@ -711,6 +712,47 @@ def test_render_approved_shot_timeline_with_real_ffmpeg(tmp_path):
     assert report.segment_count == 2
     assert report.source_video_count == 2
     assert report.actual_duration_seconds == pytest.approx(3.6, abs=0.2)
+
+
+@pytest.mark.parametrize("fit_mode", ["crop", "pad"])
+def test_portrait_clip_is_scaled_to_even_dimensions(tmp_path, fit_mode):
+    """Odd scaled heights can crash FFmpeg on ARM when clips' color standards differ (#200).
+
+    The crash depends on the CPU and on memory layout, so check the sizes FFmpeg really uses.
+    """
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        pytest.skip("FFmpeg is required for the renderer integration test")
+
+    clips = []
+    for name, size, colorspace in (
+        ("landscape.mp4", "384x216", "bt709"),
+        ("portrait.mp4", "216x384", "smpte170m"),
+    ):
+        source = tmp_path / name
+        subprocess.run(
+            [ffmpeg, "-v", "error", "-y", "-f", "lavfi"]
+            + ["-i", f"testsrc2=size={size}:rate=30:duration=0.5"]
+            + ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-colorspace", colorspace, str(source)],
+            check=True,
+            capture_output=True,
+        )
+        clips.append((source, 0, 0.5, False, "cut", 0))
+
+    # Unrounded, the portrait clip would be 192x341 when cropped and 61x108 when padded.
+    command = _build_shot_render_command(
+        ffmpeg, clips, tmp_path / "out.mp4", 192, 108, fit_mode=fit_mode
+    )
+    result = subprocess.run(
+        [command[0], "-loglevel", "verbose", *command[1:]],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    scaled = re.findall(r"w:216 h:384 .*-> w:(\d+) h:(\d+)", result.stderr)
+    assert scaled
+    assert all(int(width) % 2 == 0 and int(height) % 2 == 0 for width, height in scaled)
 
 
 @pytest.mark.parametrize(

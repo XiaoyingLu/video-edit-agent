@@ -286,13 +286,17 @@ def _build_shot_render_command(
         else:
             x_position = f"{anchor_x:.6f}"
             y_position = f"{anchor_y:.6f}"
+        # Keep scaled sizes even: FFmpeg's ARM RGB-to-YUV conversion, used when joined clips
+        # have different color standards, writes past the end of odd-height frames (#200).
         fit_filters = (
-            f"scale=w={width}:h={height}:force_original_aspect_ratio=increase,"
+            f"scale=w={width}:h={height}:force_original_aspect_ratio=increase:"
+            f"force_divisible_by=2,"
             f"crop={width}:{height}:"
             f"x='max(0,min(iw-ow,iw*({x_position})-ow/2))':"
             f"y='max(0,min(ih-oh,ih*({y_position})-oh/2))'"
             if fit_mode == "crop"
-            else f"scale=w={width}:h={height}:force_original_aspect_ratio=decrease,"
+            else f"scale=w={width}:h={height}:force_original_aspect_ratio=decrease:"
+            f"force_divisible_by=2,"
             f"pad=width={width}:height={height}:x=(ow-iw)/2:y=(oh-ih)/2"
         )
         filters.append(
