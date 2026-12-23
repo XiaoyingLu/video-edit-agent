@@ -44,7 +44,8 @@ def _run_probe(executable: str, path: Path, timeout: float = 60) -> dict[str, An
         "-v",
         "error",
         "-show_entries",
-        "format=duration:stream=codec_type,codec_name,width,height,sample_rate,channels,pix_fmt,avg_frame_rate",
+        "format=duration:stream=codec_type,codec_name,width,height,sample_rate,channels,pix_fmt,avg_frame_rate,"
+        "color_space,color_transfer",
         "-of",
         "json",
         str(path),

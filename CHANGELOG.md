@@ -8,6 +8,8 @@ semantic-versioning history.
 
 ## Unreleased
 
+- Exports show iPhone HDR footage in the colors Chrome shows, instead of flat and
+  grey, and are always marked as ordinary (bt709) video when they contain HDR.
 - Local-first personal video analysis, story planning, footage matching,
   reviewable timelines, rendering, subtitles, and soundtrack workflows.
 - Ollama vision support and opt-in Apple Silicon MLX providers, including
