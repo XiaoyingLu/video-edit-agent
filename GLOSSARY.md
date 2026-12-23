@@ -13,11 +13,11 @@ A continuous stretch of source footage found by scene detection. One Scene can s
 _Avoid_: Shot, story scene
 
 **Story beat**:
-A planned part of the story, such as the opening or the ending, made up of one or more Shots.
+A part of the story, such as the opening or the ending. In the browser it holds Clips; on the command line it is planned as Shots, which Clips then fill.
 _Avoid_: Scene, planned scene
 
 **Shot**:
-A planned moment in the storyboard that needs footage. A Clip fills it.
+A planned moment in the command line's storyboard that needs footage. A Clip fills it. The browser has no Shots.
 _Avoid_: Clip, scene
 
 **Clip**:
