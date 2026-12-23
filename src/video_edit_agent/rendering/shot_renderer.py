@@ -14,6 +14,7 @@ from .atomic_staging import RunWorkspace
 from .audio_mix import append_music_input, append_music_mix, resolve_selected_music
 from .face_reframing import detect_face_crop_paths
 from .frame_audit import FrameAuditError, audit_rendered_frames, validate_title_font
+from .hdr_color import bt709_filters
 from .overlay_filters import _append_asset_overlay_filters, _append_title_overlay_filters
 from .renderer import (
     RenderError,
@@ -229,6 +230,7 @@ def _build_shot_render_command(
     crop_anchors: list[tuple[float, float]] | None = None,
     crop_paths: list[list[tuple[float, float, float]]] | None = None,
     zoom_paths: list[list[tuple[float, float, float]]] | None = None,
+    color_filters: list[str] | None = None,
     music_path: Path | None = None,
     music_mode: str = "blend",
     music_volume: float = 0.22,
@@ -276,6 +278,10 @@ def _build_shot_render_command(
         if zoom_paths is not None and len(zoom_paths) != len(clips):
             raise ValueError("zoom_paths must contain one path per clip")
         zoom_path = zoom_paths[index] if zoom_paths is not None else []
+        if color_filters is not None and len(color_filters) != len(clips):
+            raise ValueError("color_filters must contain one filter per clip")
+        # Last, when the picture is at its final size: converting full 4K frames is slow.
+        color_filter = f"{color_filters[index]}," if color_filters is not None else ""
         if path:
             if any(not (0 <= x <= 1 and 0 <= y <= 1) or timestamp < 0 for timestamp, x, y in path):
                 raise ValueError(
@@ -304,7 +310,7 @@ def _build_shot_render_command(
             f"setpts=PTS-STARTPTS,{fit_filters},"
             f"setsar=1,fps={_seconds(frame_rate)},settb=AVTB,"
             f"{_beat_zoom_filter(zoom_path, width, height)}"
-            f"format=yuv420p[v{index}]"
+            f"{color_filter}format=yuv420p[v{index}]"
         )
         if has_audio:
             filters.append(
@@ -530,6 +536,7 @@ def _render_and_validate_shot_output(
     crop_anchors_path: Path | None,
     beat_punch_in: bool,
     clip_inputs: list[tuple[Path, float, float, bool, str, float]],
+    color_filters: list[str] | None,
     has_titles: bool,
 ) -> tuple[dict, dict, dict, float, dict] | None:
     """Build, execute, and verify FFmpeg output without registering project artifacts."""
@@ -572,6 +579,7 @@ def _render_and_validate_shot_output(
             crop_anchors=crop_anchors,
             crop_paths=crop_paths,
             zoom_paths=zoom_paths,
+            color_filters=color_filters,
             title_overlays=approved_titles,
             asset_overlays=asset_overlays,
             music_path=selected_music,
@@ -841,7 +849,7 @@ def render_approved_shot_timeline(
         ffmpeg_version_result.stdout or ffmpeg_version_result.stderr or ""
     ).splitlines()
     render_config = {
-        "cache_schema": 2,
+        "cache_schema": 3,
         "title_font": configured_font,
         "ffmpeg_version": ffmpeg_version[0] if ffmpeg_version else "unknown",
         "width": width,
@@ -925,39 +933,49 @@ def render_approved_shot_timeline(
             destination.unlink(missing_ok=True)
 
     if render_result is None:
-        render_result = _render_and_validate_shot_output(
-            root=root,
-            timeline_file=timeline_file,
-            timeline=timeline,
-            approved=approved,
-            approved_titles=approved_titles,
-            asset_overlays=approved_assets,
-            selected_music=selected_music,
-            music_mode=music_mode,
-            music_volume=music_volume,
-            music_fade_in=music_fade_in,
-            music_fade_out=music_fade_out,
-            music_ducking=music_ducking,
-            music_loudness_normalization=music_loudness_normalization,
-            music_target_lufs=music_target_lufs,
-            music_true_peak_db=music_true_peak_db,
-            music_loudness_range=music_loudness_range,
-            ffmpeg=ffmpeg,
-            ffprobe=ffprobe,
-            destination=destination,
-            width=width,
-            height=height,
-            frame_rate=output_frame_rate,
-            expected_duration=expected_duration,
-            timeout_seconds=timeout_seconds,
-            dry_run=dry_run,
-            fit_mode=fit_mode,
-            reframe_mode=reframe_mode,
-            crop_anchors_path=crop_anchors_path,
-            beat_punch_in=beat_punch_in,
-            clip_inputs=clip_inputs,
-            has_titles=bool(approved_titles),
-        )
+        video_streams = [
+            next(
+                item
+                for item in source_cache[source][0]["streams"]
+                if item.get("codec_type") == "video"
+            )
+            for source, *_ in clip_inputs
+        ]
+        with bt709_filters(video_streams) as color_filters:
+            render_result = _render_and_validate_shot_output(
+                root=root,
+                timeline_file=timeline_file,
+                timeline=timeline,
+                approved=approved,
+                approved_titles=approved_titles,
+                asset_overlays=approved_assets,
+                selected_music=selected_music,
+                music_mode=music_mode,
+                music_volume=music_volume,
+                music_fade_in=music_fade_in,
+                music_fade_out=music_fade_out,
+                music_ducking=music_ducking,
+                music_loudness_normalization=music_loudness_normalization,
+                music_target_lufs=music_target_lufs,
+                music_true_peak_db=music_true_peak_db,
+                music_loudness_range=music_loudness_range,
+                ffmpeg=ffmpeg,
+                ffprobe=ffprobe,
+                destination=destination,
+                width=width,
+                height=height,
+                frame_rate=output_frame_rate,
+                expected_duration=expected_duration,
+                timeout_seconds=timeout_seconds,
+                dry_run=dry_run,
+                fit_mode=fit_mode,
+                reframe_mode=reframe_mode,
+                crop_anchors_path=crop_anchors_path,
+                beat_punch_in=beat_punch_in,
+                clip_inputs=clip_inputs,
+                color_filters=color_filters,
+                has_titles=bool(approved_titles),
+            )
         if render_result is not None:
             try:
                 store_render_cache(destination, cache_file)
