@@ -1,6 +1,12 @@
+# On a Mac, Ollama runs on the Mac itself so it can use the GPU, and the `ollama` service
+# below stays off. On Windows and Linux, add these to .env to run Ollama in Docker:
+#   COMPOSE_PROFILES=docker-ollama
+#   COMPOSE_OLLAMA_URL=http://ollama:11434
+# See docs/adr/0002-ollama-runs-outside-docker-on-macs.md.
 services:
   ollama:
     image: ollama/ollama:latest
+    profiles: ["docker-ollama"]
     ports:
       # Optional host access for diagnostics; the CLI uses the private Compose network.
       - "127.0.0.1:11434:11434"
@@ -32,12 +38,15 @@ services:
       - .:/workspace
     environment:
       VIDEO_PROJECTS_DIR: /workspace/projects
-      OLLAMA_BASE_URL: http://ollama:11434
+      # Not OLLAMA_BASE_URL: .env sets that to localhost, which is wrong inside a container.
+      OLLAMA_BASE_URL: ${COMPOSE_OLLAMA_URL:-http://host.docker.internal:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5vl:3b}
+      OLLAMA_MIN_MEMORY_GB: ${OLLAMA_MIN_MEMORY_GB:-}
       VISION_PROVIDER: ${VISION_PROVIDER:-ollama}
     depends_on:
       ollama:
         condition: service_healthy
+        required: false
 
   web:
     image: node:22-alpine
@@ -61,7 +70,8 @@ services:
       # Mount the Codespace workspace so input clips and output artifacts stay accessible.
       - .:/workspace
     environment:
-      OLLAMA_BASE_URL: http://ollama:11434
+      # Not OLLAMA_BASE_URL: .env sets that to localhost, which is wrong inside a container.
+      OLLAMA_BASE_URL: ${COMPOSE_OLLAMA_URL:-http://host.docker.internal:11434}
       SOUNDSTRIPE_API_KEY: ${SOUNDSTRIPE_API_KEY:-}
       STABILITY_API_KEY: ${STABILITY_API_KEY:-}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5vl:3b}
@@ -75,6 +85,7 @@ services:
     depends_on:
       ollama:
         condition: service_healthy
+        required: false
 
 volumes:
   ollama_data:

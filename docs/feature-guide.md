@@ -289,21 +289,29 @@ These measurements are objective signals, not aesthetic scores: higher sharpness
 ## Requirements
 
 - Docker Engine and Docker Compose
+- On a Mac, [Ollama](https://ollama.com/download) installed and running on the Mac
 
 ## Run the complete application with Docker
 
-Both the Python CLI and Ollama/Qwen run in Docker. The CLI container mounts the current workspace at `/workspace`, so your source videos and generated `.video-agent` artifacts remain visible in the Codespace. The two containers communicate over the private Compose network; the CLI reaches Ollama at `http://ollama:11434`.
+The Python CLI runs in Docker. On a Mac, Ollama runs on the Mac itself so it can use the GPU; on Windows, Linux and Codespaces it runs in Docker too. The CLI container mounts the current workspace at `/workspace`, so your source videos and generated `.video-agent` artifacts remain visible in the Codespace.
 
-Build the CLI image and start Ollama:
+Build the CLI image:
 
 ```bash
 docker compose build video-agent
-docker compose up -d ollama
 ```
 
-Download the vision model into the Ollama container (one-time download; model weights persist in a named volume):
+On a Mac, download the models with Ollama (one-time download):
 
 ```bash
+ollama pull qwen2.5vl:3b
+ollama pull qwen2.5:1.5b
+```
+
+On Windows, Linux and Codespaces, copy `.env.example` to `.env` and uncomment `COMPOSE_PROFILES` and `COMPOSE_OLLAMA_URL`. Then start Ollama and download the models into its container (model weights persist in a named volume):
+
+```bash
+docker compose up -d ollama
 docker compose exec ollama ollama pull qwen2.5vl:3b
 docker compose exec ollama ollama pull qwen2.5:1.5b
 docker compose exec ollama ollama list
