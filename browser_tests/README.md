@@ -1,0 +1,19 @@
+# Browser test
+
+Opens the real editor in a real browser and makes a tiny film: it creates a project, uploads generated footage, waits for the first draft, trims a Clip, exports, and checks the downloaded file. CI runs it on every pull request.
+
+Run it from the repository root. Only Docker is needed:
+
+```bash
+docker compose run --rm --build browser-test
+```
+
+Everything runs inside its own container with a throwaway projects folder, so your projects, your Ollama and a running editor are untouched. The first run builds the image and takes longer.
+
+Logs from the web app, the web API and the browser are saved in `browser-test-results/`, with a screenshot if the test fails. Each run replaces them.
+
+## What is real
+
+Only the AI model is faked. The web app, web API, Scene detection and FFmpeg are the ones people use. The browser is Debian's Chromium, because the one that comes with Playwright can't play H.264 video.
+
+`tests/fake_ollama.py` answers in place of Ollama over HTTP, so the app's own requests, checks and retries still run. A test can make it slow, stopped, missing a model or give a bad answer through the `ollama` fixture. The ordinary tests can use the same `FakeOllama` class.

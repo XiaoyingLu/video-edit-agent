@@ -1,0 +1,110 @@
+"""A stand-in for Ollama that answers over HTTP, so no AI model is needed.
+
+The app's own requests, checks and retries still run. Tests can change how the server behaves
+at any time:
+
+    with FakeOllama() as ollama:
+        ollama.delay_seconds = 5                    # slow
+        ollama.stop()                               # stopped; start() brings it back
+        ollama.missing_models.add("qwen2.5vl:3b")   # model not pulled
+        ollama.answer = "not JSON"                  # a bad answer
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+def _example(schema: dict) -> object:
+    """Return a small value that fits a JSON schema."""
+    if "enum" in schema:
+        return schema["enum"][0]
+    kind = schema["type"]
+    if kind == "object":
+        return {name: _example(value) for name, value in schema["properties"].items()}
+    if kind == "array":
+        return [_example(schema["items"]) for _ in range(schema.get("minItems", 0))]
+    if kind == "number":
+        return (schema.get("minimum", 0) + schema.get("maximum", 1)) / 2
+    if kind == "string":
+        return "Fake answer"
+    raise ValueError(f"The fake Ollama server cannot make up a value of type {kind!r}")
+
+
+class FakeOllama:
+    """A fake Ollama server on a free local port."""
+
+    def __init__(self) -> None:
+        self.delay_seconds = 0.0
+        self.missing_models: set[str] = set()
+        # The model's reply to every chat. None makes up one that fits the requested schema.
+        self.answer: str | None = None
+        # Every request received, as (path, payload).
+        self.requests: list[tuple[str, dict]] = []
+        self._port = 0
+        self._server: ThreadingHTTPServer | None = None
+        self._stopping = threading.Event()
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self._port}"
+
+    def start(self) -> None:
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                payload = json.loads(body)
+                fake.requests.append((self.path, payload))
+                if fake._stopping.wait(fake.delay_seconds):
+                    return  # Stopped while answering, so the connection drops.
+                status, reply = fake._respond(self.path, payload)
+                content = json.dumps(reply).encode()
+                try:
+                    self.send_response(status)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(content)))
+                    self.end_headers()
+                    self.wfile.write(content)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass  # The app stopped waiting for a slow answer.
+
+            def log_message(self, *_args) -> None:
+                pass
+
+        self._stopping.clear()
+        self._server = ThreadingHTTPServer(("127.0.0.1", self._port), Handler)
+        self._port = self._server.server_port  # Keep the same address after a restart.
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+
+    def stop(self) -> None:
+        if self._server is None:
+            return
+        self._stopping.set()
+        self._server.shutdown()
+        self._server.server_close()
+        self._server = None
+
+    def __enter__(self) -> FakeOllama:
+        self.start()
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.stop()
+
+    def _respond(self, path: str, payload: dict) -> tuple[int, dict]:
+        model = payload.get("model")
+        if model in self.missing_models:
+            return 404, {"error": f"model '{model}' not found"}
+        if path == "/api/chat":
+            answer = self.answer
+            if answer is None:
+                answer = json.dumps(_example(payload["format"]))
+            message = {"role": "assistant", "content": answer}
+            return 200, {"model": model, "message": message, "done": True}
+        if path == "/api/generate":
+            return 200, {"model": model, "response": "", "done": True}
+        return 404, {"error": f"The fake Ollama server has no {path}"}

@@ -87,6 +87,20 @@ services:
         condition: service_healthy
         required: false
 
+  # Makes a tiny film in a real browser: docker compose run --rm --build browser-test
+  # Everything runs inside this container, so projects, Ollama and running services are untouched.
+  browser-test:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: browser-test
+    profiles: ["browser-test"]
+    shm_size: 1gb
+    volumes:
+      - ./browser-test-results:/results
+    environment:
+      BROWSER_TEST_RESULTS: /results
+
 volumes:
   ollama_data:
   web_node_modules:

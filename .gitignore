@@ -15,6 +15,9 @@ build/
 node_modules/
 *.tsbuildinfo
 
+# Logs and screenshots from the browser test
+browser-test-results/
+
 # Secrets and local configuration
 .env
 .env.*

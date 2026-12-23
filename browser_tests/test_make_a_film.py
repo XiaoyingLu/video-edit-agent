@@ -1,0 +1,133 @@
+"""The main path through the editor, from uploading footage to a finished film."""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+from playwright.sync_api import Browser, Locator, Page, expect
+
+ANALYSIS_TIMEOUT_MS = 120_000
+EXPORT_TIMEOUT_MS = 180_000
+
+
+def _run(*command: str | Path) -> subprocess.CompletedProcess[bytes]:
+    result = subprocess.run([str(part) for part in command], capture_output=True, check=False)
+    assert result.returncode == 0, result.stderr.decode()
+    return result
+
+
+@pytest.fixture
+def footage(tmp_path: Path) -> Path:
+    """Four seconds of red, then four seconds of blue, with a steady tone."""
+    path = tmp_path / "footage.mp4"
+    inputs = []
+    for source in (
+        "color=red:size=320x180:rate=30:duration=4",
+        "color=blue:size=320x180:rate=30:duration=4",
+        "sine=frequency=440:duration=8",
+    ):
+        inputs += ["-f", "lavfi", "-i", source]
+    _run(
+        *("ffmpeg", "-v", "error", *inputs),
+        *("-filter_complex", "[0:v][1:v]concat=n=2[v]", "-map", "[v]", "-map", "2:a"),
+        *("-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", path),
+    )
+    return path
+
+
+def _wait_for(page: Page, result: Locator, timeout_ms: int) -> None:
+    """Wait for a slow result, but stop as soon as the editor reports a problem."""
+    problem = page.get_by_role("alert")
+    expect(result.or_(problem).first).to_be_visible(timeout=timeout_ms)
+    assert not problem.is_visible(), f"The editor reported: {problem.inner_text()}"
+
+
+def _color_at(film: Path, seconds: float) -> str:
+    """Name the strongest color in the middle of the picture."""
+    pixel = _run(
+        *("ffmpeg", "-v", "error", "-ss", str(seconds), "-i", film, "-frames:v", "1"),
+        *("-vf", "crop=16:16,scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"),
+    ).stdout
+    red, green, blue = pixel
+    strongest = max(red, green, blue)
+    assert strongest > 100, f"The picture is dark at {seconds} seconds: {tuple(pixel)}"
+    return {red: "red", green: "green", blue: "blue"}[strongest]
+
+
+def _mean_volume_db(film: Path, start: float, end: float) -> float:
+    report = _run(
+        *("ffmpeg", "-ss", str(start), "-to", str(end), "-i", film),
+        *("-map", "0:a", "-af", "volumedetect", "-f", "null", "-"),
+    )
+    match = re.search(r"mean_volume: (\S+) dB", report.stderr.decode())
+    assert match, "The film has no sound to measure"
+    return float(match[1])
+
+
+def _seconds_played_to_the_end(browser: Browser, film: Path) -> float:
+    """Play the film in the browser and return where it ended."""
+    page = browser.new_page()
+    page.goto(film.as_uri())
+    ended_at = page.locator("video").evaluate(
+        """video => new Promise((resolve, reject) => {
+            const fail = () => reject(new Error("Could not play: " + video.error?.message));
+            if (video.error) fail();
+            video.addEventListener("error", fail);
+            video.addEventListener("ended", () => resolve(video.currentTime));
+            setTimeout(() => reject(new Error("Stopped at " + video.currentTime)), 25000);
+            video.muted = true;
+            video.currentTime = 0;
+            video.play().catch(reject);
+        })"""
+    )
+    page.close()
+    return ended_at
+
+
+def test_make_a_film_from_uploaded_footage(
+    page: Page, browser: Browser, footage: Path, tmp_path: Path
+) -> None:
+    # Create a project and upload footage. Analysis starts by itself.
+    page.get_by_role("textbox").first.fill("Tiny film")
+    page.locator("input[type=file]").set_input_files(footage)
+    page.get_by_role("button", name="Create project").click()
+
+    # The first draft has a Clip from each Scene, described by the model.
+    clips = page.get_by_role("article")
+    _wait_for(page, clips.first, ANALYSIS_TIMEOUT_MS)
+    expect(clips).to_have_count(2)
+    expect(clips.first).to_contain_text("Fake answer")
+    expect(clips.first).to_contain_text("4.0s")
+
+    # Trim the first Clip from 4 seconds to 2.5.
+    page.get_by_role("button", name="Continue to edit").click()
+    page.get_by_role("spinbutton", name="OUT").fill("2.5")
+    expect(page.get_by_text("All changes saved")).to_be_visible()
+
+    # Export with settings that differ from the defaults.
+    page.get_by_role("button", name="Preview film").click()
+    page.get_by_role("combobox").filter(has_text="720p").select_option("720p")
+    page.get_by_role("combobox").filter(has_text="9:16").select_option(label="9:16")
+    with page.expect_download(timeout=EXPORT_TIMEOUT_MS) as download:
+        page.get_by_role("button", name="Render & download MP4").click()
+        _wait_for(page, page.get_by_text("rendered and downloaded"), EXPORT_TIMEOUT_MS)
+    assert download.value.suggested_filename == "Tiny-film.mp4"
+    film = tmp_path / "film.mp4"
+    download.value.save_as(film)
+
+    # The finished film has the chosen size, and 2.5 seconds of red before 4 seconds of blue.
+    probe = _run("ffprobe", "-v", "error", "-show_streams", "-of", "json", film)
+    streams = {stream["codec_type"]: stream for stream in json.loads(probe.stdout)["streams"]}
+    assert (streams["video"]["width"], streams["video"]["height"]) == (720, 1280)
+    assert float(streams["video"]["duration"]) == pytest.approx(6.5, abs=0.15)
+    assert float(streams["audio"]["duration"]) == pytest.approx(6.5, abs=0.15)
+    assert _color_at(film, 2.2) == "red"
+    assert _color_at(film, 2.8) == "blue"
+    assert _color_at(film, 6.2) == "blue"
+    assert _mean_volume_db(film, 0, 2.4) > -40
+    assert _mean_volume_db(film, 2.6, 6.4) > -40
+    assert _seconds_played_to_the_end(browser, film) == pytest.approx(6.5, abs=0.15)

@@ -32,6 +32,10 @@ transcription = [
 mlx = [
   "mlx-vlm>=0.1.0",
 ]
+browser-test = [
+  "pytest>=9.0.3,<10",
+  "playwright>=1.50,<2",
+]
 dev = [
   "pytest>=9.0.3,<10",
   "pytest-cov>=5,<8",
