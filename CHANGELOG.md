@@ -8,6 +8,10 @@ semantic-versioning history.
 
 ## Unreleased
 
+- The browser editor's preview plays the whole film live, one Clip after another
+  and with its sound, cropped like the export. It follows every change without
+  reloading, has its own volume, and opens full screen. Transitions still appear
+  only in the exported video.
 - `render --dry-run` and `render-draft --dry-run` no longer freeze in the app's
   container on films that join several pieces of videos without sound.
 - Exports and the `render` command show iPhone HDR footage in the colors Chrome

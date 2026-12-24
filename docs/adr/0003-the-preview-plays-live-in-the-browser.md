@@ -19,5 +19,5 @@ Safari froze badly with the first prototype, so this was looked at again in Dece
 - The preview uses the export's fonts.
 - For iPhone HDR footage, the export is fixed to look like the preview.
 - Playback depends on what each browser can play. In Safari 26.2 on an M3 Mac, the simpler player showed small copies without freezing in two of three plays. The third was interrupted, probably by a hidden tab. Original files had 4 to 9 short freezes in a 32-second film, none longer than 0.35 seconds. The Mac was busy with other work during these tests.
-- The real player still has to start Clips on time and show very short Clips in full, because the prototype cut their start. It also has to pause when its tab is hidden. Test all three in Safari early.
+- Safari takes 0.2 to 0.4 seconds to get a video going, so the player starts the next Clip early and out of sight. When that isn't enough, the last picture stays and the Clip starts late, because losing its start would be worse. In Safari most cuts are about 0.2 seconds late from the original files. In Chrome they are on time. The measurements are in [#229](https://github.com/XiaoyingLu/video-edit-agent/issues/229).
 - Safari users need time and disk space for the copies, and playback is less smooth until they are ready.
