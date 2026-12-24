@@ -10,12 +10,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..artifact_tracking import register_artifact, validate_artifact
 from ..editing.schemas import ProjectTimeline, VideoTimeline
-from ..media_runner import MediaError, run_ffmpeg
+from ..media_runner import run_ffmpeg
 from .audio_mix import append_music_input, append_music_mix, resolve_selected_music
-
-
-class RenderError(MediaError):
-    """Raised when a reviewed timeline cannot safely be rendered or verified."""
+from .errors import RenderError
+from .hdr_color import bt709_filters
 
 
 class RenderReport(BaseModel):
@@ -87,6 +85,11 @@ def _validate_filter_graph(command: list[str], timeout: float = 120) -> None:
         label="FFmpeg filter-graph preflight",
         error_type=RenderError,
     )
+
+
+def _video_stream(payload: dict[str, Any]) -> dict[str, Any]:
+    """Return the video stream of a source already known to have one."""
+    return next(item for item in payload["streams"] if item.get("codec_type") == "video")
 
 
 def _validate_source_stream_metadata(payload: dict[str, Any], path: Path) -> None:
@@ -211,18 +214,22 @@ def _build_ffmpeg_command(
     music_fade_in: float = 1.0,
     music_fade_out: float = 1.5,
     music_ducking: bool = False,
+    color_filters: list[str] | None = None,
 ) -> list[str]:
     command = [ffmpeg, "-hide_banner", "-nostdin", "-y"]
     for source_index, _, _ in sources:
         command.extend(["-i", str(source_index)])
     music_input_index = append_music_input(command, music_path)
 
+    if color_filters is not None and len(color_filters) != len(segments):
+        raise ValueError("color_filters must contain one filter per segment")
     filters: list[str] = []
     concat_inputs: list[str] = []
     for index, (input_index, start, end, has_audio) in enumerate(segments):
         duration = end - start
         video_label = f"v{index}"
         audio_label = f"a{index}"
+        color_filter = f"{color_filters[index]}," if color_filters is not None else ""
         video_filter = (
             f"[{input_index}:v:0]trim=start={_seconds(start)}:end={_seconds(end)},"
             f"setpts=PTS-STARTPTS,"
@@ -230,7 +237,7 @@ def _build_ffmpeg_command(
             f"scale=w={width}:h={height}:force_original_aspect_ratio=decrease:"
             f"force_divisible_by=2,"
             f"pad=width={width}:height={height}:x=(ow-iw)/2:y=(oh-ih)/2,"
-            f"setsar=1,fps={_seconds(frame_rate)},format=yuv420p[{video_label}]"
+            f"setsar=1,fps={_seconds(frame_rate)},{color_filter}format=yuv420p[{video_label}]"
         )
         filters.append(video_filter)
         if has_audio:
@@ -404,9 +411,8 @@ def render_project(
     if not segments:
         raise RenderError("timeline retains no footage; refusing to create an empty video")
 
-    first_video_stream = next(
-        item for item in source_entries[0][1]["streams"] if item.get("codec_type") == "video"
-    )
+    video_streams = [_video_stream(payload) for _, payload, _ in source_entries]
+    first_video_stream = video_streams[0]
     width = int(first_video_stream.get("width") or 0)
     height = int(first_video_stream.get("height") or 0)
     width -= width % 2
@@ -424,34 +430,37 @@ def render_project(
         temporary_path = Path(temporary_file.name)
         temporary_file.close()
     try:
-        command = _build_ffmpeg_command(
-            ffmpeg,
-            [(entry[0], entry[1], entry[2]) for entry in source_entries],
-            segments,
-            temporary_path,
-            width,
-            height,
-            frame_rate,
-            subtitle_path=subtitle_file,
-            subtitle_font_size=subtitle_font_size,
-            subtitle_position=subtitle_position,
-            subtitle_style=subtitle_style,
-            music_path=selected_music,
-            music_mode=music_mode,
-            music_volume=music_volume,
-            music_fade_in=music_fade_in,
-            music_fade_out=music_fade_out,
-            music_ducking=music_ducking,
-        )
-        if dry_run:
-            _validate_filter_graph(command, timeout=min(timeout_seconds, 120))
-            return None
-        run_ffmpeg(
-            command,
-            timeout=timeout_seconds,
-            label="FFmpeg render",
-            error_type=RenderError,
-        )
+        segment_streams = [video_streams[source_index] for source_index, *_ in segments]
+        with bt709_filters(segment_streams) as color_filters:
+            command = _build_ffmpeg_command(
+                ffmpeg,
+                [(entry[0], entry[1], entry[2]) for entry in source_entries],
+                segments,
+                temporary_path,
+                width,
+                height,
+                frame_rate,
+                subtitle_path=subtitle_file,
+                subtitle_font_size=subtitle_font_size,
+                subtitle_position=subtitle_position,
+                subtitle_style=subtitle_style,
+                music_path=selected_music,
+                music_mode=music_mode,
+                music_volume=music_volume,
+                music_fade_in=music_fade_in,
+                music_fade_out=music_fade_out,
+                music_ducking=music_ducking,
+                color_filters=color_filters,
+            )
+            if dry_run:
+                _validate_filter_graph(command, timeout=min(timeout_seconds, 120))
+                return None
+            run_ffmpeg(
+                command,
+                timeout=timeout_seconds,
+                label="FFmpeg render",
+                error_type=RenderError,
+            )
         if not temporary_path.is_file() or temporary_path.stat().st_size == 0:
             raise RenderError("FFmpeg completed without producing a non-empty MP4")
 

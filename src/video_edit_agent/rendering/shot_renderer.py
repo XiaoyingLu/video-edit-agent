@@ -12,17 +12,18 @@ from ..media_runner import run_ffmpeg
 from ..music.schemas import MusicAnalysis
 from .atomic_staging import RunWorkspace
 from .audio_mix import append_music_input, append_music_mix, resolve_selected_music
+from .errors import RenderError
 from .face_reframing import detect_face_crop_paths
 from .frame_audit import FrameAuditError, audit_rendered_frames, validate_title_font
 from .hdr_color import bt709_filters
 from .overlay_filters import _append_asset_overlay_filters, _append_title_overlay_filters
 from .renderer import (
-    RenderError,
     RenderReport,
     _run_probe,
     _seconds,
     _validate_filter_graph,
     _validate_source_stream_metadata,
+    _video_stream,
 )
 from .social_crop_anchors import load_crop_anchors
 from .title_overlays import TitleOverlay, resolve_asset_overlays
@@ -933,14 +934,7 @@ def render_approved_shot_timeline(
             destination.unlink(missing_ok=True)
 
     if render_result is None:
-        video_streams = [
-            next(
-                item
-                for item in source_cache[source][0]["streams"]
-                if item.get("codec_type") == "video"
-            )
-            for source, *_ in clip_inputs
-        ]
+        video_streams = [_video_stream(source_cache[source][0]) for source, *_ in clip_inputs]
         with bt709_filters(video_streams) as color_filters:
             render_result = _render_and_validate_shot_output(
                 root=root,

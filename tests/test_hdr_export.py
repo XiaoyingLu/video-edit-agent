@@ -9,6 +9,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from video_edit_agent import web_api
+from video_edit_agent.editing.schemas import ProjectTimeline, TimelineSegment, VideoTimeline
+from video_edit_agent.rendering import render_project
 from video_edit_agent.rendering.hdr_color import bt709_filters
 
 # HDR signal levels (red, green, blue), one per vertical bar of the generated footage.
@@ -122,7 +124,7 @@ def _colors(film: Path, seconds: float) -> dict[str, tuple[int, ...]]:
     """Read the middle of each bar, decoding the film as ordinary bt709 video."""
     frame = subprocess.run(
         ["ffmpeg", "-v", "error", "-ss", str(seconds), "-i", str(film), "-frames:v", "1"]
-        + ["-vf", "scale=in_color_matrix=bt709:in_range=tv,format=rgb24"]
+        + ["-vf", "scale=1280:720:in_color_matrix=bt709:in_range=tv,format=rgb24"]
         + ["-f", "rawvideo", "-"],
         check=True,
         capture_output=True,
@@ -226,3 +228,52 @@ def test_film_without_hdr_is_rendered_as_before() -> None:
 
     with bt709_filters([ordinary, {}]) as filters:
         assert filters is None
+
+
+def _write_timeline(root: Path, names: list[str]) -> None:
+    """Keep two pieces of each video, so that a mix-up of pieces and videos would show."""
+    pieces = [(0, 0.8), (1, 1.8)]
+    timeline = ProjectTimeline(
+        project_path=str(root.resolve()),
+        approved_cut_count=1,
+        retained_duration_seconds=1.6 * len(names),
+        videos=[
+            VideoTimeline(
+                path=name,
+                source_duration_seconds=2,
+                retained_duration_seconds=1.6,
+                segments=[TimelineSegment(start_seconds=a, end_seconds=b) for a, b in pieces],
+            )
+            for name in names
+        ],
+    )
+    web_api.write_json_atomic(root / ".video-agent" / "timeline.json", timeline)
+
+
+@pytest.mark.parametrize(
+    "names",
+    [["iphone.mov"], ["iphone.mov", "ordinary.mp4"], ["ordinary.mp4", "iphone.mov"]],
+    ids=" then ".join,
+)
+def test_render_command_shows_the_colors_chrome_shows(tmp_path, names) -> None:
+    _hdr_footage(tmp_path / "iphone.mov")
+    _ordinary_footage(tmp_path / "ordinary.mp4", "bt709")
+    _write_timeline(tmp_path, names)
+    film = tmp_path / "film.mp4"
+
+    render_project(tmp_path, output_path=film)
+
+    _assert_marked_bt709(film)
+    expected = {"iphone.mov": CHROME_HLG, "ordinary.mp4": ORDINARY}
+    for index, name in enumerate(names):
+        _assert_colors(_colors(film, 1.6 * index + 0.4), expected[name])
+        _assert_colors(_colors(film, 1.6 * index + 1.2), expected[name])
+
+
+def test_render_command_can_check_hdr_footage_without_rendering(tmp_path) -> None:
+    _hdr_footage(tmp_path / "iphone.mov")
+    _write_timeline(tmp_path, ["iphone.mov"])
+    film = tmp_path / "film.mp4"
+
+    assert render_project(tmp_path, output_path=film, dry_run=True) is None
+    assert not film.exists()
