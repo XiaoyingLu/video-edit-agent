@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import signal
 import subprocess
 from collections.abc import Sequence
 from typing import Any
@@ -40,6 +41,11 @@ def run_ffmpeg(
         executable = command[0] if command else "media command"
         raise error_type(f"{label} could not start ({executable}): {exc}") from exc
 
+    if result.returncode == -signal.SIGKILL:
+        raise error_type(
+            f"{label} was stopped by the system, most likely because it ran out of memory. "
+            "Close other apps or give Docker more memory, then try again."
+        )
     if result.returncode != 0:
         stderr = result.stderr or ""
         if isinstance(stderr, bytes):
