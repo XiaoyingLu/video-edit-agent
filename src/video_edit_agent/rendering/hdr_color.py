@@ -17,7 +17,7 @@ from typing import Any
 
 import numpy as np
 
-from .renderer import RenderError
+from .errors import RenderError
 
 _LUT_SIZE = 65
 # Brightness of white paper in HDR video, and of the brightest highlight kept, in nits.
