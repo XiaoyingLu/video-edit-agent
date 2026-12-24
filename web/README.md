@@ -1,6 +1,6 @@
 # Frame web editor
 
-The React + TypeScript frontend for the local-first Video Edit Agent. The Create screen creates a real project folder through the local API and uploads selected source videos into that project's `source/` directory. The Storyboard screen runs the existing scene-understanding pipeline and displays extracted representative frames. The Edit screen persists trim, split, and inclusion decisions. Export compiles the selected clips into an approved timeline and invokes the verified FFmpeg shot renderer to create a downloadable MP4.
+The React + TypeScript frontend for the local-first Video Edit Agent. The Create screen creates a real project folder through the local API and uploads selected source videos into that project's `source/` directory. The Storyboard screen runs the existing scene-understanding pipeline and displays extracted representative frames. The Edit screen persists trim, split, and inclusion decisions, and plays the whole film live from the original files. Export compiles the selected clips into an approved timeline and invokes the verified FFmpeg shot renderer to create a downloadable MP4.
 
 ## Run with Docker Compose
 
@@ -46,5 +46,7 @@ When running outside Compose, set `WEB_API_URL` to the API's address, such as `h
 npm test
 npm run build
 ```
+
+The live preview's timing and framing are tested against `tests/fixtures/web_preview.json`, and so is the export (`tests/test_web_preview.py`). Change both sides together.
 
 CI runs both on every pull request. It also makes a tiny film with the whole editor in a real browser; see [the browser test](../browser_tests/README.md).

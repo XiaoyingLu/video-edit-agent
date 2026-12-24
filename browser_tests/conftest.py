@@ -8,7 +8,7 @@ import socket
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.error import URLError
@@ -16,13 +16,14 @@ from urllib.parse import urlsplit
 from urllib.request import urlopen
 
 import pytest
-from playwright.sync_api import Browser, Page, sync_playwright
+from playwright.sync_api import Browser, Page, expect, sync_playwright
 
 from tests.fake_ollama import FakeOllama
 
 WEB_DIR = Path(__file__).parents[1] / "web"
 RESULTS_DIR = Path(os.environ.get("BROWSER_TEST_RESULTS", "browser-test-results")).resolve()
 START_TIMEOUT_SECONDS = 60
+ANALYSIS_TIMEOUT_MS = 120_000
 
 
 @pytest.hookimpl(wrapper=True)
@@ -141,3 +142,35 @@ def page(browser: Browser, editor_url: str, results_dir: Path) -> Iterator[Page]
         page.goto("/")
         yield page
         context.close()
+
+
+@pytest.fixture
+def make_footage(tmp_path: Path) -> Callable[..., Path]:
+    """Make a video that shows each color in turn, with a steady tone."""
+
+    def make(name: str, colors: list[str], seconds: int) -> Path:
+        path = tmp_path / name
+        command = ["ffmpeg", "-v", "error"]
+        for color in colors:
+            command += ["-f", "lavfi", "-i"]
+            command += [f"color={color}:size=320x180:rate=30:duration={seconds}"]
+        command += ["-f", "lavfi", "-i", f"sine=frequency=440:duration={seconds * len(colors)}"]
+        command += ["-filter_complex", f"concat=n={len(colors)}[v]", "-map", "[v]"]
+        command += ["-map", f"{len(colors)}:a", "-c:v", "libx264", "-pix_fmt", "yuv420p"]
+        subprocess.run([*command, "-c:a", "aac", str(path)], check=True)
+        return path
+
+    return make
+
+
+@pytest.fixture
+def open_edit(page: Page) -> Callable[..., None]:
+    """Make a project from footage and open its first draft in Edit."""
+
+    def open_edit(*footage: Path) -> None:
+        page.locator("input[type=file]").set_input_files(footage)
+        page.get_by_role("button", name="Create project").click()
+        expect(page.get_by_role("article").first).to_be_visible(timeout=ANALYSIS_TIMEOUT_MS)
+        page.get_by_role("button", name="Continue to edit").click()
+
+    return open_edit

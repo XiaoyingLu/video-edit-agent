@@ -12,6 +12,9 @@ from playwright.sync_api import Browser, Locator, Page, expect
 
 ANALYSIS_TIMEOUT_MS = 120_000
 EXPORT_TIMEOUT_MS = 180_000
+GREEN_SIDES = (
+    "[0:v][1:v]concat=n=2,drawbox=w=40:color=lime:t=fill,drawbox=x=iw-40:w=40:color=lime:t=fill[v]"
+)
 
 
 def _run(*command: str | Path) -> subprocess.CompletedProcess[bytes]:
@@ -22,7 +25,7 @@ def _run(*command: str | Path) -> subprocess.CompletedProcess[bytes]:
 
 @pytest.fixture
 def footage(tmp_path: Path) -> Path:
-    """Four seconds of red, then four seconds of blue, with a steady tone."""
+    """Four seconds of red, then four of blue, with a steady tone and green down both sides."""
     path = tmp_path / "footage.mp4"
     inputs = []
     for source in (
@@ -33,7 +36,7 @@ def footage(tmp_path: Path) -> Path:
         inputs += ["-f", "lavfi", "-i", source]
     _run(
         *("ffmpeg", "-v", "error", *inputs),
-        *("-filter_complex", "[0:v][1:v]concat=n=2[v]", "-map", "[v]", "-map", "2:a"),
+        *("-filter_complex", GREEN_SIDES, "-map", "[v]", "-map", "2:a"),
         *("-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", path),
     )
     return path
@@ -46,11 +49,19 @@ def _wait_for(page: Page, result: Locator, timeout_ms: int) -> None:
     assert not problem.is_visible(), f"The editor reported: {problem.inner_text()}"
 
 
-def _color_at(film: Path, seconds: float) -> str:
-    """Name the strongest color in the middle of the picture."""
+def _color_at(film: Path, seconds: float, across: float = 0.5) -> str:
+    """Name the strongest color halfway down the picture, and part of the way across it."""
     pixel = _run(
         *("ffmpeg", "-v", "error", "-ss", str(seconds), "-i", film, "-frames:v", "1"),
-        *("-vf", "crop=16:16,scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"),
+        *(
+            "-vf",
+            f"crop=16:16:(iw-16)*{across},scale=1:1",
+            "-pix_fmt",
+            "rgb24",
+            "-f",
+            "rawvideo",
+            "-",
+        ),
     ).stdout
     red, green, blue = pixel
     strongest = max(red, green, blue)
@@ -88,6 +99,11 @@ def _seconds_played_to_the_end(browser: Browser, film: Path) -> float:
     return ended_at
 
 
+def _preview_color(page: Page, picture: Path, across: float = 0.5) -> str:
+    page.locator(".film-screen").screenshot(path=picture)
+    return _color_at(picture, 0, across)
+
+
 def test_make_a_film_from_uploaded_footage(
     page: Page, browser: Browser, footage: Path, tmp_path: Path
 ) -> None:
@@ -108,10 +124,25 @@ def test_make_a_film_from_uploaded_footage(
     page.get_by_role("spinbutton", name="OUT").fill("2.5")
     expect(page.get_by_text("All changes saved")).to_be_visible()
 
+    # The live preview plays both Clips, one after the other.
+    picture = tmp_path / "preview.png"
+    position = page.get_by_role("slider", name="Position in the film")
+    position.fill("0")
+    page.get_by_role("button", name="Play", exact=True).click()
+    expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible()
+    assert _preview_color(page, picture) == "red"
+    expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible(timeout=20_000)
+    assert float(position.input_value()) == pytest.approx(6.5)
+    assert _preview_color(page, picture) == "blue"
+    assert _preview_color(page, picture, across=0) == "green"
+
     # Export with settings that differ from the defaults.
     page.get_by_role("button", name="Preview film").click()
     page.get_by_role("combobox").filter(has_text="720p").select_option("720p")
     page.get_by_role("combobox").filter(has_text="9:16").select_option(label="9:16")
+    # The preview takes the film's new shape, which leaves out the green sides, as the film does.
+    page.wait_for_timeout(500)
+    assert _preview_color(page, picture, across=0) == "red"
     with page.expect_download(timeout=EXPORT_TIMEOUT_MS) as download:
         page.get_by_role("button", name="Render & download MP4").click()
         _wait_for(page, page.get_by_text("rendered and downloaded"), EXPORT_TIMEOUT_MS)
@@ -127,6 +158,7 @@ def test_make_a_film_from_uploaded_footage(
     assert float(streams["audio"]["duration"]) == pytest.approx(6.5, abs=0.15)
     assert _color_at(film, 2.2) == "red"
     assert _color_at(film, 2.8) == "blue"
+    assert _color_at(film, 2.2, across=0) == "red"
     assert _color_at(film, 6.2) == "blue"
     assert _mean_volume_db(film, 0, 2.4) > -40
     assert _mean_volume_db(film, 2.6, 6.4) > -40

@@ -1,0 +1,71 @@
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { Film as FilmIcon, Maximize2, Minimize2, Pause, Play, Volume2, VolumeX } from "lucide-react";
+import { formatTime } from "./edits";
+import { shapeRatio, type Film } from "./film";
+import { FilmPlayer, type PlayerState } from "./filmPlayer";
+
+type Props = {
+  film: Film;
+  /** The film's shape, such as "16:9". */
+  shape: string;
+  urlOf: (source: string) => string;
+  volume: number;
+  onVolume: (volume: number) => void;
+  /** The Clip to start on. Without one, the film starts at its beginning. */
+  startOn?: number;
+};
+
+export type FilmPreviewHandle = { showClip: (id: number) => void };
+
+/** The whole film, played live. */
+export const FilmPreview = forwardRef<FilmPreviewHandle, Props>(({ film, shape, urlOf, volume, onVolume, startOn }, ref) => {
+  const box = useRef<HTMLDivElement>(null);
+  const first = useRef<HTMLVideoElement>(null);
+  const second = useRef<HTMLVideoElement>(null);
+  const player = useRef<FilmPlayer | null>(null);
+  const [state, setState] = useState<PlayerState>({ time: 0, playing: false, loading: false, problem: "" });
+  const [fullScreen, setFullScreen] = useState(false);
+  const showClip = (id: number) => {
+    const clip = film.stretches.flatMap(stretch => stretch.clips).find(item => item.id === id);
+    if (clip) player.current?.seek(clip.at);
+  };
+  useImperativeHandle(ref, () => ({ showClip }));
+
+  useEffect(() => {
+    const created = new FilmPlayer([first.current!, second.current!], urlOf, setState);
+    player.current = created;
+    const followFullScreen = () => setFullScreen(document.fullscreenElement === box.current);
+    document.addEventListener("fullscreenchange", followFullScreen);
+    return () => {
+      document.removeEventListener("fullscreenchange", followFullScreen);
+      created.destroy();
+    };
+  }, []);
+  useEffect(() => player.current?.setFilm(film), [film]);
+  useEffect(() => player.current?.setShape(shape), [shape]);
+  useEffect(() => player.current?.setVolume(volume), [volume]);
+  useEffect(() => { if (startOn !== undefined) showClip(startOn); }, []);
+
+  const empty = film.stretches.length === 0;
+  const toggleFullScreen = () => {
+    const change = fullScreen ? document.exitFullscreen() : box.current?.requestFullscreen();
+    change?.catch(() => {});
+  };
+  return <div className="film-preview" ref={box} role="group" aria-label="Film preview">
+    <div className="film-screen" style={{ "--shape": shapeRatio(shape) } as React.CSSProperties}>
+      <video ref={first}/><video ref={second}/>
+      {empty ? <div className="film-message"><FilmIcon size={28}/><b>No Clips to play yet</b><span>Analyze your footage and keep at least one Clip in the film to preview it.</span></div>
+        : state.problem ? <div className="film-message" role="alert">{state.problem}</div>
+        : state.loading && <span className="film-loading" role="status">Loading…</span>}
+    </div>
+    <div className="player-controls">
+      <button aria-label={state.playing ? "Pause" : "Play"} disabled={empty} onClick={() => state.playing ? player.current?.pause() : player.current?.play()}>{state.playing ? <Pause size={16}/> : <Play size={16} fill="currentColor"/>}</button>
+      <span className="player-time">{formatTime(state.time)}</span>
+      <input className="player-position" type="range" aria-label="Position in the film" aria-valuetext={`${formatTime(state.time)} of ${formatTime(film.seconds)}`} min={0} max={film.seconds || 1} step="any" value={Math.min(state.time, film.seconds)} disabled={empty} onChange={event => player.current?.seek(Number(event.target.value))}/>
+      <span className="player-time">{formatTime(film.seconds)}</span>
+      {volume > 0 ? <Volume2 size={16}/> : <VolumeX size={16}/>}
+      <input className="player-volume" type="range" aria-label="Preview volume" title="Changes only what you hear, not the film" min={0} max={1} step={0.05} value={volume} onChange={event => onVolume(Number(event.target.value))}/>
+      <button aria-label={fullScreen ? "Close full screen" : "Full screen"} onClick={toggleFullScreen}>{fullScreen ? <Minimize2 size={16}/> : <Maximize2 size={16}/>}</button>
+    </div>
+  </div>;
+});

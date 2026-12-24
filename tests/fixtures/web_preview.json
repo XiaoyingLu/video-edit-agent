@@ -1,0 +1,22 @@
+{
+  "timing": [
+    {"name": "clips play in order, each for its trimmed length", "clips": [{"id": 1, "start": 2, "end": 4.5}, {"id": 2, "start": 6, "end": 7}], "film_seconds": 3.5,
+      "moments": [{"at": 0.1, "clip": 1, "source": 2.1}, {"at": 2.3, "clip": 1, "source": 4.3}, {"at": 2.7, "clip": 2, "source": 6.2}, {"at": 3.3, "clip": 2, "source": 6.8}]},
+    {"name": "clips can play in a different order from the footage", "clips": [{"id": 1, "start": 8, "end": 9}, {"id": 2, "start": 1, "end": 3}], "film_seconds": 3,
+      "moments": [{"at": 0.5, "clip": 1, "source": 8.5}, {"at": 1.5, "clip": 2, "source": 1.5}, {"at": 2.8, "clip": 2, "source": 2.8}]},
+    {"name": "a left-out clip takes no time", "clips": [{"id": 1, "start": 0, "end": 2}, {"id": 2, "start": 4, "end": 6, "included": false}, {"id": 3, "start": 9, "end": 10}], "film_seconds": 3,
+      "moments": [{"at": 1.5, "clip": 1, "source": 1.5}, {"at": 2.5, "clip": 3, "source": 9.5}]},
+    {"name": "one-second clips in a row are each shown in full", "clips": [{"id": 1, "start": 1, "end": 2}, {"id": 2, "start": 5, "end": 6}, {"id": 3, "start": 3, "end": 4}, {"id": 4, "start": 10, "end": 11}], "film_seconds": 4,
+      "moments": [{"at": 0.1, "clip": 1, "source": 1.1}, {"at": 1.1, "clip": 2, "source": 5.1}, {"at": 1.9, "clip": 2, "source": 5.9}, {"at": 2.1, "clip": 3, "source": 3.1}, {"at": 3.1, "clip": 4, "source": 10.1}, {"at": 3.9, "clip": 4, "source": 10.9}]},
+    {"name": "a split clip plays on without a break", "clips": [{"id": 1, "start": 2, "end": 3.5}, {"id": 2, "start": 3.5, "end": 5}, {"id": 3, "start": 9, "end": 10}], "film_seconds": 4,
+      "moments": [{"at": 1.4, "clip": 1, "source": 3.4}, {"at": 1.7, "clip": 2, "source": 3.7}, {"at": 3.5, "clip": 3, "source": 9.5}]}
+  ],
+  "framing": [
+    {"name": "wide footage fills a wide film", "source": [320, 180], "shape": "16:9", "visible": {"left": 0, "top": 0, "width": 1, "height": 1}},
+    {"name": "wide footage loses its sides in a tall film", "source": [320, 180], "shape": "9:16", "visible": {"left": 0.3418, "top": 0, "width": 0.3164, "height": 1}},
+    {"name": "wide footage loses its sides in a square film", "source": [320, 180], "shape": "1:1", "visible": {"left": 0.2188, "top": 0, "width": 0.5625, "height": 1}},
+    {"name": "4:3 footage loses its top and bottom in a wide film", "source": [320, 240], "shape": "16:9", "visible": {"left": 0, "top": 0.125, "width": 1, "height": 0.75}},
+    {"name": "tall footage loses its top and bottom in a wide film", "source": [240, 320], "shape": "16:9", "visible": {"left": 0, "top": 0.2891, "width": 1, "height": 0.4219}},
+    {"name": "3:4 footage loses its sides in a tall film", "source": [240, 320], "shape": "9:16", "visible": {"left": 0.125, "top": 0, "width": 0.75, "height": 1}}
+  ]
+}

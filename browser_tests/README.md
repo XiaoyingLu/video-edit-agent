@@ -1,6 +1,6 @@
 # Browser test
 
-Opens the real editor in a real browser and makes a tiny film: it creates a project, uploads generated footage, waits for the first draft, trims a Clip, exports, and checks the downloaded file. CI runs it on every pull request.
+Opens the real editor in a real browser and makes a tiny film: it creates a project, uploads generated footage, waits for the first draft, trims a Clip, plays the preview, exports, and checks the downloaded file. Other tests check the live preview: short Clips, a late Clip, edits, volume, a hidden tab and full screen. CI runs it on every pull request.
 
 Run it from the repository root. Only Docker is needed:
 
