@@ -229,6 +229,7 @@ def _build_ffmpeg_command(
         duration = end - start
         video_label = f"v{index}"
         audio_label = f"a{index}"
+        # Last, when the picture is at its final size: converting full 4K frames is slow.
         color_filter = f"{color_filters[index]}," if color_filters is not None else ""
         video_filter = (
             f"[{input_index}:v:0]trim=start={_seconds(start)}:end={_seconds(end)},"

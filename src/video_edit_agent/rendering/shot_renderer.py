@@ -487,10 +487,7 @@ def _resolve_shot_output_dimensions(
     output_resolution: str | None,
 ) -> tuple[int, int]:
     """Resolve a valid even-sized output profile from source metadata or explicit options."""
-    first_payload = source_cache[clip_inputs[0][0]][0]
-    first_video = next(
-        item for item in first_payload["streams"] if item.get("codec_type") == "video"
-    )
+    first_video = _video_stream(source_cache[clip_inputs[0][0]][0])
     width = int(first_video.get("width") or 0)
     height = int(first_video.get("height") or 0)
     width -= width % 2
