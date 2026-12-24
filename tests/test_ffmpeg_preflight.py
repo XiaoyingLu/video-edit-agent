@@ -39,7 +39,10 @@ def test_filter_graph_preflight_uses_null_muxer_and_short_probe(monkeypatch):
 
     _validate_filter_graph(command, timeout=30)
 
-    assert captured["command"][-5:] == ["-t", "0.5", "-f", "null", "-"]
+    assert captured["command"][-3:] == ["-f", "null", "-"]
+    assert "-frames:v" in captured["command"] and "-frames:a" in captured["command"]
+    # Freezes FFmpeg 7.1 (#221), which newer versions don't show.
+    assert "-t" not in captured["command"]
     assert "-filter_complex" in captured["command"]
     assert "libx264" not in captured["command"]
     assert captured["kwargs"]["timeout"] == 30

@@ -128,7 +128,7 @@ def test_render_project_dry_run_validates_graph_without_creating_output(
     assert report is None
     assert not output.exists()
     validation_command = next(command for command in commands if command[0].endswith("ffmpeg"))
-    assert validation_command[-5:] == ["-t", "0.5", "-f", "null", "-"]
+    assert validation_command[-3:] == ["-f", "null", "-"]
     assert "-filter_complex" in validation_command
     assert "-c:v" not in validation_command
 

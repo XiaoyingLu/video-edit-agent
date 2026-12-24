@@ -8,6 +8,8 @@ semantic-versioning history.
 
 ## Unreleased
 
+- `render --dry-run` and `render-draft --dry-run` no longer freeze in the app's
+  container on films that join several pieces of videos without sound.
 - Exports and the `render` command show iPhone HDR footage in the colors Chrome
   shows, instead of flat and grey, and always mark films that contain HDR as
   ordinary (bt709) video.

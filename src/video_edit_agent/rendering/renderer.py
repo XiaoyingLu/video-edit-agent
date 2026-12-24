@@ -73,8 +73,12 @@ def _validate_filter_graph(command: list[str], timeout: float = 120) -> None:
         "-v",
         "error",
         *command[1:encoder_index],
-        "-t",
-        "0.5",
+        # About half a second at 30 fps. Not "-t 0.5": with it, FFmpeg 7.1 freezes on films that
+        # join several silent pieces (#221).
+        "-frames:v",
+        "15",
+        "-frames:a",
+        "24",
         "-f",
         "null",
         "-",
