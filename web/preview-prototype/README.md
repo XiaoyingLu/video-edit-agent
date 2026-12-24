@@ -15,3 +15,17 @@ Video is not in the branch. `media/` needs:
 - `info.json`: `{"render": 35, "copies": "..."}`.
 
 `bench.sh` timed the small copies and quick render in the app's container. Captions and music are stand-ins.
+
+## Safari trial (#216)
+
+Question: can a simpler player keep the film smooth in Safari? Open `trial.html?files=orig` or `trial.html?files=small`, click "Measure", and the numbers go to `media/results.jsonl`. Saved numbers are in `results/`.
+
+`trial.js` uses two video players instead of four, takes the film's time from the video on screen so it never jumps to catch up, and starts each next Clip 0.15 s early, out of sight.
+
+Known problems, not fixed here:
+
+- 0.15 s is too short in Safari. Clips often come in 0.1 to 0.2 s late, and some lose up to about 0.35 s from their start (over 1 s for one iPhone Clip from the originals).
+- Nothing pauses the film when its tab is hidden, so the video on screen probably plays past the end of its Clip.
+- "Freezes" counts gaps over 0.1 s between pictures of the Clip on screen. It leaves out waits between Clips, which are under "late".
+
+`player.js` also gained a Measure button and `?sync=gentle`, an earlier try that didn't stop the freezing.

@@ -4,6 +4,7 @@ os.chdir(os.path.dirname(os.path.abspath(__file__)))
 class H(http.server.SimpleHTTPRequestHandler):
     protocol_version='HTTP/1.1'
     def log_message(self,*a): pass
+    def guess_type(self,p): return 'video/quicktime' if p.endswith('a.orig') else 'video/mp4' if p.endswith('b.orig') else super().guess_type(p)
     def end_headers(self): self.send_header('Accept-Ranges','bytes'); self.send_header('Cache-Control','no-cache'); super().end_headers()
     def do_POST(self):
         d=self.rfile.read(int(self.headers['Content-Length'])); open('media/results.jsonl','ab').write(d+b'\n')
