@@ -12,6 +12,7 @@ from ..media_runner import run_ffmpeg
 from ..music.schemas import MusicAnalysis
 from .atomic_staging import RunWorkspace
 from .audio_mix import append_music_input, append_music_mix, resolve_selected_music
+from .clip_preparation import prepare_clips, too_big_to_open_together
 from .errors import RenderError
 from .face_reframing import detect_face_crop_paths
 from .frame_audit import FrameAuditError, audit_rendered_frames, validate_title_font
@@ -242,12 +243,16 @@ def _build_shot_render_command(
     music_target_lufs: float = -16.0,
     music_true_peak_db: float = -1.5,
     music_loudness_range: float = 11.0,
+    prepared: bool = False,
 ) -> list[str]:
     """Build a filter graph that preserves shot order and applies approved transitions."""
     if fit_mode not in {"crop", "pad"}:
         raise ValueError("fit_mode must be crop or pad")
     command = [ffmpeg, "-hide_banner", "-nostdin", "-y"]
     for source, *_ in clips:
+        if prepared:
+            # Every extra decoding thread holds more pictures in memory.
+            command.extend(["-threads", "1"])
         command.extend(["-i", str(source)])
     for overlay, asset_path in asset_overlays or []:
         if overlay.asset_format == "webm":
@@ -306,8 +311,10 @@ def _build_shot_render_command(
             f"force_divisible_by=2,"
             f"pad=width={width}:height={height}:x=(ow-iw)/2:y=(oh-ih)/2"
         )
+        # A prepared clip is already cut, and its last frame can start just after its exact end.
+        trim = "" if prepared else f"trim=start={_seconds(start)}:end={_seconds(end)},"
         filters.append(
-            f"[{index}:v:0]trim=start={_seconds(start)}:end={_seconds(end)},"
+            f"[{index}:v:0]{trim}"
             f"setpts=PTS-STARTPTS,{fit_filters},"
             f"setsar=1,fps={_seconds(frame_rate)},settb=AVTB,"
             f"{_beat_zoom_filter(zoom_path, width, height)}"
@@ -534,6 +541,7 @@ def _render_and_validate_shot_output(
     crop_anchors_path: Path | None,
     beat_punch_in: bool,
     clip_inputs: list[tuple[Path, float, float, bool, str, float]],
+    video_streams: list[dict],
     color_filters: list[str] | None,
     has_titles: bool,
 ) -> tuple[dict, dict, dict, float, dict] | None:
@@ -566,12 +574,37 @@ def _render_and_validate_shot_output(
                             crop_paths[index] = []
         except (RuntimeError, ValueError, OSError) as exc:
             raise RenderError(str(exc)) from exc
+        joined_inputs = clip_inputs
+        prepared = not dry_run and too_big_to_open_together(video_streams)
+        if prepared:
+
+            def prepare_command(index: int, output: Path) -> list[str]:
+                only = slice(index, index + 1)
+                return _build_shot_render_command(
+                    ffmpeg,
+                    clip_inputs[only],
+                    output,
+                    width,
+                    height,
+                    frame_rate=frame_rate,
+                    fit_mode=fit_mode,
+                    crop_anchors=crop_anchors and crop_anchors[only],
+                    crop_paths=crop_paths and crop_paths[only],
+                    zoom_paths=zoom_paths and zoom_paths[only],
+                    color_filters=color_filters and color_filters[only],
+                )
+
+            joined_inputs = prepare_clips(
+                clip_inputs, prepare_command, temporary_path.parent, timeout_seconds
+            )
+            crop_anchors = crop_paths = zoom_paths = color_filters = None
         command = _build_shot_render_command(
             ffmpeg,
-            clip_inputs,
+            joined_inputs,
             temporary_path,
             width,
             height,
+            prepared=prepared,
             frame_rate=frame_rate,
             fit_mode=fit_mode,
             crop_anchors=crop_anchors,
@@ -964,6 +997,7 @@ def render_approved_shot_timeline(
                 crop_anchors_path=crop_anchors_path,
                 beat_punch_in=beat_punch_in,
                 clip_inputs=clip_inputs,
+                video_streams=video_streams,
                 color_filters=color_filters,
                 has_titles=bool(approved_titles),
             )

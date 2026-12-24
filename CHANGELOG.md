@@ -8,6 +8,9 @@ semantic-versioning history.
 
 ## Unreleased
 
+- Exporting many 4K Clips no longer runs out of memory. Clips from large videos
+  are prepared one at a time and then joined, which needs temporary disk space.
+  If memory still runs out, the error says so.
 - The browser editor's preview plays the whole film live, one Clip after another
   and with its sound, cropped like the export. It follows every change without
   reloading, has its own volume, and opens full screen. Transitions still appear
