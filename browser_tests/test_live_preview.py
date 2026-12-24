@@ -16,7 +16,7 @@ LOOK = """() => {
     const pixel = document.createElement("canvas").getContext("2d");
     pixel.drawImage(video, 0, 0, 1, 1);
     const [red, , blue] = pixel.getImageData(0, 0, 1, 1).data;
-    return { color: blue > red ? "blue" : "red", second: video.currentTime };
+    return { color: blue > red ? "blue" : "red", second: video.currentTime, video };
 }"""
 
 # Plays the film, and notes when each color was on screen and which footage it showed.
@@ -141,7 +141,7 @@ def test_the_preview_follows_edits_and_the_person(
     _expect_color(page, "blue")
     page.get_by_role("button", name="Remove clip").click()
     _expect_color(page, "red")
-    assert page.evaluate(LOOK)["second"] >= 6
+    assert page.evaluate(f"({LOOK})().second") >= 6
 
     # The volume is only the player's: it isn't saved, and only the video on screen is heard.
     expect(page.get_by_text("All changes saved")).to_be_visible()
@@ -176,8 +176,40 @@ def test_the_preview_follows_edits_and_the_person(
     expect(page.get_by_role("button", name="Full screen", exact=True)).to_be_visible()
 
 
+def test_typing_a_trim_stays_on_the_clip(
+    page: Page, make_footage: Callable[..., Path], open_edit: Callable[..., None]
+) -> None:
+    open_edit(make_footage("footage.mp4", ["red", "blue", "red"], seconds=3))
+    _select(page, 2)
+    _expect_color(page, "blue")
+
+    # Halfway through typing 5.5, the Clip would end before it starts.
+    out = page.get_by_role("spinbutton", name="OUT")
+    out.fill("1")
+    page.wait_for_timeout(500)
+    out.fill("5.5")
+
+    page.wait_for_timeout(500)
+    assert _screen_color(page) == "blue"
+    assert _position(page) == 3
+
+
+def test_media_keys_control_the_whole_film(
+    page: Page, make_footage: Callable[..., Path], open_edit: Callable[..., None]
+) -> None:
+    open_edit(make_footage("footage.mp4", ["red", "blue"], seconds=3))
+    pause = _play(page)
+
+    # Media keys pause and play the video element itself, not the film.
+    page.evaluate(f"({LOOK})().video.pause()")
+    expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible()
+    page.evaluate(f"({LOOK})().video.play()")
+    expect(pause).to_be_visible()
+    _expect_color(page, "blue")
+
+
 def _screen_color(page: Page) -> str:
-    return page.evaluate(LOOK)["color"]
+    return page.evaluate(f"({LOOK})().color")
 
 
 def _expect_color(page: Page, color: str) -> None:

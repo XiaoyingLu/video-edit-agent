@@ -5,8 +5,8 @@ import {
   Layers3, LayoutDashboard, ListMusic, MoreHorizontal,
   Plus, Scissors, Settings2, Sparkles, Star, Trash2, WandSparkles, X,
 } from "lucide-react";
-import { buildShots, filmSeconds, formatTime, isFirstInFilm, splitShot, toEditClips, transitions, type Shot } from "./edits";
-import { planFilm } from "./film";
+import { buildShots, filmSeconds, isFirstInFilm, splitShot, toEditClips, transitions, type Shot } from "./edits";
+import { hasLength, planFilm } from "./film";
 import { FilmPreview, type FilmPreviewHandle } from "./FilmPreview";
 
 type Stage = "Create" | "Storyboard" | "Edit" | "Export";
@@ -63,7 +63,12 @@ export default function App() {
   const preview = useRef<FilmPreviewHandle>(null);
   const current = shots.find(s => s.id === active) ?? shots[0] ?? initialShots[0];
   const exportShots = shots.filter(shot => shot.selected && shot.sourceVideoPath);
-  const film = useMemo(() => planFilm(shots), [shots]);
+  // Keep the last film while a trim is being typed, so the preview stays on that clip.
+  const lastFilm = useRef(planFilm([]));
+  const film = useMemo(() => {
+    if (shots.every(shot => !shot.selected || hasLength(shot))) lastFilm.current = planFilm(shots);
+    return lastFilm.current;
+  }, [shots]);
   const shape = format.startsWith("9:16") ? "9:16" : format.startsWith("1:1") ? "1:1" : "16:9";
   const mediaUrl = (source: string) => "/api/projects/" + projectId + "/media/" + source.split("/").map(encodeURIComponent).join("/");
   const selectedCount = shots.filter(s => s.selected).length;

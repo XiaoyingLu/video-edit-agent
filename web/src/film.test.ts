@@ -20,7 +20,7 @@ for (const example of examples.timing) {
     for (const { at, clip: id, source } of example.moments) {
       const moment = momentAt(film, at)!;
       assert.equal(moment.clip.id, id, `clip at ${at}`);
-      near(moment.source, source, `source at ${at}:`);
+      near(moment.second, source, `source at ${at}:`);
     }
   });
 }
@@ -34,12 +34,12 @@ for (const example of examples.framing) {
 
 test("a cut shows the incoming clip, and the film's end shows the last clip's end", () => {
   const film = planFilm([clip(1, 0, 2), clip(2, 5, 6)]);
-  assert.deepEqual([momentAt(film, 2)!.clip.id, momentAt(film, 2)!.source], [2, 5]);
-  assert.deepEqual([momentAt(film, 99)!.clip.id, momentAt(film, 99)!.source], [2, 6]);
+  assert.deepEqual([momentAt(film, 2)!.clip.id, momentAt(film, 2)!.second], [2, 5]);
+  assert.deepEqual([momentAt(film, 99)!.clip.id, momentAt(film, 99)!.second], [2, 6]);
 });
 
 test("clips without footage or length are not in the preview", () => {
-  const film = planFilm([clip(1, 0, 2), clip(2, 5, 0), clip(3, 1, 2, { sourceVideoPath: undefined }), clip(4, NaN, 2)]);
+  const film = planFilm([clip(1, 0, 2), clip(2, 5, 0), clip(3, 1, 2, { sourceVideoPath: undefined }), clip(4, NaN, 2), clip(5, -1, 2)]);
   assert.deepEqual(film.stretches.flatMap(stretch => stretch.clips.map(item => item.id)), [1]);
   assert.equal(momentAt(planFilm([]), 0), undefined);
 });

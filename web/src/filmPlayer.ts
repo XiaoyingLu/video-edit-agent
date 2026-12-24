@@ -93,7 +93,7 @@ export class FilmPlayer {
       this.time = 0;
       this.onScreen = null;
       for (const slot of this.slots) slot.video.style.opacity = "0";
-    } else if (before?.index === this.index && !this.problem && before.stretch.source === after.stretch.source && Math.abs(before.source - after.source) < 0.001) {
+    } else if (before?.index === this.index && !this.problem && before.stretch.source === after.stretch.source && Math.abs(before.second - after.second) < 0.001) {
       // The picture is still right, so playback carries on. The indexes differ while waiting at a cut.
       this.index = after.index;
       this.time = time;
@@ -149,10 +149,18 @@ export class FilmPlayer {
 
   private step = () => {
     for (const slot of this.slots) this.settle(slot);
+    if (this.startedOutside()) return this.play();
     const stretch = this.film.stretches[this.index];
     if (stretch) this.follow(stretch);
     this.report();
   };
+
+  /** A media key plays the video element itself. Take over, so that the whole film plays. */
+  private startedOutside() {
+    const started = this.slots.filter(slot => slot.startedAt === null && !slot.video.paused);
+    for (const { video } of started) video.pause();
+    return !this.playing && !document.hidden && started.includes(this.current);
+  }
 
   private follow(stretch: Stretch) {
     const { video } = this.current;
@@ -194,7 +202,7 @@ export class FilmPlayer {
 
   /** Move to a time in the film. The old picture stays until the new one is ready. */
   private goTo(time: number) {
-    const { index, stretch, source } = momentAt(this.film, time)!;
+    const { index, stretch, second } = momentAt(this.film, time)!;
     this.problem = "";
     this.index = index;
     this.time = time;
@@ -202,13 +210,16 @@ export class FilmPlayer {
     const hidden = this.slots.find(slot => slot !== this.onScreen)!;
     this.current = this.onScreen?.source === stretch.source ? this.onScreen : hidden;
     // The very end of a stretch would show the picture after it.
-    this.position(this.current, stretch.source, Math.max(stretch.start, Math.min(source, stretch.end - 0.02)));
+    this.position(this.current, stretch.source, Math.max(stretch.start, Math.min(second, stretch.end - 0.02)));
   }
 
   /** Have the spare slot wait just before the next Clip, as far as the time left allows. */
   private prepare(next: Stretch, timeLeft: number) {
     const slot = this.spare;
-    const usable = slot.wanted !== null || slot.video.currentTime <= next.start + MAX_LOST;
+    const ahead = next.start - slot.video.currentTime;
+    // After a jump or a trim, there may no longer be time for the run-up.
+    const tooLong = slot.startedAt === null && this.ready(slot) && ahead > timeLeft + GOING;
+    const usable = slot.wanted !== null || (ahead >= -MAX_LOST && !tooLong);
     if (slot.source === next.source && slot.cue === next.start && usable) return;
     this.halt(slot);
     const runUp = Math.max(0, Math.min(RUN_UP, next.start, timeLeft - SEEK_TIME - this.startDelay));
@@ -220,10 +231,11 @@ export class FilmPlayer {
     const slot = this.spare;
     if (slot.source !== next.source || slot.cue !== next.start || !this.ready(slot)) return;
     const early = timeLeft - (next.start - slot.video.currentTime);
+    const atStart = slot.video.currentTime >= next.start - AT_END;
     if (slot.startedAt === null) {
-      // Aim to be slightly early, within what may go unseen.
-      if (early <= this.startDelay + MAX_LOST / 2) this.start(slot);
-    } else if (early > MAX_LOST && slot.video.currentTime >= next.start) {
+      // Aim to be slightly early, within what may go unseen. Without a run-up, that's the limit.
+      if (early <= (atStart ? MAX_LOST : this.startDelay + MAX_LOST / 2)) this.start(slot);
+    } else if (atStart && early > MAX_LOST) {
       // Too early, so wait on the first picture.
       this.halt(slot);
     }
@@ -239,7 +251,8 @@ export class FilmPlayer {
       this.position(slot, next.source, next.start);
       return false;
     }
-    if (past >= -AT_END) return true;
+    // It also has nothing more to wait for if the video ends before the Clip starts.
+    if (past >= -AT_END || slot.video.ended) return true;
     if (slot.startedAt === null) this.start(slot);
     return false;
   }

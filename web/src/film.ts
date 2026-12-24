@@ -16,12 +16,15 @@ export type Film = { stretches: Stretch[]; seconds: number };
 
 const SAME_MOMENT = 0.001;
 
+/** Whether a trim makes sense. It may not while the person is still typing it. */
+export const hasLength = ({ start, end }: { start: number; end: number }) => start >= 0 && end > start;
+
 /** Join every included clip with a cut, in play order. */
 export const planFilm = (clips: FilmClip[]): Film => {
   const stretches: Stretch[] = [];
   let seconds = 0;
   for (const { id, start, end, selected, sourceVideoPath: source } of clips) {
-    if (!selected || !source || !(end > start)) continue;
+    if (!selected || !source || !hasLength({ start, end })) continue;
     const clip = { id, start, end, at: seconds };
     const previous = stretches.at(-1);
     if (previous?.source === source && Math.abs(previous.end - start) < SAME_MOMENT) {
@@ -41,8 +44,8 @@ export const momentAt = (film: Film, at: number) => {
   const stretch = film.stretches[index];
   if (!stretch) return undefined;
   const clip = stretch.clips.findLast(item => item.at <= at) ?? stretch.clips[0];
-  const source = Math.min(clip.end, Math.max(clip.start, clip.start + at - clip.at));
-  return { index, stretch, clip, source };
+  const second = Math.min(clip.end, Math.max(clip.start, clip.start + at - clip.at));
+  return { index, stretch, clip, second };
 };
 
 /** Where to be in the changed film so that the person keeps watching the same footage. */
@@ -52,14 +55,14 @@ export const followEdit = (before: Film, after: Film, at: number): number => {
   if (watched) {
     const placed = after.stretches.flatMap(stretch => stretch.clips.map(clip => ({ ...clip, source: stretch.source })));
     const shows = (clip: typeof placed[number]) =>
-      clip.source === watched.stretch.source && clip.start <= watched.source && watched.source < clip.end;
+      clip.source === watched.stretch.source && clip.start <= watched.second && watched.second < clip.end;
     const same = placed.find(clip => clip.id === watched.clip.id);
     const clip = same && shows(same) ? same : placed.find(shows) ?? same;
     if (clip) {
       // Stay just inside the clip, because its end belongs to the next one.
       const last = Math.max(clip.start, clip.end - 0.05);
-      const source = shows(clip) ? watched.source : Math.min(last, Math.max(clip.start, watched.source));
-      return clip.at + source - clip.start;
+      const second = shows(clip) ? watched.second : Math.min(last, Math.max(clip.start, watched.second));
+      return clip.at + second - clip.start;
     }
   }
   return Math.min(at, after.seconds);
