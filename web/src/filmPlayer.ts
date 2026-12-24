@@ -12,10 +12,14 @@ type Slot = {
   from: number;
   /** A position to go to as soon as the video can. */
   wanted: number | null;
+  /** When it was last sent to a position. */
+  soughtAt: number;
   /** When it was asked to play, or null while it should be paused. */
   startedAt: number | null;
   /** The video has properly got going since it was last positioned or started. */
   moved: boolean;
+  /** Its start delay has been measured since it was last started. */
+  timed: boolean;
 };
 
 /** Switch Clips within half a screen refresh of the outgoing Clip's end. */
@@ -26,8 +30,12 @@ const RUN_UP = 0.5;
 const SEEK_TIME = 0.3;
 /** The most of a Clip's start that may go unseen. */
 const MAX_LOST = 0.08;
-/** Playing this far shows that a video is going, because Safari can stall again just after starting. */
+/** Playing this far shows that a video is going. */
 const GOING = 0.1;
+/** An early Clip stops this far before its start, because Safari plays on a little after a pause. */
+const STOP_BEFORE = 0.05;
+/** Safari sometimes never finishes a short seek. With the footage loaded, this is long enough to wait. */
+const SEEK_LIMIT = 500;
 
 /**
  * Plays a whole film live in two video elements. See docs/adr/0003.
@@ -63,7 +71,7 @@ export class FilmPlayer {
       video.style.opacity = "0";
       // Browsers stop screen updates for pages nobody sees, but not these events.
       video.addEventListener("timeupdate", this.step);
-      return { video, source: "", cue: 0, from: 0, wanted: null, startedAt: null, moved: false };
+      return { video, source: "", cue: 0, from: 0, wanted: null, soughtAt: 0, startedAt: null, moved: false, timed: true };
     });
     this.current = this.slots[0];
     document.addEventListener("visibilitychange", this.pauseWhenHidden);
@@ -217,8 +225,8 @@ export class FilmPlayer {
   private prepare(next: Stretch, timeLeft: number) {
     const slot = this.spare;
     const ahead = next.start - slot.video.currentTime;
-    // After a jump or a trim, there may no longer be time for the run-up.
-    const tooLong = slot.startedAt === null && this.ready(slot) && ahead > timeLeft + GOING;
+    // After a jump or a trim, moving to the Clip's start can be quicker than playing the run-up.
+    const tooLong = slot.startedAt === null && this.ready(slot) && ahead > Math.max(0, timeLeft) + SEEK_TIME;
     const usable = slot.wanted !== null || (ahead >= -MAX_LOST && !tooLong);
     if (slot.source === next.source && slot.cue === next.start && usable) return;
     this.halt(slot);
@@ -230,13 +238,15 @@ export class FilmPlayer {
   private runUp(next: Stretch, timeLeft: number) {
     const slot = this.spare;
     if (slot.source !== next.source || slot.cue !== next.start || !this.ready(slot)) return;
-    const early = timeLeft - (next.start - slot.video.currentTime);
-    const atStart = slot.video.currentTime >= next.start - AT_END;
+    const ahead = next.start - slot.video.currentTime;
+    const early = timeLeft - ahead;
+    const atStart = ahead <= STOP_BEFORE;
     if (slot.startedAt === null) {
       // Aim to be slightly early, within what may go unseen. Without a run-up, that's the limit.
       if (early <= (atStart ? MAX_LOST : this.startDelay + MAX_LOST / 2)) this.start(slot);
     } else if (atStart && early > MAX_LOST) {
-      // Too early, so wait on the first picture.
+      // Too early, so wait there.
+      this.learnDelay(slot);
       this.halt(slot);
     }
   }
@@ -272,15 +282,29 @@ export class FilmPlayer {
   /** Apply a wanted position when the video can take it, and notice when it starts to move. */
   private settle(slot: Slot) {
     const { video } = slot;
+    // A seek that Safari never finishes must not hold up the next one.
+    const stuck = video.seeking && video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA && performance.now() - slot.soughtAt > SEEK_LIMIT;
+    // Asking for exactly the same moment again might change nothing.
+    if (stuck) slot.wanted ??= video.currentTime + 0.01;
     if (slot.wanted !== null) {
-      if (video.readyState < HTMLMediaElement.HAVE_METADATA || video.seeking) return;
+      if (video.readyState < HTMLMediaElement.HAVE_METADATA || (video.seeking && !stuck)) return;
       video.currentTime = slot.wanted;
       slot.wanted = null;
+      slot.soughtAt = performance.now();
     } else if (!slot.moved && slot.startedAt !== null && !video.seeking && video.currentTime >= slot.from + GOING) {
       slot.moved = true;
-      const delay = (performance.now() - slot.startedAt) / 1000 - (video.currentTime - slot.from);
-      this.startDelay = (this.startDelay + Math.max(0, Math.min(0.5, delay))) / 2;
     }
+    // Safari stalls again just after starting, so time a run-up all the way to the cut.
+    const timedAt = slot.cue - slot.from > GOING ? slot.cue - AT_END : slot.from + GOING;
+    if (slot.wanted === null && !video.seeking && video.currentTime >= timedAt) this.learnDelay(slot);
+  }
+
+  /** Learn how long this browser takes to get a video going. */
+  private learnDelay(slot: Slot) {
+    if (slot.timed || slot.startedAt === null) return;
+    slot.timed = true;
+    const delay = (performance.now() - slot.startedAt) / 1000 - (slot.video.currentTime - slot.from);
+    this.startDelay = (this.startDelay + Math.max(0, Math.min(0.5, delay))) / 2;
   }
 
   private ready(slot: Slot) {
@@ -291,6 +315,7 @@ export class FilmPlayer {
     slot.startedAt = performance.now();
     slot.from = slot.video.currentTime;
     slot.moved = false;
+    slot.timed = false;
     slot.video.play().catch((error: DOMException) => {
       // Being paused or moved while starting is normal. Being refused is not.
       if (error.name === "NotAllowedError" && this.playing) this.pause();
