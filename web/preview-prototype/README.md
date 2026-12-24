@@ -24,7 +24,7 @@ Question: can a simpler player keep the film smooth in Safari? Open `trial.html?
 
 Known problems, not fixed here:
 
-- 0.15 s is too short in Safari. Clips often come in 0.1 to 0.2 s late, and some lose up to about 0.35 s from their start (over 1 s for one iPhone Clip from the originals).
+- 0.15 s is too short in Safari. Clips often come in 0.1 to 0.2 s late, and some lose up to about 0.35 s from their start (0.9 to 1.2 s for the 1-second Clip "Quick 2" from the originals, so almost none of it is seen).
 - Nothing pauses the film when its tab is hidden, so the video on screen probably plays past the end of its Clip.
 - "Freezes" counts gaps over 0.1 s between pictures of the Clip on screen. It leaves out waits between Clips, which are under "late".
 
