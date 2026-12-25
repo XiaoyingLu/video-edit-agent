@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from playwright.sync_api import Page, Route, expect
+
+from tests.fake_ollama import FakeOllama
 
 
 def _open_project(page: Page) -> None:
@@ -124,22 +127,86 @@ def test_a_save_whose_answer_was_lost_is_not_mistaken_for_another_tab(
     _expect_end(film, seconds)
 
 
-def test_new_analysis_keeps_changes_that_could_not_be_saved(film: Page) -> None:
-    film.route(
+def test_a_finished_analysis_keeps_changes_that_could_not_be_saved(
+    page: Page, ollama: FakeOllama, make_footage: Callable[..., Path]
+) -> None:
+    ollama.delay_seconds = 1.5  # Leave time to change the shape during the analysis.
+    page.locator("input[type=file]").set_input_files(make_footage("a.mp4", ["red"], seconds=4))
+    page.get_by_role("button", name="Create project").click()
+    expect(page.get_by_text("ANALYSIS IN PROGRESS")).to_be_visible()
+    page.route(
         "**/api/projects/*/edit",
         lambda route: route.abort() if route.request.method == "PUT" else route.fallback(),
     )
-    film.get_by_role("spinbutton", name="OUT").fill("2.5")
-    expect(film.get_by_role("button", name="Try again")).to_be_visible()
+    page.get_by_role("button", name="Export Preview & export").click()
+    page.get_by_role("combobox").filter(has_text="9:16").select_option(label="9:16")
+    expect(page.get_by_role("button", name="Try again")).to_be_visible()
 
-    film.get_by_role("button", name="Storyboard Review the story").click()
-    film.get_by_role("button", name="Analyze again").click()
+    expect(page.get_by_role("alert")).to_contain_text("aren't saved", timeout=60_000)
+    page.unroute("**/api/projects/*/edit")
+    page.get_by_role("button", name="Try again").click()
+    expect(page.get_by_text("All changes saved")).to_be_visible()
 
-    expect(film.get_by_role("alert")).to_contain_text("aren't saved", timeout=60_000)
-    expect(film.locator(".shot-duration")).to_have_text("2.5s")
-    film.unroute("**/api/projects/*/edit")
-    film.get_by_role("button", name="Try again").click()
-    expect(film.get_by_text("All changes saved")).to_be_visible()
+    # A film saved without Clips still gets its first draft.
+    _open_edit(page)
+    _expect_end(page, "4")
+    page.get_by_role("button", name="Preview film").click()
+    shape = page.get_by_role("combobox").filter(has_text="9:16")
+    expect(shape.locator("option:checked")).to_have_text("9:16")
+
+
+def test_the_film_stays_the_same_when_its_scenes_move(
+    page: Page, tmp_path: Path, make_footage: Callable[..., Path], open_edit: Callable[..., None]
+) -> None:
+    open_edit(make_footage("footage.mp4", ["red", "blue"], seconds=3))
+    trim_in = page.get_by_role("spinbutton", name="IN")
+    trim_out = page.get_by_role("spinbutton", name="OUT")
+    second_clip = page.get_by_role("button", name=re.compile(r"^2\. "))
+    second_clip.click()
+    # A Clip can't grow past the edge of its Scene.
+    trim_in.fill("1")
+    trim_in.blur()
+    expect(trim_in).to_have_value("3")
+    trim_out.fill("5.5")
+    expect(page.get_by_text("All changes saved")).to_be_visible()
+
+    # The command line can analyze the same project, and find other Scenes.
+    (project,) = (tmp_path / "projects").glob("*/project.json")
+    analysis = project.parent / ".video-agent" / "understanding.json"
+    found = json.loads(analysis.read_text())
+    found["scenes"] = [
+        {**found["scenes"][0], "start_seconds": 0, "end_seconds": 4, "summary": "Early"},
+        {**found["scenes"][1], "start_seconds": 4, "end_seconds": 6, "summary": "Late"},
+    ]
+    analysis.write_text(json.dumps(found))
+    _open_project(page)
+    expect(page.locator(".shot-duration")).to_have_text(["3.0s", "2.5s"])
+    expect(page.locator(".shot-info > b")).to_have_text(["Early", "Late"])
+
+    # The second Clip, from 3 to 5.5, now touches both Scenes, so it can reach their outer edges.
+    page.get_by_role("button", name="Continue to edit").click()
+    second_clip.click()
+    trim_in.fill("1")
+    expect(page.locator(".edit-inspector h3")).to_have_text("Early")
+    trim_out.fill("9")
+    trim_out.blur()
+    expect(trim_out).to_have_value("6")
+    expect(page.get_by_text("All changes saved")).to_be_visible()
+
+    # Trying a failed analysis again finds the first Scenes, and keeps the film too.
+    page.get_by_role("button", name="Storyboard Review the story").click()
+    expect(page.get_by_role("button", name="Continue to edit")).to_be_enabled()
+    expect(page.get_by_role("button", name="Analyze again")).to_have_count(0)
+    details = json.loads(project.read_text())
+    project.write_text(json.dumps({**details, "analysis_status": "failed"}))
+    saved = (project.parent / "edit.json").read_bytes()
+    _open_project(page)
+    page.get_by_role("button", name="Retry analysis").click()
+    expect(page.locator(".shot-duration")).to_have_text(["3.0s", "5.0s"], timeout=60_000)
+    assert len(json.loads(analysis.read_text())["scenes"]) == 2
+    assert json.loads(analysis.read_text())["scenes"][0]["end_seconds"] == pytest.approx(3, abs=0.1)
+    page.wait_for_timeout(1500)
+    assert (project.parent / "edit.json").read_bytes() == saved
 
 
 def test_a_film_from_a_newer_editor_is_not_opened(film: Page, tmp_path: Path) -> None:
