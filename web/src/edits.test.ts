@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { buildShots, filmSeconds, isFirstInFilm, splitShot, toEditClips, transitionOverlaps } from "./edits.ts";
+import { buildShots, describeShots, filmSeconds, isFirstInFilm, splitShot, toEditClips, transitionOverlaps, trimLimits, trimShot } from "./edits.ts";
 
 const scene = (index: number, summary: string) => ({
   scene_id: "s" + index,
@@ -34,13 +34,38 @@ test("order, splits, exclusions and transitions survive saving and reopening", (
   assert.deepEqual(toEditClips(build(reloaded, "15 seconds")), saved);
 });
 
-test("older saves default to a cut, and clips that no longer fit a scene are dropped", () => {
-  const restored = build([
-    { clip_id: "3", scene_id: "s2", start_seconds: 20, end_seconds: 25 },
-    { clip_id: "9", scene_id: "gone", start_seconds: 0, end_seconds: 1 },
-    { clip_id: "1", scene_id: "s0", start_seconds: 0, end_seconds: 99 },
-  ]);
-  assert.deepEqual(restored.map(shot => [shot.id, shot.sceneId, shot.transition, shot.selected]), [[3, "s2", "Cut", true]]);
+test("older saves default to a cut", () => {
+  const [shot] = build([{ clip_id: "3", scene_id: "s2", source_video_path: "source/a.mp4", start_seconds: 20, end_seconds: 25 }]);
+  assert.deepEqual([shot.id, shot.sceneId, shot.transition, shot.selected], [3, "s2", "Cut", true]);
+});
+
+const sceneExamples: { name: string; scenes: [string, number, number][]; clip: [string, number, number]; scene: number | null; limits: [number, number] }[] = JSON.parse(
+  readFileSync(new URL("../../tests/fixtures/web_scenes.json", import.meta.url), "utf8"),
+);
+for (const example of sceneExamples) {
+  test("a saved clip is kept when scenes move: " + example.name, () => {
+    const moved = example.scenes.map(([video, start, end], index) => ({
+      scene_id: "s" + index, source_video_path: video, start_seconds: start, end_seconds: end, summary: "Scene " + index,
+    }));
+    const [video, start, end] = example.clip;
+    const saved = { clip_id: "7", scene_id: "old", source_video_path: video, start_seconds: start, end_seconds: end, included: true, transition: "Wipe" };
+    const shots = buildShots("p", moved, [saved], "", "60 seconds");
+    assert.equal(shots.length, 1);
+    assert.deepEqual([shots[0].id, shots[0].sourceVideoPath, shots[0].start, shots[0].end], [7, video, start, end]);
+    assert.equal(shots[0].title, example.scene === null ? "No description" : "Scene " + example.scene);
+    assert.equal(shots[0].sceneId, example.scene === null ? "old" : "s" + example.scene);
+    assert.deepEqual(Object.values(trimLimits(moved, shots[0])), example.limits);
+    assert.equal(toEditClips(shots).length, 1);
+  });
+}
+
+test("trimming or splitting a clip across scenes describes what is left", () => {
+  const [shot] = build([{ clip_id: "1", scene_id: "s0", source_video_path: "source/a.mp4", start_seconds: 2, end_seconds: 14 }]);
+  assert.equal(shot.title, "city");
+  const [trimmed] = describeShots("p", scenes, [trimShot(shot, 9, 14)]);
+  assert.deepEqual([trimmed.title, trimmed.sceneId, trimmed.duration, trimmed.place], ["lake", "s1", 5, "00:09 – 00:14"]);
+  const halves = describeShots("p", scenes, splitShot([trimShot(shot, 4, 18)], 1));
+  assert.deepEqual(halves.map(half => half.title), ["city", "lake"]);
 });
 
 const examples: { name: string; clips: [number, string][]; overlaps: number[]; film_seconds: number }[] = JSON.parse(
@@ -74,6 +99,6 @@ test("splitting keeps the transition on the first half only", () => {
 });
 
 test("edits saved as Fade open as Fade through black", () => {
-  const [shot] = build([{ clip_id: "1", scene_id: "s0", start_seconds: 0, end_seconds: 5, transition: "Fade" }]);
+  const [shot] = build([{ clip_id: "1", scene_id: "s0", source_video_path: "source/a.mp4", start_seconds: 0, end_seconds: 5, transition: "Fade" }]);
   assert.equal(shot.transition, "Fade through black");
 });

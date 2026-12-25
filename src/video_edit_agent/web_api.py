@@ -33,6 +33,8 @@ from .editing.ollama_client import ModelClientError, OllamaClient
 from .editing.timeline_schemas import DraftTimelineClip, ProjectDraftTimeline
 from .editing.web_transitions import plan_transitions
 from .film_story import FilmStoryError, choose_models, write_film_stories
+from .media import probe_video
+from .media_runner import MediaError
 from .rendering.shot_renderer import RenderError, render_approved_shot_timeline
 from .runtime_capabilities import probe_runtime_capabilities
 from .understanding.pipeline import understand_folder
@@ -46,6 +48,8 @@ CHUNK_SIZE = 1024 * 1024
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".mkv", ".avi", ".webm"}
 
 ACTIVE_ANALYSIS_STATUSES = {"queued", "running"}
+# The export allows the same, because a video's length is rounded.
+VIDEO_END_TOLERANCE = 0.01
 EDIT = "edit.json"
 OLD_EDIT = Path(".video-agent") / "edit-decisions.json"
 # Raise this when an older editor could no longer read the file without losing something.
@@ -80,6 +84,7 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1
 
 class EditClip(BaseModel):
     clip_id: str = Field(min_length=1, max_length=100)
+    # The Scene it came from or overlapped most when saved. It doesn't limit the Clip.
     scene_id: str = Field(min_length=1, max_length=100)
     source_video_path: str = Field(min_length=1, max_length=500)
     start_seconds: float = Field(ge=0)
@@ -620,28 +625,55 @@ def save_edit(project_id: str, request: EditSave) -> dict:
     return edit
 
 
-def _check_clips(path: Path, clips: list[EditClip]) -> dict[str, dict]:
-    """Refuse Clips that don't fit the analyzed footage, and return its Scenes by ID."""
+def _check_clips(path: Path, clips: list[EditClip]) -> list[dict]:
+    """Refuse Clips that aren't inside a video of the project, and return the project's Scenes.
+
+    A Clip may cross Scenes, because analyzing the footage again can move them under a saved film.
+    """
     if not clips:
-        return {}
+        return []
     understanding_path = path / ".video-agent" / "understanding.json"
     if not understanding_path.is_file():
         raise HTTPException(status_code=409, detail="Analyze footage before saving edits")
-    understanding = json.loads(understanding_path.read_text(encoding="utf-8"))
-    scenes = {scene["scene_id"]: scene for scene in understanding.get("scenes", [])}
+    scenes = json.loads(understanding_path.read_text(encoding="utf-8")).get("scenes", [])
+
+    clips_end: dict[str, float] = {}
     for clip in clips:
-        scene = scenes.get(clip.scene_id)
-        if scene is None or scene.get("source_video_path", "") != clip.source_video_path:
-            raise HTTPException(status_code=400, detail=f"Unknown source scene: {clip.scene_id}")
-        if clip.start_seconds < scene["start_seconds"] or clip.end_seconds > scene["end_seconds"]:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Clip {clip.clip_id} must stay within its detected scene boundaries",
-            )
-        source = (path / clip.source_video_path).resolve()
+        video = clip.source_video_path
+        clips_end[video] = max(clips_end.get(video, 0), clip.end_seconds)
+    for video, end in clips_end.items():
+        source = (path / video).resolve()
         if not source.is_relative_to((path / "source").resolve()) or not source.is_file():
             raise HTTPException(status_code=400, detail="Edit references an invalid source video")
+        # Scenes are inside their video, so it is only measured for a Clip that ends after them.
+        known = (scene["end_seconds"] for scene in scenes if scene["source_video_path"] == video)
+        if end > max(known, default=0) and end > _video_seconds(source) + VIDEO_END_TOLERANCE:
+            raise HTTPException(status_code=400, detail=f"A Clip is outside its video, {video}")
     return scenes
+
+
+def _video_seconds(source: Path) -> float:
+    try:
+        return probe_video(source, source.parent).duration_seconds
+    except MediaError as exc:
+        raise HTTPException(status_code=400, detail=f"Could not read {source.name}") from exc
+
+
+def _scene_of(clip: EditClip, scenes: list[dict]) -> dict | None:
+    """Return the Scene a Clip overlaps most, which describes it.
+
+    The browser follows the same rule in web/src/edits.ts. Both are tested against
+    tests/fixtures/web_scenes.json.
+    """
+
+    def overlap(scene: dict) -> float:
+        if scene["source_video_path"] != clip.source_video_path:
+            return 0
+        start = max(clip.start_seconds, scene["start_seconds"])
+        return min(clip.end_seconds, scene["end_seconds"]) - start
+
+    scene = max(scenes, key=overlap, default=None)
+    return scene if scene and overlap(scene) > 0 else None
 
 
 @app.post("/api/projects/{project_id}/export")
@@ -663,7 +695,7 @@ def export_project(project_id: str, request: ExportRequest) -> FileResponse:
     )
     clips = []
     for clip, (transition, overlap) in zip(included, transitions, strict=True):
-        scene = scenes[clip.scene_id]
+        scene = _scene_of(clip, scenes) or {}
         duration = clip.end_seconds - clip.start_seconds
         clips.append(
             DraftTimelineClip(

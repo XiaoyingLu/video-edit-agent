@@ -8,6 +8,10 @@ semantic-versioning history.
 
 ## Unreleased
 
+- A saved film stays exactly as it was when its footage is analyzed again and its
+  Scenes move. Clips that cross a Scene boundary can be saved, exported and trimmed
+  up to the edges of the Scenes they touch, and a new draft never replaces a saved
+  film. "Analyze again" is gone, and a failed analysis can still be retried.
 - Films with `--music-ducking` no longer freeze, or fail when the first video has no
   sound, and the music now dips under the sound of the whole film. Drafts rendered
   before this are made again instead of reused.

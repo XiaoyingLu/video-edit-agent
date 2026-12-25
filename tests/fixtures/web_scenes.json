@@ -1,0 +1,10 @@
+[
+  {"name": "a clip inside a scene", "scenes": [["a", 0, 10], ["a", 10, 20]], "clip": ["a", 12, 15], "scene": 1, "limits": [10, 20]},
+  {"name": "a clip that fills a scene does not touch the ones beside it", "scenes": [["a", 0, 10], ["a", 10, 20], ["a", 20, 30]], "clip": ["a", 10, 20], "scene": 1, "limits": [10, 20]},
+  {"name": "a clip across a boundary takes the larger part", "scenes": [["a", 0, 10], ["a", 10, 20], ["a", 20, 30]], "clip": ["a", 9, 14], "scene": 1, "limits": [0, 20]},
+  {"name": "a clip over three scenes", "scenes": [["a", 0, 10], ["a", 10, 12], ["a", 12, 30]], "clip": ["a", 4, 14], "scene": 0, "limits": [0, 30]},
+  {"name": "equal parts take the earlier scene", "scenes": [["a", 0, 10], ["a", 10, 20]], "clip": ["a", 8, 12], "scene": 0, "limits": [0, 20]},
+  {"name": "scenes of another video do not count", "scenes": [["b", 0, 30], ["a", 0, 10], ["a", 10, 20]], "clip": ["a", 11, 14], "scene": 2, "limits": [10, 20]},
+  {"name": "a clip past the last scene keeps its own end", "scenes": [["a", 0, 10]], "clip": ["a", 8, 11], "scene": 0, "limits": [0, 11]},
+  {"name": "a clip that no scene touches", "scenes": [["b", 0, 30], ["a", 0, 10]], "clip": ["a", 10, 11], "scene": null, "limits": [10, 11]}
+]

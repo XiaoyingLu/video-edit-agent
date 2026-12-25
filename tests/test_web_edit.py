@@ -147,8 +147,8 @@ def test_trying_a_save_again_after_losing_the_answer_works(project) -> None:
     "change",
     [
         {"start_seconds": 4, "end_seconds": 4},
-        {"end_seconds": 11},
-        {"scene_id": "gone"},
+        {"end_seconds": 21},
+        {"source_video_path": "source/gone.mp4"},
         {"transition": "Explode"},
     ],
 )

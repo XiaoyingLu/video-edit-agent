@@ -21,7 +21,7 @@ A planned moment in the command line's storyboard that needs footage. A Clip fil
 _Avoid_: Clip, scene
 
 **Clip**:
-A trimmed piece of a Scene placed in the Edit, with its own in and out points and position.
+A trimmed piece of a source video placed in the Edit, with its own in and out points and position. It comes from a Scene, but can cross into others if analyzing the footage again moves them.
 _Avoid_: Shot, scene, segment
 
 **Transition**:

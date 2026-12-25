@@ -29,16 +29,57 @@ export const filmSeconds = (shots: Shot[]) => {
   return clips.reduce((total, clip, index) => total + clip.duration - overlaps[index], 0);
 };
 
+const timesOf = (start: number, end: number) => ({
+  start, end, duration: Math.max(0.1, end - start), place: formatTime(start) + " – " + formatTime(end),
+});
+
+export const trimShot = (shot: Shot, start: number, end: number): Shot => ({ ...shot, ...timesOf(start, end) });
+
+/** Seconds of a scene that a clip shows. It is negative or 0 when they don't touch. */
+const overlap = (scene: any, shot: Shot) => scene.source_video_path !== shot.sourceVideoPath ? 0
+  : Math.min(shot.end, scene.end_seconds) - Math.max(shot.start, scene.start_seconds);
+
+/**
+ * Describe each clip by the scene it overlaps most. A clip that touches none keeps its description.
+ * The export follows the same rule in web_api.py. Both are tested against tests/fixtures/web_scenes.json.
+ */
+export const describeShots = (projectId: string, scenes: any[], shots: Shot[]): Shot[] => shots.map(shot => {
+  let scene: any;
+  let most = 0;
+  for (const candidate of scenes) {
+    const seconds = overlap(candidate, shot);
+    if (seconds > most) [scene, most] = [candidate, seconds];
+  }
+  if (!scene) return shot;
+  const firstFrame = scene.observations?.[0]?.frame_path;
+  return {
+    ...shot,
+    title: scene.summary || "Scene " + (scenes.indexOf(scene) + 1),
+    image: firstFrame
+      ? "/api/projects/" + projectId + "/frames/" + firstFrame.split("/").map(encodeURIComponent).join("/")
+      : "",
+    confidence: scene.observations?.[0]?.confidence,
+    sceneId: scene.scene_id,
+    note: [scene.story_function, scene.dominant_mood].filter(Boolean).join(" · "),
+  };
+});
+
+/** How far a clip can be trimmed: to the outer edges of the scenes it touches. */
+export const trimLimits = (scenes: any[], shot: Shot): { start: number; end: number } => {
+  const touched = scenes.filter(scene => overlap(scene, shot) > 0);
+  return {
+    start: Math.min(shot.start, ...touched.map(scene => scene.start_seconds)),
+    end: Math.max(shot.end, ...touched.map(scene => scene.end_seconds)),
+  };
+};
+
 /** Split a clip in two at its midpoint. The footage is continuous, so the second half starts with a cut. */
 export const splitShot = (shots: Shot[], id: number): Shot[] => {
   const newId = Math.max(0, ...shots.map(shot => shot.id)) + 1;
-  const trim = (shot: Shot, start: number, end: number): Shot => ({
-    ...shot, start, end, duration: end - start, place: formatTime(start) + " – " + formatTime(end),
-  });
   return shots.flatMap(shot => {
     if (shot.id !== id) return [shot];
     const midpoint = (shot.start + shot.end) / 2;
-    return [trim(shot, shot.start, midpoint), { ...trim(shot, midpoint, shot.end), id: newId, transition: "Cut" }];
+    return [trimShot(shot, shot.start, midpoint), { ...trimShot(shot, midpoint, shot.end), id: newId, transition: "Cut" }];
   });
 };
 
@@ -93,43 +134,29 @@ const selectScenesForBrief = (scenes: any[], briefText: string, durationLabel: s
 
 /**
  * Build the storyboard from detected scenes and the Clips of the saved Edit.
- * Saved clips are used exactly as saved. Without any, scenes are chosen from the brief.
+ * Saved clips keep their exact footage, even if analyzing it again has moved the scenes.
+ * Only a project without any gets a first draft, chosen from the brief.
  */
 export const buildShots = (projectId: string, scenes: any[], savedClips: any[], brief: string, duration: string): Shot[] => {
-  const scenesById = new Map<string, any>(scenes.map(scene => [scene.scene_id, scene]));
-  // Scene boundaries can move when footage is analyzed again, so skip clips that no longer fit.
-  const usable = savedClips.filter(clip => {
-    const scene = scenesById.get(clip.scene_id);
-    return scene && clip.start_seconds >= scene.start_seconds && clip.end_seconds <= scene.end_seconds;
-  });
-  const clips = usable.length ? usable : selectScenesForBrief(scenes, brief, duration);
+  const clips = savedClips.length ? savedClips : selectScenesForBrief(scenes, brief, duration);
   let nextId = 1;
-  return clips.map(clip => {
-    const scene = scenesById.get(clip.scene_id);
+  const shots = clips.map((clip): Shot => {
     const savedId = Number.parseInt(clip.clip_id ?? "", 10);
     const id = savedId > 0 ? savedId : nextId;
     nextId = Math.max(nextId, id + 1);
-    const start = clip.start_seconds;
-    const end = clip.end_seconds;
-    const firstFrame = scene.observations?.[0]?.frame_path;
     return {
+      ...timesOf(clip.start_seconds, clip.end_seconds),
       id,
-      title: scene.summary || "Scene " + (scenes.indexOf(scene) + 1),
-      place: formatTime(start) + " – " + formatTime(end),
-      duration: Math.max(0.1, end - start),
-      start,
-      end,
-      image: firstFrame
-        ? "/api/projects/" + projectId + "/frames/" + firstFrame.split("/").map(encodeURIComponent).join("/")
-        : "",
-      confidence: scene.observations?.[0]?.confidence,
-      sceneId: scene.scene_id,
-      sourceVideoPath: scene.source_video_path,
-      note: [scene.story_function, scene.dominant_mood].filter(Boolean).join(" · "),
+      title: "No description",
+      image: "",
+      sceneId: clip.scene_id,
+      sourceVideoPath: clip.source_video_path,
+      note: "",
       // "Fade" is the earlier name for a fade through black.
       transition: clip.transition === "Fade" ? "Fade through black" : clip.transition ?? "Cut",
       selected: clip.included !== false,
       beat: clip.beat ?? undefined,
     };
   });
+  return describeShots(projectId, scenes, shots);
 };
