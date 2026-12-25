@@ -106,13 +106,16 @@ def _export(tmp_path: Path, monkeypatch, clips: list[tuple[str, str]]) -> Path:
         for name, _ in clips
     ]
     web_api.write_json_atomic(project / ".video-agent" / "understanding.json", {"scenes": scenes})
-    request = {
-        "resolution": "720p",
+    edit = {
+        "revision": 0,
+        "shape": "16:9",
         "clips": [
             {**scene, "clip_id": str(index), "included": True, "transition": transition}
             for index, (scene, (_, transition)) in enumerate(zip(scenes, clips, strict=True))
         ],
     }
+    assert client.put(f"/api/projects/{project.name}/edit", json=edit).status_code == 200
+    request = {"revision": 1, "resolution": "720p"}
     response = client.post(f"/api/projects/{project.name}/export", json=request)
     assert response.status_code == 200, response.text
     film = tmp_path / "film.mp4"

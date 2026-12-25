@@ -6,10 +6,14 @@ import {
   Plus, Scissors, Settings2, Sparkles, Star, Trash2, WandSparkles, X,
 } from "lucide-react";
 import { buildShots, filmSeconds, isFirstInFilm, splitShot, toEditClips, transitions, type Shot } from "./edits";
+import { EditSaver, loadEdit, useSaveStatus, type Shape } from "./editSaver";
 import { hasLength, planFilm } from "./film";
 import { FilmPreview, type FilmPreviewHandle } from "./FilmPreview";
 import { clipsForStory, findTrims, fitClips, moveShot, targetSeconds, undoTrims, type Trims, type AcceptedStory, type StoryDraft } from "./story";
 import { BeatHeading, StoryPanel, useStories } from "./StoryPanel";
+
+/** A project's format is a shape followed by where it is used, such as "9:16 · Reels / TikTok". */
+const shapeOf = (format: string): Shape => format.startsWith("9:16") ? "9:16" : format.startsWith("1:1") ? "1:1" : "16:9";
 
 type Stage = "Create" | "Storyboard" | "Edit" | "Export";
 
@@ -49,7 +53,10 @@ export default function App() {
   const [format, setFormat] = useState("16:9 · YouTube");
   const [notice, setNotice] = useState("");
   const [noticeIsError, setNoticeIsError] = useState(false);
-  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  // The film's shape. The format above is for the next project.
+  const [shape, setShape] = useState<Shape>("16:9");
+  const [saver, setSaver] = useState<EditSaver | null>(null);
+  const saveStatus = useSaveStatus(saver);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [creatingProject, setCreatingProject] = useState(false);
   const [projectId, setProjectId] = useState<string | null>(null);
@@ -57,7 +64,6 @@ export default function App() {
   const [analysisStatus, setAnalysisStatus] = useState("not_started");
   const [analysisProgress, setAnalysisProgress] = useState<Record<string, unknown>>({});
   const [startingAnalysis, setStartingAnalysis] = useState(false);
-  const [savingEdits, setSavingEdits] = useState(false);
   const [previewVolume, setPreviewVolume] = useState(1);
   const [exportResolution, setExportResolution] = useState("1080p");
   const [exportFrameRate, setExportFrameRate] = useState(24);
@@ -75,7 +81,6 @@ export default function App() {
     if (shots.every(shot => !shot.selected || hasLength(shot))) lastFilm.current = planFilm(shots);
     return lastFilm.current;
   }, [shots]);
-  const shape = format.startsWith("9:16") ? "9:16" : format.startsWith("1:1") ? "1:1" : "16:9";
   const mediaUrl = (source: string) => "/api/projects/" + projectId + "/media/" + source.split("/").map(encodeURIComponent).join("/");
   const selectedCount = shots.filter(s => s.selected).length;
   const progressEvent = String(analysisProgress.event ?? "starting");
@@ -99,8 +104,7 @@ export default function App() {
   const currentIsFirst = isFirstInFilm(shots, current.id);
   const update = (id: number, patch: Partial<Shot>) => setShots(prev => prev.map(s => s.id === id ? { ...s, ...patch } : s));
   const move = (id: number, delta: -1 | 1) => setShots(prev => moveShot(prev, id, delta));
-  const announce = (message: string) => {
-    const isError = /could not|failed|error|missing|invalid|unavailable|not found/i.test(message);
+  const announce = (message: string, isError = /could not|failed|error|missing|invalid|unavailable|not found/i.test(message)) => {
     setNotice(message);
     setNoticeIsError(isError);
     if (!isError) window.setTimeout(() => setNotice(current => current === message ? "" : current), 5000);
@@ -129,22 +133,39 @@ export default function App() {
     acceptStory(beforeStory.story);
     setBeforeStory(null);
   };
-  const loadStoryboard = async (id: string, briefText: string, durationLabel: string) => {
-    const [analysisResponse, editsResponse] = await Promise.all([
-      fetch("/api/projects/" + id + "/analysis"),
-      fetch("/api/projects/" + id + "/edit-decisions"),
-    ]);
-    // Autosave would overwrite saved edits that failed to load, so do not continue without them.
-    if (!analysisResponse.ok || !editsResponse.ok) throw new Error("Could not load the storyboard");
-    const [analysis, edits] = await Promise.all([analysisResponse.json(), editsResponse.json()]);
-    setScenes(analysis.scenes ?? []);
+  /** Load a project's saved film, or its first draft. The page stays as it is until showFilm. */
+  const loadFilm = async (id: string, analyzed: boolean, briefText: string, durationLabel: string) => {
+    const loadScenes = async (): Promise<any[]> => {
+      const response = await fetch("/api/projects/" + id + "/analysis");
+      if (!response.ok) throw new Error("Could not load the storyboard");
+      return (await response.json()).scenes ?? [];
+    };
+    const [scenes, saved] = await Promise.all([analyzed ? loadScenes() : [], loadEdit(id)]);
+    const shots = analyzed ? buildShots(id, scenes, saved.clips, briefText, durationLabel) : [];
+    const opened = { shape: saved.shape, clips: shots.length ? toEditClips(shots) : saved.clips };
+    return { scenes, shots, saver: new EditSaver(id, saved.revision, opened) };
+  };
+  const showFilm = ({ scenes, shots, saver }: { scenes: any[]; shots: Shot[]; saver: EditSaver }) => {
+    setScenes(scenes);
+    setShots(shots);
+    setShape(saver.opened.shape);
+    setSaver(saver);
+    setActive(shots[0]?.id ?? 0);
     setBeforeStory(null);
     storyTrims.current = new Map();
-    return buildShots(id, analysis.scenes ?? [], edits.clips ?? [], briefText, durationLabel);
+  };
+  /** Save what is still waiting before another project replaces it on the page. */
+  const leaveFilm = async () => {
+    try {
+      await saver?.finish();
+    } catch (error) {
+      throw new Error("Could not leave this film, because its changes aren't saved. " + (error as Error).message);
+    }
   };
   const createProject = async () => {
     setCreatingProject(true);
     try {
+      await leaveFilm();
       const response = await fetch("/api/projects", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -180,27 +201,28 @@ export default function App() {
         }
       }
       setProjectId(project.id);
-      setSaveStatus("idle");
+      showFilm({ scenes: [], shots: [], saver: new EditSaver(project.id, 0, { shape: shapeOf(format), clips: [] }) });
       setHasMedia(uploadedMediaCount > 0);
       setAnalysisStatus(initialAnalysisStatus);
       setAnalysisProgress(initialAnalysisProgress);
-      setShots([]);
       setProjectName(project.name);
       announce("Project created" + (uploadedMediaCount ? " with " + uploadedMediaCount + " video file(s). Analysis has started automatically." : ". Add video files to begin."));
       setStage("Storyboard");
     } catch (error) {
-      announce(error instanceof Error ? error.message : "Could not connect to the local project service.");
+      announce(error instanceof Error ? error.message : "Could not connect to the local project service.", true);
     } finally {
       setCreatingProject(false);
     }
   };
-  const openProject = async (id: string) => {
+  const openProject = async (id: string, openStage: Stage = "Storyboard") => {
     try {
+      await leaveFilm();
       const response = await fetch("/api/projects/" + id);
       if (!response.ok) throw new Error("Could not open this project");
       const project = await response.json();
+      const loaded = await loadFilm(id, project.analysis_status === "completed", project.brief ?? "", project.target_duration ?? duration);
       setProjectId(project.id);
-      setSaveStatus("idle");
+      showFilm(loaded);
       setProjectName(project.name);
       setBrief(project.brief ?? "");
       setDuration(project.target_duration ?? "60–90 seconds");
@@ -208,17 +230,11 @@ export default function App() {
       setHasMedia((project.media ?? []).length > 0);
       setAnalysisStatus(project.analysis_status ?? "not_started");
       setAnalysisProgress(project.analysis_progress ?? {});
-      setShots([]);
-      if (project.analysis_status === "completed") {
-        const restored = await loadStoryboard(id, project.brief ?? brief, project.target_duration ?? duration);
-        setShots(restored);
-        setActive(restored[0]?.id ?? 0);
-      }
-      setStage("Storyboard");
+      setStage(openStage);
       setShowProjectLibrary(false);
       announce("Project reopened.");
     } catch (error) {
-      announce(error instanceof Error ? error.message : "Could not open project.");
+      announce(error instanceof Error ? error.message : "Could not open project.", true);
     }
   };
   const showProjects = async () => {
@@ -265,20 +281,23 @@ export default function App() {
         const response = await fetch("/api/projects/" + projectId);
         if (!response.ok) throw new Error("Could not read project status");
         const project = await response.json();
-        // Load the storyboard first: changing the status ends this polling effect.
-        const nextShots = project.analysis_status === "completed" ? await loadStoryboard(projectId, brief, duration) : null;
+        // Load the film first: changing the status ends this polling effect.
+        let loaded: Awaited<ReturnType<typeof loadFilm>> | null = null;
+        if (project.analysis_status === "completed") {
+          await saver?.finish().catch(() => undefined);
+          loaded = await loadFilm(projectId, true, brief, duration);
+        }
         if (cancelled) return;
         setAnalysisStatus(project.analysis_status);
         setAnalysisProgress(project.analysis_progress ?? {});
-        if (nextShots) {
-          setShots(nextShots);
-          setActive(nextShots[0]?.id ?? 0);
-          announce("Analysis complete. " + nextShots.length + " clips are ready in your storyboard.");
+        if (loaded) {
+          showFilm(loaded);
+          announce("Analysis complete. " + loaded.shots.length + " clips are ready in your storyboard.");
         } else if (project.analysis_status === "failed") {
           announce(project.analysis_error || "Footage analysis failed. You can retry.");
         }
       } catch (error) {
-        if (!cancelled) announce(error instanceof Error ? error.message : "Could not refresh analysis status.");
+        if (!cancelled) announce(error instanceof Error ? error.message : "Could not refresh analysis status.", true);
       }
       if (!cancelled && ["queued", "running"].includes(analysisStatus)) {
         timer = window.setTimeout(refresh, 2500);
@@ -289,20 +308,21 @@ export default function App() {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [projectId, analysisStatus]);
+  }, [projectId, analysisStatus, saver]);
 
   const exportVideo = async () => {
-    if (!projectId || !exportShots.length || exporting) return;
+    if (!projectId || !saver || !exportShots.length || exporting) return;
     setExporting(true);
     try {
+      // The export uses the saved film, so save the one on the page first.
+      const revision = await saver.save().catch(error => { throw new Error("Could not save the film before exporting it. " + error.message); });
       const response = await fetch("/api/projects/" + projectId + "/export", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          aspect_ratio: shape,
+          revision,
           resolution: exportResolution,
           frame_rate: exportFrameRate,
-          clips: toEditClips(shots),
         }),
       });
       if (!response.ok) {
@@ -320,66 +340,22 @@ export default function App() {
       window.URL.revokeObjectURL(url);
       announce("Your video has been rendered and downloaded.");
     } catch (error) {
-      announce(error instanceof Error ? error.message : "Video export failed.");
+      announce(error instanceof Error ? error.message : "Video export failed.", true);
     } finally {
       setExporting(false);
     }
   };
 
-  const saveEdits = async () => {
-    if (!projectId) return;
-    setSavingEdits(true);
-    try {
-      const response = await fetch("/api/projects/" + projectId + "/edit-decisions", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          clips: toEditClips(shots),
-        }),
-      });
-      if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.detail ?? "Could not save edit decisions");
-      }
-      setSaveStatus("saved");
-      announce("Your scene edits have been saved to the project.");
-    } catch (error) {
-      setSaveStatus("error");
-      announce(error instanceof Error ? error.message : "Could not save edits.");
-    } finally {
-      setSavingEdits(false);
-    }
-  };
   useEffect(() => {
-    if (!projectId || !shots.some(shot => shot.sceneId && shot.sourceVideoPath)) return;
-    setSaveStatus("saving");
-    const timer = window.setTimeout(async () => {
-      try {
-        const response = await fetch("/api/projects/" + projectId + "/edit-decisions", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            clips: toEditClips(shots),
-          }),
-        });
-        if (!response.ok) {
-          const error = await response.json();
-          throw new Error(error.detail ?? "Could not autosave edit decisions");
-        }
-        setSaveStatus("saved");
-      } catch (error) {
-        setSaveStatus("error");
-        announce(error instanceof Error ? error.message : "Autosave failed. Your latest changes may not be saved.");
-      }
-    }, 700);
-    return () => window.clearTimeout(timer);
-  }, [projectId, shots]);
+    // Without Clips on the page, such as during analysis, keep the ones the project opened with.
+    saver?.change({ shape, clips: shots.length ? toEditClips(shots) : saver.opened.clips });
+  }, [saver, shape, shots]);
 
   const removeCurrentShot = () => {
     update(current.id, { selected: false });
     const next = shots.find(shot => shot.id !== current.id && shot.selected);
     if (next) setActive(next.id);
-    announce("Clip removed from the edit. Save your decisions to keep this change.");
+    announce("Clip left out of the film.");
   };
   const splitCurrentShot = () => {
     if (current.end - current.start < 1) {
@@ -404,7 +380,7 @@ export default function App() {
       <button className="side-link" onClick={showProjects}><Film size={17}/> <span>All projects</span></button>
       <button className="side-link" onClick={() => announce("Media library is coming soon.")}><Layers3 size={17}/> <span>Media library</span></button>
       <div className="side-label side-label-spaced">YOUR PROJECT</div>
-      <div className="project-mini"><div className="project-mini-image" style={shots[0]?.image ? {backgroundImage:`url(${shotImage(shots[0].image)})`} : undefined}/><div><b>{projectName}</b><small>{saveStatus === "saving" ? "Saving…" : saveStatus === "error" ? "Save failed" : saveStatus === "saved" ? "Saved" : "No edits yet"}</small></div><MoreHorizontal size={16}/></div>
+      <div className="project-mini"><div className="project-mini-image" style={shots[0]?.image ? {backgroundImage:`url(${shotImage(shots[0].image)})`} : undefined}/><div><b>{projectName}</b></div><MoreHorizontal size={16}/></div>
       <div className="side-progress"><span/><span/><span/><span/></div>
       <div className="side-label side-label-spaced">HELP & SETTINGS</div>
       <button className="side-link" onClick={() => announce("Help centre coming soon.")}><HelpCircle size={17}/> <span>Help centre</span></button>
@@ -413,9 +389,14 @@ export default function App() {
     </aside>
 
     <main className="main-area">
-      <header className="topbar"><div className="breadcrumbs"><span>Projects</span><span className="crumb-slash">/</span><b>{projectName}</b><span className="saved">{saveStatus === "saving" ? "Saving…" : saveStatus === "error" ? "Save failed" : saveStatus === "saved" ? <><Check size={12}/> Saved</> : "Not saved yet"}</span></div><div className="top-actions"><button className="icon-button" aria-label="Help"><HelpCircle size={17}/></button><div className="avatar small-avatar">XL</div></div></header>
+      <header className="topbar"><div className="breadcrumbs"><span>Projects</span><span className="crumb-slash">/</span><b>{projectName}</b>{saver && <span className={"save-status " + saveStatus.state} role="status">
+        {saveStatus.state === "saved" && <Check size={12}/>}
+        <span>{saveStatus.state === "unchanged" ? "No changes yet" : saveStatus.state === "saving" ? "Saving changes…" : saveStatus.state === "saved" ? "All changes saved" : saveStatus.state === "failed" ? "Changes not saved. " + saveStatus.problem : saveStatus.problem}</span>
+        {saveStatus.state === "failed" && <button onClick={() => saver.save().catch(() => undefined)}>Try again</button>}
+        {saveStatus.state === "outdated" && projectId && <button onClick={() => openProject(projectId, stage)}>Reload</button>}
+      </span>}</div><div className="top-actions"><button className="icon-button" aria-label="Help"><HelpCircle size={17}/></button><div className="avatar small-avatar">XL</div></div></header>
       <div className="page-wrap">
-        <div className="page-heading"><div><div className="eyebrow"><Sparkles size={13}/> YOUR STORY, BEAUTIFULLY EDITED</div><h1>{stage === "Create" ? "Start with an idea." : stage === "Storyboard" ? "Shape your story." : stage === "Edit" ? "Make it yours." : "Ready for the world."}</h1><p>{stage === "Create" ? "Tell us what you want to remember. We'll help bring it to life." : stage === "Storyboard" ? "Your footage, thoughtfully arranged into a story. Make it yours." : stage === "Edit" ? "Fine-tune the moments, pacing and transitions." : "One last look before your film is ready to share."}</p></div><span className={"quiet-button save-indicator " + saveStatus}>{saveStatus === "saving" ? "Saving changes…" : saveStatus === "error" ? "Changes not saved" : saveStatus === "saved" ? "All changes saved" : "No edits yet"}</span></div>
+        <div className="page-heading"><div><div className="eyebrow"><Sparkles size={13}/> YOUR STORY, BEAUTIFULLY EDITED</div><h1>{stage === "Create" ? "Start with an idea." : stage === "Storyboard" ? "Shape your story." : stage === "Edit" ? "Make it yours." : "Ready for the world."}</h1><p>{stage === "Create" ? "Tell us what you want to remember. We'll help bring it to life." : stage === "Storyboard" ? "Your footage, thoughtfully arranged into a story. Make it yours." : stage === "Edit" ? "Fine-tune the moments, pacing and transitions." : "One last look before your film is ready to share."}</p></div></div>
         <nav className="stepper">{stages.map((s, i) => <button key={s.name} disabled={s.name === "Edit" && analysisStatus !== "completed"} className={`step ${stage === s.name ? "current" : ""} ${stages.findIndex(x=>x.name===stage)>i ? "complete" : ""}`} onClick={() => setStage(s.name)}><span className="step-icon">{stages.findIndex(x=>x.name===stage)>i ? <Check size={15}/> : <s.icon size={15}/>}</span><span className="step-copy"><b>{s.name}</b><small>{s.label === "Project" ? "Add your footage" : s.label === "Storyboard" ? "Review the story" : s.label === "Edit" ? "Polish your film" : "Preview & export"}</small></span></button>)}</nav>
 
         {stage === "Create" && <section className="create-layout">
@@ -469,16 +450,16 @@ export default function App() {
           {shots.length > 0 ? <div className="bottom-summary"><div><span className="summary-icon"><Clock3 size={16}/></span><span><b>Looking good so far</b><small>{selectedCount} selected clips · About {total} seconds</small></span></div><span className="summary-right">Your original footage is always safe <Check size={14}/></span></div> : null}
         </>}
 
-        {stage === "Edit" && <><div className="edit-toolbar"><div><div className="section-title">Your edit <span className="count-pill">Draft 01</span></div><p className="section-subtitle">Select a clip below to adjust its timing and transition.</p></div><button className="primary-button" onClick={()=>setStage("Export")}>Preview film <ArrowRight size={16}/></button></div><div className="editor-layout"><section className="preview-panel"><div className="preview-top"><span><span className="live-dot"/> PREVIEW</span></div><FilmPreview key={projectId} ref={preview} film={film} shape={shape} urlOf={mediaUrl} volume={previewVolume} onVolume={setPreviewVolume} startOn={current.id}/><div className="preview-foot"><span><Film size={14}/> {projectName}</span><span>{transitionNote}</span></div></section><section className="edit-inspector"><div className="inspector-heading"><span>CLIP SETTINGS</span><span className="count-pill">#{shots.findIndex(s=>s.id===current.id)+1}</span></div><h3>{current.title}</h3><p className="inspector-location">{current.place}</p><div className="inspector-divider"/><label className="field-label">TRIM CLIP</label><div className="trim-fields"><label><span>IN</span><input type="number" step=".1" value={current.start} onChange={e=>{const start=Number(e.target.value);update(current.id,{start,duration:Math.max(0,current.end-start)})}}/><small>sec</small></label><label><span>OUT</span><input type="number" step=".1" value={current.end} onChange={e=>{const end=Number(e.target.value);update(current.id,{end,duration:Math.max(0,end-current.start)})}}/><small>sec</small></label></div><div className="range-visual"><span style={{left:`${Math.max(0,current.start/30*100)}%`,width:`${Math.max(4,(current.end-current.start)/30*100)}%`}}/></div><label className="field-label">TRANSITION INTO THIS CLIP</label><select className="text-input" aria-label="Transition into this clip" disabled={currentIsFirst} value={currentIsFirst ? "Cut" : current.transition} onChange={e=>update(current.id,{transition:e.target.value})}>{transitions.map(name=><option key={name}>{name}</option>)}</select><div className="ai-suggestion"><Sparkles size={14}/><span><b>{currentIsFirst ? "First clip" : "AI suggestion"}</b> {currentIsFirst ? "The first clip always starts with a cut." + (current.transition === "Cut" ? "" : " “" + current.transition + "” is kept in case you move it.") : current.transition==="Cut"?"A clean cut keeps the pacing natural.":"This transition creates a gentle visual flow."}</span></div><button className="full-secondary" onClick={splitCurrentShot}><Scissors size={15}/> Split at midpoint</button><button className="full-secondary" onClick={removeCurrentShot}><Trash2 size={15}/> Remove clip</button><button className="full-secondary" disabled={savingEdits} onClick={saveEdits}><Check size={15}/> {savingEdits ? "Saving..." : "Save edit decisions"}</button></section></div><div className="timeline-panel"><div className="timeline-header"><div><b>Sequence timeline</b><span>{selectedCount} clips · {total} sec</span></div><div className="timeline-tools"><button className="tiny-action"><ArrowLeft size={14}/></button><button className="tiny-action"><ArrowRight size={14}/></button><button className="tiny-action"><Gauge size={14}/></button></div></div><div className="timeline-ruler"><span>00:00</span><span>00:15</span><span>00:30</span><span>00:45</span><span>01:00</span><span>01:15</span></div><div className="timeline-clips">{shots.filter(s=>s.selected).map((s,i)=><button key={s.id} className={`timeline-clip ${active===s.id?"active":""}`} style={{backgroundImage:`linear-gradient(0deg,rgba(0,0,0,.55),transparent),url(${shotImage(s.image)})`,flexGrow:s.duration}} onClick={()=>{setActive(s.id);preview.current?.showClip(s.id);}}><span>{i+1}. {s.title}</span><small>{s.duration.toFixed(1)}s</small></button>)}</div><div className="audio-track"><AudioLines size={14}/><span>Soundtrack · Ambient journey</span><div className="waveform">{Array.from({length:65},(_,i)=><i key={i} style={{height:`${12+Math.abs(Math.sin(i*2.1)*32)}px`}}/>)}</div></div></div></>}
+        {stage === "Edit" && <><div className="edit-toolbar"><div><div className="section-title">Your edit <span className="count-pill">Draft 01</span></div><p className="section-subtitle">Select a clip below to adjust its timing and transition.</p></div><button className="primary-button" onClick={()=>setStage("Export")}>Preview film <ArrowRight size={16}/></button></div><div className="editor-layout"><section className="preview-panel"><div className="preview-top"><span><span className="live-dot"/> PREVIEW</span></div><FilmPreview key={projectId} ref={preview} film={film} shape={shape} urlOf={mediaUrl} volume={previewVolume} onVolume={setPreviewVolume} startOn={current.id}/><div className="preview-foot"><span><Film size={14}/> {projectName}</span><span>{transitionNote}</span></div></section><section className="edit-inspector"><div className="inspector-heading"><span>CLIP SETTINGS</span><span className="count-pill">#{shots.findIndex(s=>s.id===current.id)+1}</span></div><h3>{current.title}</h3><p className="inspector-location">{current.place}</p><div className="inspector-divider"/><label className="field-label">TRIM CLIP</label><div className="trim-fields"><label><span>IN</span><input type="number" step=".1" value={current.start} onChange={e=>{const start=Number(e.target.value);update(current.id,{start,duration:Math.max(0,current.end-start)})}}/><small>sec</small></label><label><span>OUT</span><input type="number" step=".1" value={current.end} onChange={e=>{const end=Number(e.target.value);update(current.id,{end,duration:Math.max(0,end-current.start)})}}/><small>sec</small></label></div><div className="range-visual"><span style={{left:`${Math.max(0,current.start/30*100)}%`,width:`${Math.max(4,(current.end-current.start)/30*100)}%`}}/></div><label className="field-label">TRANSITION INTO THIS CLIP</label><select className="text-input" aria-label="Transition into this clip" disabled={currentIsFirst} value={currentIsFirst ? "Cut" : current.transition} onChange={e=>update(current.id,{transition:e.target.value})}>{transitions.map(name=><option key={name}>{name}</option>)}</select><div className="ai-suggestion"><Sparkles size={14}/><span><b>{currentIsFirst ? "First clip" : "AI suggestion"}</b> {currentIsFirst ? "The first clip always starts with a cut." + (current.transition === "Cut" ? "" : " “" + current.transition + "” is kept in case you move it.") : current.transition==="Cut"?"A clean cut keeps the pacing natural.":"This transition creates a gentle visual flow."}</span></div><button className="full-secondary" onClick={splitCurrentShot}><Scissors size={15}/> Split at midpoint</button><button className="full-secondary" onClick={removeCurrentShot}><Trash2 size={15}/> Remove clip</button></section></div><div className="timeline-panel"><div className="timeline-header"><div><b>Sequence timeline</b><span>{selectedCount} clips · {total} sec</span></div><div className="timeline-tools"><button className="tiny-action"><ArrowLeft size={14}/></button><button className="tiny-action"><ArrowRight size={14}/></button><button className="tiny-action"><Gauge size={14}/></button></div></div><div className="timeline-ruler"><span>00:00</span><span>00:15</span><span>00:30</span><span>00:45</span><span>01:00</span><span>01:15</span></div><div className="timeline-clips">{shots.filter(s=>s.selected).map((s,i)=><button key={s.id} className={`timeline-clip ${active===s.id?"active":""}`} style={{backgroundImage:`linear-gradient(0deg,rgba(0,0,0,.55),transparent),url(${shotImage(s.image)})`,flexGrow:s.duration}} onClick={()=>{setActive(s.id);preview.current?.showClip(s.id);}}><span>{i+1}. {s.title}</span><small>{s.duration.toFixed(1)}s</small></button>)}</div><div className="audio-track"><AudioLines size={14}/><span>Soundtrack · Ambient journey</span><div className="waveform">{Array.from({length:65},(_,i)=><i key={i} style={{height:`${12+Math.abs(Math.sin(i*2.1)*32)}px`}}/>)}</div></div></div></>}
 
         {stage === "Export" && <div className="export-layout"><section className="export-preview"><FilmPreview key={projectId} film={film} shape={shape} urlOf={mediaUrl} volume={previewVolume} onVolume={setPreviewVolume}/><div className="export-meta"><div><h2>{projectName}</h2><p>{exportShots.length ? "Play your whole film before you export it." : "Your film preview will appear here once clips are ready."}</p></div><span className="pill"><Film size={12}/> {exportShots.length ? "Live preview" : "No preview"}</span></div><div className="export-checks"><div><Check size={15}/> {exportShots.length} selected clips ready to preview</div><div><Check size={15}/> Clip trims are applied during playback</div><div><Check size={15}/> {transitionNote}</div><div><Check size={15}/> Original footage remains untouched</div></div></section><section className="export-settings"><span className="field-label">EXPORT SETTINGS</span><h2>Make it yours to keep.</h2><p>Choose how you'd like to share your film.</p><label className="field-label">VIDEO SIZE</label><select className="text-input" value={exportResolution} onChange={event=>setExportResolution(event.target.value)}><option value="1080p">1080p · Full HD</option><option value="4k">4K · Ultra HD</option><option value="720p">720p · HD</option></select><label className="field-label">ASPECT RATIO</label><select
   className="text-input"
-  value={format}
-  onChange={event => setFormat(event.target.value)}
+  value={shape}
+  onChange={event => setShape(event.target.value as Shape)}
 >
-  <option value="16:9 · YouTube">16:9</option>
-  <option value="9:16 · Reels / TikTok">9:16</option>
-  <option value="1:1 · Square">1:1</option>
+  <option>16:9</option>
+  <option>9:16</option>
+  <option>1:1</option>
 </select><label className="field-label">FRAME RATE</label><select
   className="text-input"
   value={exportFrameRate}

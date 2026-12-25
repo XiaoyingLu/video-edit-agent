@@ -43,9 +43,9 @@ def _export(
         + ["-c:v", "libx264", "-crf", "5", str(path / "source" / "clip.mp4")],
         check=True,
     )
-    request = {
-        "aspect_ratio": shape,
-        "resolution": "720p",
+    edit = {
+        "revision": 0,
+        "shape": shape,
         "clips": [
             {
                 "clip_id": str(clip["id"]),
@@ -58,6 +58,8 @@ def _export(
             for clip in clips
         ],
     }
+    assert client.put(f"/api/projects/{project_id}/edit", json=edit).status_code == 200
+    request = {"revision": 1, "resolution": "720p", "frame_rate": 30}
     response = client.post(f"/api/projects/{project_id}/export", json=request)
     assert response.status_code == 200, response.text
     film = tmp_path / "film.mp4"

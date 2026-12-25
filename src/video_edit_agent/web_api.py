@@ -18,7 +18,7 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 from fastapi import BackgroundTasks, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -46,6 +46,10 @@ CHUNK_SIZE = 1024 * 1024
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".mkv", ".avi", ".webm"}
 
 ACTIVE_ANALYSIS_STATUSES = {"queued", "running"}
+EDIT = "edit.json"
+OLD_EDIT = Path(".video-agent") / "edit-decisions.json"
+# Raise this when an older editor could no longer read the file without losing something.
+EDIT_FORMAT_VERSION = 1
 STORY_DRAFTS = Path(".video-agent") / "story-drafts.json"
 ACCEPTED_STORY = Path(".video-agent") / "story-accepted.json"
 
@@ -74,7 +78,7 @@ app.add_middleware(
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "web-api"])
 
 
-class EditDecision(BaseModel):
+class EditClip(BaseModel):
     clip_id: str = Field(min_length=1, max_length=100)
     scene_id: str = Field(min_length=1, max_length=100)
     source_video_path: str = Field(min_length=1, max_length=500)
@@ -98,10 +102,19 @@ class EditDecision(BaseModel):
         return self
 
 
-class EditDecisions(BaseModel):
-    """Clips in the order they play."""
+Shape = Literal["16:9", "9:16", "1:1"]
 
-    clips: list[EditDecision] = Field(max_length=2000)
+
+class Edit(BaseModel):
+    """What the person chose for the film. Clips are in the order they play."""
+
+    shape: Shape
+    clips: list[EditClip] = Field(max_length=2000)
+
+
+class EditSave(Edit):
+    # The saved revision these changes were made to. 0 means nothing was saved yet.
+    revision: int = Field(ge=0)
 
 
 class AcceptedBeat(BaseModel):
@@ -110,7 +123,7 @@ class AcceptedBeat(BaseModel):
 
 
 class AcceptedStory(BaseModel):
-    """The story the person chose, in their own words. Its clips are in the edit decisions."""
+    """The story the person chose, in their own words. Its clips are in the Edit."""
 
     title: str = Field(max_length=120)
     idea: str = Field(max_length=500)
@@ -118,8 +131,8 @@ class AcceptedStory(BaseModel):
 
 
 class ExportRequest(BaseModel):
-    clips: list[EditDecision] = Field(max_length=2000)
-    aspect_ratio: Literal["16:9", "9:16", "1:1"] = "16:9"
+    # The saved revision to export, so that the film is the one the person sees.
+    revision: int = Field(ge=0)
     resolution: Literal["720p", "1080p", "4k"] = "1080p"
     frame_rate: Literal[24, 30, 60] = 30
 
@@ -537,24 +550,86 @@ def save_accepted_story(project_id: str, story: AcceptedStory | None = None) -> 
     return get_stories(project_id)
 
 
-@app.get("/api/projects/{project_id}/edit-decisions")
-def get_edit_decisions(project_id: str) -> dict:
-    path = _project_path(project_id)
-    artifact = path / ".video-agent" / "edit-decisions.json"
-    if not artifact.is_file():
-        return {"clips": []}
-    return json.loads(artifact.read_text(encoding="utf-8"))
+def _read_edit(path: Path) -> dict:
+    """Return the saved Edit. A project without one has revision 0, and nothing is written."""
+    try:
+        edit = json.loads((path / EDIT).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return _edit_before_first_save(path)
+    if edit["format_version"] > EDIT_FORMAT_VERSION:
+        raise HTTPException(
+            status_code=412,
+            detail="This film was saved by a newer version of the editor, so this version can't "
+            "change it. Update the editor to keep working on it.",
+        )
+    return edit
 
 
-@app.put("/api/projects/{project_id}/edit-decisions")
-def save_edit_decisions(project_id: str, request: EditDecisions) -> dict:
+def _edit_before_first_save(path: Path) -> dict:
+    """Take the Clips from the file earlier editors saved, and the shape from the project."""
+    try:
+        clips = json.loads((path / OLD_EDIT).read_text(encoding="utf-8"))["clips"]
+    except FileNotFoundError:
+        clips = []
+    # A project's format is a shape followed by where it is used, such as "9:16 · Reels / TikTok".
+    shape = (_read_project(path).get("format") or "").split(" ")[0]
+    return {
+        "format_version": EDIT_FORMAT_VERSION,
+        "revision": 0,
+        "shape": shape if shape in get_args(Shape) else "16:9",
+        "clips": clips,
+    }
+
+
+def _check_revision(edit: dict, revision: int) -> None:
+    if edit["revision"] != revision:
+        raise HTTPException(
+            status_code=412,
+            detail="This film was changed in another tab. Reload it to get the latest version. "
+            "Changes made here since then won't be kept.",
+        )
+
+
+@app.get("/api/projects/{project_id}/edit")
+def get_edit(project_id: str) -> dict:
     path = _project_path(project_id)
+    _read_project(path)  # Check that the project exists.
+    return _read_edit(path)
+
+
+@app.put("/api/projects/{project_id}/edit")
+def save_edit(project_id: str, request: EditSave) -> dict:
+    path = _project_path(project_id)
+    changes = request.model_dump(mode="json", exclude_none=True, exclude={"revision"})
+    # Hold the lock so that two tabs can't both save changes to the same revision.
+    with _project_lock:
+        _read_project(path)  # Check that the project exists.
+        saved = _read_edit(path)
+        # A save can arrive twice, when the answer to the first one was lost.
+        if saved["revision"] and all(saved[name] == value for name, value in changes.items()):
+            return saved
+        _check_revision(saved, request.revision)
+        _check_clips(path, request.clips)
+        edit = {
+            "format_version": EDIT_FORMAT_VERSION,
+            "revision": request.revision + 1,
+            **changes,
+        }
+        write_json_atomic(path / EDIT, edit)
+        _update_project(path, lambda _project: None)  # Refresh updated_at.
+    return edit
+
+
+def _check_clips(path: Path, clips: list[EditClip]) -> None:
+    """Refuse Clips that don't fit the analyzed footage."""
+    if not clips:
+        return
     understanding_path = path / ".video-agent" / "understanding.json"
     if not understanding_path.is_file():
         raise HTTPException(status_code=409, detail="Analyze footage before saving edits")
     understanding = json.loads(understanding_path.read_text(encoding="utf-8"))
     scenes = {scene["scene_id"]: scene for scene in understanding.get("scenes", [])}
-    for clip in request.clips:
+    for clip in clips:
         scene = scenes.get(clip.scene_id)
         if scene is None or scene.get("source_video_path", "") != clip.source_video_path:
             raise HTTPException(status_code=400, detail=f"Unknown source scene: {clip.scene_id}")
@@ -566,40 +641,39 @@ def save_edit_decisions(project_id: str, request: EditDecisions) -> dict:
         source = (path / clip.source_video_path).resolve()
         if not source.is_relative_to((path / "source").resolve()) or not source.is_file():
             raise HTTPException(status_code=400, detail="Edit references an invalid source video")
-    payload = request.model_dump(mode="json", exclude_none=True)
-    artifact = path / ".video-agent" / "edit-decisions.json"
-    write_json_atomic(artifact, payload)
-    _update_project(path, lambda _project: None)  # Refresh updated_at.
-    return payload
 
 
 @app.post("/api/projects/{project_id}/export")
 def export_project(project_id: str, request: ExportRequest) -> FileResponse:
-    """Render the explicitly selected project clips into a downloadable MP4."""
+    """Render the saved Edit into a downloadable MP4."""
     path = _project_path(project_id)
-    if not request.clips or not any(clip.included for clip in request.clips):
+    _read_project(path)  # Check that the project exists.
+    saved = _read_edit(path)
+    _check_revision(saved, request.revision)
+    edit = Edit.model_validate(saved)
+    included = [clip for clip in edit.clips if clip.included]
+    if not included:
         raise HTTPException(status_code=400, detail="Include at least one clip before exporting")
 
-    # Reuse the same source-scene and interval validation as autosave.
-    save_edit_decisions(project_id, EditDecisions(clips=request.clips))
+    # The footage may have been analyzed again since the Edit was saved.
+    _check_clips(path, edit.clips)
     understanding_path = path / ".video-agent" / "understanding.json"
     understanding = json.loads(understanding_path.read_text(encoding="utf-8"))
     scenes = {scene["scene_id"]: scene for scene in understanding.get("scenes", [])}
-    included = [clip for clip in request.clips if clip.included]
     transitions = plan_transitions(
         [(clip.end_seconds - clip.start_seconds, clip.transition) for clip in included]
     )
     clips = []
-    for decision, (transition, overlap) in zip(included, transitions, strict=True):
-        scene = scenes[decision.scene_id]
-        duration = decision.end_seconds - decision.start_seconds
+    for clip, (transition, overlap) in zip(included, transitions, strict=True):
+        scene = scenes[clip.scene_id]
+        duration = clip.end_seconds - clip.start_seconds
         clips.append(
             DraftTimelineClip(
-                clip_id=decision.clip_id,
+                clip_id=clip.clip_id,
                 sequence_index=len(clips) + 1,
-                video_path=decision.source_video_path,
-                source_start_seconds=decision.start_seconds,
-                source_end_seconds=decision.end_seconds,
+                video_path=clip.source_video_path,
+                source_start_seconds=clip.start_seconds,
+                source_end_seconds=clip.end_seconds,
                 duration_seconds=duration,
                 combined_score=100.0,
                 scene_summary=scene.get("summary", ""),
@@ -616,9 +690,9 @@ def export_project(project_id: str, request: ExportRequest) -> FileResponse:
     duration = sum(clip.duration_seconds - clip.transition_duration_seconds for clip in clips)
     timeline = ProjectDraftTimeline(
         project_path=str(path),
-        source_selection=".video-agent/edit-decisions.json",
+        source_selection=EDIT,
         style="cinematic",
-        aspect_ratio=request.aspect_ratio,
+        aspect_ratio=edit.shape,
         pacing="moderate",
         target_duration_seconds=max(duration, 0.1),
         proposed_duration_seconds=duration,
@@ -629,11 +703,8 @@ def export_project(project_id: str, request: ExportRequest) -> FileResponse:
     )
     timeline_path = path / ".video-agent" / "web-export-timeline.json"
     write_json_atomic(timeline_path, timeline)
-    register_artifact(
-        path,
-        timeline_path,
-        dependencies=[understanding_path, path / ".video-agent" / "edit-decisions.json"],
-    )
+    # The Edit isn't a dependency: the person can keep changing it while this version renders.
+    register_artifact(path, timeline_path, dependencies=[understanding_path])
 
     export_dir = path / "exports"
     export_dir.mkdir(parents=True, exist_ok=True)
@@ -643,7 +714,7 @@ def export_project(project_id: str, request: ExportRequest) -> FileResponse:
             path,
             timeline_path=timeline_path,
             output_path=output_path,
-            output_aspect_ratio=request.aspect_ratio,
+            output_aspect_ratio=edit.shape,
             output_resolution=request.resolution,
             output_frame_rate=request.frame_rate,
         )

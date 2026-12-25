@@ -69,7 +69,10 @@ def test_export_plans_transitions_between_included_clips(tmp_path, monkeypatch) 
         _clip(4, "Wipe", length=0.3),
     ]
 
-    assert client.post(url + "/export", json={"clips": clips}).status_code == 200
+    assert (
+        client.post(url + "/export", json={"revision": _save(client, url, clips)}).status_code
+        == 200
+    )
 
     timeline = ProjectDraftTimeline.model_validate_json(
         (path / ".video-agent" / "web-export-timeline.json").read_text(encoding="utf-8")
@@ -78,7 +81,7 @@ def test_export_plans_transitions_between_included_clips(tmp_path, monkeypatch) 
         (clip.clip_id, clip.transition_in, clip.transition_duration_seconds)
         for clip in timeline.clips
     ] == [("1", "cut", 0), ("3", "fadeblack", 0.5), ("4", "cut", 0)]
-    saved = client.get(url + "/edit-decisions").json()["clips"]
+    saved = client.get(url + "/edit").json()["clips"]
     assert [clip["transition"] for clip in saved] == [
         "Cut",
         "Slide",
@@ -86,6 +89,14 @@ def test_export_plans_transitions_between_included_clips(tmp_path, monkeypatch) 
         "Fade through black",
         "Wipe",
     ]
+
+
+def _save(client: TestClient, url: str, clips: list[dict]) -> int:
+    """Save the film and return its revision."""
+    revision = client.get(url + "/edit").json()["revision"]
+    saved = client.put(url + "/edit", json={"revision": revision, "shape": "16:9", "clips": clips})
+    assert saved.status_code == 200, saved.text
+    return saved.json()["revision"]
 
 
 def _footage(path: Path) -> None:
@@ -101,9 +112,13 @@ def _footage(path: Path) -> None:
     )
 
 
-def _export(client: TestClient, url: str, film: Path, **request) -> dict[str, dict]:
+def _export(
+    client: TestClient, url: str, film: Path, clips: list[dict], **settings
+) -> dict[str, dict]:
     """Export a film and return its probed streams by type."""
-    response = client.post(url + "/export", json={"resolution": "720p", **request})
+    revision = _save(client, url, clips)
+    request = {"revision": revision, "resolution": "720p", **settings}
+    response = client.post(url + "/export", json=request)
     assert response.status_code == 200, response.text
     film.write_bytes(response.content)
     probe = subprocess.run(
@@ -141,5 +156,5 @@ def test_export_uses_the_chosen_frame_rate_with_real_ffmpeg(tmp_path, monkeypatc
         assert Fraction(video["avg_frame_rate"]) == pytest.approx(frame_rate, abs=0.01)
         assert float(video["duration"]) == pytest.approx(3.5, abs=0.1)
 
-    rejected = client.post(url + "/export", json={"clips": clips, "frame_rate": 25})
+    rejected = client.post(url + "/export", json={"revision": 1, "frame_rate": 25})
     assert rejected.status_code == 422
