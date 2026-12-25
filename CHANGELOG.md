@@ -8,6 +8,11 @@ semantic-versioning history.
 
 ## Unreleased
 
+- Adding footage to a project keeps its analysis and its saved film, and only the new
+  videos are analyzed. Videos finished before an analysis stopped aren't analyzed again
+  when others are added.
+- Clips and stories keep the right pictures while footage is analyzed again, and when
+  that fails. Pictures that no analysis uses any more are removed.
 - A saved film opens and can be edited and exported when its last analysis failed, or
   while one is running. Changes made during an analysis are kept when it finishes.
 - A saved film stays exactly as it was when its footage is analyzed again and its

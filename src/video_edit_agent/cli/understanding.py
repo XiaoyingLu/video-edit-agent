@@ -3,6 +3,7 @@
 # ruff: noqa: F403,F405,I001
 from . import common
 from ..atomic_io import write_json_atomic
+from ..storage_cleanup import remove_unused_frames
 from .common import *  # noqa: F403
 
 
@@ -213,6 +214,9 @@ def understand(
         },
     )
     checkpoint.unlink(missing_ok=True)
+    # Saved elsewhere, it doesn't replace the analysis that the project's pictures belong to.
+    if destination == project_root / ".video-agent" / "understanding.json":
+        remove_unused_frames(project_root)
 
     table = Table(title="Video Understanding")
     table.add_column("Scene", style="cyan")

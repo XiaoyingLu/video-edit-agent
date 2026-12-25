@@ -8,6 +8,7 @@ from ..config import get_setting
 from ..highlights import find_highlights_folder
 from ..highlights.schemas import ProjectHighlights
 from ..runtime_capabilities import probe_runtime_capabilities
+from ..storage_cleanup import remove_unused_frames
 from ..transcription import transcribe_folder
 from ..understanding import understand_folder
 from .draft_pipeline import build_draft_selection
@@ -75,6 +76,8 @@ def create_video_draft(
             "samples_per_scene": samples_per_scene,
         },
     )
+
+    remove_unused_frames(root)
 
     transcription = transcribe_folder(root, model=whisper_model)
     _save_artifact(

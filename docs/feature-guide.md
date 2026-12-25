@@ -470,7 +470,7 @@ docker compose run --rm video-agent validate-artifacts ./travel-test
 
 ### Generated storage cleanup
 
-Extracted frames are regenerable caches and can consume substantial disk space on long trips. The `clean` command prunes only files under `.video-agent/frames/` and `.video-agent/highlight-frames/`: it first removes files older than seven days, then removes the oldest remaining cache files until the combined cache is at or below 5 GB. Both limits are configurable.
+Extracted frames are regenerable caches and can consume substantial disk space on long trips. The `clean` command prunes only files under `.video-agent/frames/` and `.video-agent/highlight-frames/`: it first removes files older than seven days, then removes the oldest remaining cache files until the combined cache is at or below 5 GB. Both limits are configurable. Each time an analysis is saved as `.video-agent/understanding.json`, or fails in the browser editor, frames that no analysis uses any more are removed automatically.
 
 Preview the operation before deleting anything:
 

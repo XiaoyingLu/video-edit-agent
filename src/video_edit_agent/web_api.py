@@ -24,7 +24,7 @@ from fastapi import BackgroundTasks, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from .artifact_tracking import register_artifact
 from .atomic_io import write_json_atomic
@@ -33,12 +33,13 @@ from .editing.ollama_client import ModelClientError, OllamaClient
 from .editing.timeline_schemas import DraftTimelineClip, ProjectDraftTimeline
 from .editing.web_transitions import plan_transitions
 from .film_story import FilmStoryError, choose_models, write_film_stories
-from .media import probe_video
+from .media import discover_videos, probe_video
 from .media_runner import MediaError
 from .rendering.shot_renderer import RenderError, render_approved_shot_timeline
 from .runtime_capabilities import probe_runtime_capabilities
+from .storage_cleanup import remove_unused_frames
 from .understanding.pipeline import understand_folder
-from .understanding.schemas import VideoScene
+from .understanding.schemas import VideoScene, VideoUnderstanding
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -330,8 +331,6 @@ async def _save_uploads(
                 project["media"].extend(saved)
                 project["analysis_status"] = "not_started"
                 project["analysis_progress"] = {}
-                (path / ".video-agent" / "understanding.json").unlink(missing_ok=True)
-                (path / ".video-agent" / "understanding-checkpoint.json").unlink(missing_ok=True)
 
             return _update_project(path, add_media)
     except Exception:
@@ -389,6 +388,25 @@ def get_project(project_id: str) -> dict:
     return _read_project(_project_path(project_id))
 
 
+def _analysis_to_extend(path: Path) -> VideoUnderstanding | None:
+    """Return the last finished analysis if footage was added since, so only that is analyzed.
+
+    Without new footage the person asked for all of it to be analyzed again.
+    """
+    try:
+        finished = VideoUnderstanding.model_validate_json(
+            (path / ".video-agent" / "understanding.json").read_bytes()
+        )
+    except FileNotFoundError:
+        return None
+    except ValidationError as exc:
+        _LOGGER.warning("Analyzing all footage of project %s again: %s", path.name, exc)
+        return None
+    known = {scene.source_video_path for scene in finished.scenes}
+    videos = {video.relative_to(path).as_posix() for video in discover_videos(path)}
+    return finished if videos - known else None
+
+
 def _run_project_analysis(project_id: str) -> None:
     """Run the existing resumable understanding pipeline as a background task."""
     path = _project_path(project_id)
@@ -409,10 +427,16 @@ def _run_project_analysis(project_id: str) -> None:
         capabilities = probe_runtime_capabilities(path)
         capabilities.require("inspect_media", "scene_understanding", "visual_analysis")
         provider = get_setting("VISION_PROVIDER") or "ollama"
-        result = understand_folder(path, provider=provider, progress_callback=report)
+        result = understand_folder(
+            path,
+            provider=provider,
+            extend=_analysis_to_extend(path),
+            progress_callback=report,
+        )
         artifact = path / ".video-agent" / "understanding.json"
         write_json_atomic(artifact, result.model_dump(mode="json"))
         (path / ".video-agent" / "understanding-checkpoint.json").unlink(missing_ok=True)
+        remove_unused_frames(path)
         set_analysis(
             "completed",
             {
@@ -422,6 +446,7 @@ def _run_project_analysis(project_id: str) -> None:
             },
         )
     except Exception as exc:
+        remove_unused_frames(path)
         set_analysis("failed", {"event": "failed"}, str(exc))
 
 

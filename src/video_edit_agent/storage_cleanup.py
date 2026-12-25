@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+_LOGGER = logging.getLogger(__name__)
 
 CACHE_DIRECTORIES = (Path(".video-agent/frames"), Path(".video-agent/highlight-frames"))
 
@@ -52,6 +55,46 @@ def _referenced_frames(root: Path) -> set[Path]:
                 continue
             referenced.add(candidate)
     return referenced
+
+
+def _remove_empty_folders(folder: Path) -> None:
+    for directory in sorted(folder.rglob("*"), reverse=True):
+        if directory.is_dir() and not directory.is_symlink():
+            try:
+                directory.rmdir()
+            except OSError:
+                pass
+
+
+def remove_unused_frames(folder: Path) -> None:
+    """Remove pictures that neither the last finished analysis nor an unfinished one names.
+
+    Call this when an analysis has been saved or has failed. Nothing is removed when
+    either file can't be read. A picture that can't be removed is left for the next time.
+    """
+    root = folder.expanduser().resolve()
+    frames = root / ".video-agent" / "frames"
+    if not frames.is_dir() or frames.is_symlink():
+        return
+    used: set[Path] = set()
+    try:
+        for name in ("understanding.json", "understanding-checkpoint.json"):
+            path = root / ".video-agent" / name
+            if not path.is_file():
+                continue
+            scenes = json.loads(path.read_text(encoding="utf-8"))["scenes"]
+            if isinstance(scenes, dict):  # Unfinished work is saved by Scene, then by picture.
+                named = [picture for scene in scenes.values() for picture in scene["frames"]]
+            else:
+                named = [seen["frame_path"] for scene in scenes for seen in scene["observations"]]
+            used.update((root / picture).resolve() for picture in named)
+        for path in frames.rglob("*"):
+            # A picture's .timestamp file goes with it.
+            if path.is_file() and path.with_suffix(".jpg").resolve() not in used:
+                path.unlink(missing_ok=True)
+        _remove_empty_folders(frames)
+    except (OSError, ValueError, LookupError, TypeError, AttributeError) as exc:
+        _LOGGER.warning("Could not remove unused pictures in %s: %s", frames, exc)
 
 
 def cleanup_generated_storage(
@@ -139,12 +182,7 @@ def cleanup_generated_storage(
         for relative_dir in CACHE_DIRECTORIES:
             cache_dir = root / relative_dir
             if cache_dir.is_dir() and not cache_dir.is_symlink():
-                for directory in sorted(cache_dir.rglob("*"), reverse=True):
-                    if directory.is_dir() and not directory.is_symlink():
-                        try:
-                            directory.rmdir()
-                        except OSError:
-                            pass
+                _remove_empty_folders(cache_dir)
                 try:
                     cache_dir.rmdir()
                 except OSError:

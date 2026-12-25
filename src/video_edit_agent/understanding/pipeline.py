@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from ..atomic_io import write_json_atomic
 from ..config import get_setting
 from ..media import analyze_folder, discover_videos
-from .frame_sampler import extract_representative_frames
+from .frame_sampler import extract_frame, extract_representative_frames
 from .provider import create_vision_analyzer
 from .scene_detection import detect_scenes
 from .schemas import FrameObservation, SceneDynamics, VideoScene, VideoUnderstanding
@@ -50,6 +50,15 @@ def _frame_fingerprint(path: Path) -> dict[str, int]:
     return {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
 
 
+def _frame_folder(video_path: Path, start: float, end: float, samples_per_scene: int) -> str:
+    """Name a folder after the pictures in it, so that other pictures never replace them.
+
+    The last finished analysis keeps using its pictures while another one runs or after it fails.
+    """
+    content = [_source_fingerprint(video_path), start, end, samples_per_scene]
+    return hashlib.sha256(json.dumps(content, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+
+
 def _load_checkpoint(
     path: Path,
     *,
@@ -59,7 +68,10 @@ def _load_checkpoint(
     sources: dict[str, dict[str, int]],
     resume: bool,
 ) -> dict[str, Any]:
-    """Load compatible progress, or initialize a fresh checkpoint."""
+    """Load compatible progress, or initialize a fresh checkpoint.
+
+    Finished work is kept for each video that is unchanged, whichever others came or went.
+    """
     empty: dict[str, Any] = {
         "version": _CHECKPOINT_VERSION,
         "project_path": str(root),
@@ -80,7 +92,7 @@ def _load_checkpoint(
             f"Could not read understanding checkpoint {path}: {exc}. "
             "Move the checkpoint aside to start a fresh run."
         ) from exc
-    expected = ("version", "project_path", "model", "samples_per_scene", "sources")
+    expected = ("version", "project_path", "model", "samples_per_scene")
     if not isinstance(checkpoint, dict) or any(
         checkpoint.get(key) != empty[key] for key in expected
     ):
@@ -96,7 +108,18 @@ def _load_checkpoint(
             f"Understanding checkpoint {path} has an invalid scenes section. "
             "Move the checkpoint aside to start a fresh run."
         )
-    return checkpoint
+    earlier = checkpoint.get("sources")
+    if not isinstance(earlier, dict):
+        return empty
+    unchanged = {
+        video for video, fingerprint in sources.items() if earlier.get(video) == fingerprint
+    }
+    scenes = {
+        scene_id: scene
+        for scene_id, scene in checkpoint["scenes"].items()
+        if isinstance(scene, dict) and scene.get("video_path") in unchanged
+    }
+    return {**empty, "scenes": scenes}
 
 
 def _save_checkpoint(path: Path, checkpoint: dict[str, Any]) -> None:
@@ -140,7 +163,7 @@ def _understand_detected_scenes(
                 start_seconds=start,
                 end_seconds=end,
             )
-            frame_dir = frame_root / f"scene-{scene_index:04d}"
+            frame_dir = frame_root / _frame_folder(video_path, start, end, samples_per_scene)
             extraction_started = time.perf_counter()
             frames = extract_representative_frames(
                 video_path, start, end, frame_dir, samples_per_scene=samples_per_scene
@@ -177,6 +200,11 @@ def _understand_detected_scenes(
                 frame_path.relative_to(root).as_posix() for _, frame_path in frames
             }
             if set(existing["frames"]) != expected_frame_keys:
+                existing["frames"] = {
+                    key: frame
+                    for key, frame in existing["frames"].items()
+                    if key in expected_frame_keys
+                }
                 existing["complete"] = False
                 existing["dynamics"] = None
 
@@ -312,17 +340,24 @@ def understand_folder(
     *,
     checkpoint_path: Path | None = None,
     resume: bool = True,
+    extend: VideoUnderstanding | None = None,
     progress_callback: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> VideoUnderstanding:
     """Detect scenes and describe frames, checkpointing each completed vision request.
 
     Existing compatible frame observations and temporal scene analysis are reused on reruns.
     Pass resume=False to intentionally discard prior progress and start over.
+    Pass an earlier result as extend to keep its scenes and analyze only the other videos.
     """
     root = folder.expanduser().resolve()
     media = analyze_folder(root)
     videos = discover_videos(root)
     sources = {path.relative_to(root).as_posix(): _source_fingerprint(path) for path in videos}
+    kept = (
+        [scene for scene in extend.scenes if scene.source_video_path in sources] if extend else []
+    )
+    known = {scene.source_video_path for scene in kept}
+    new_videos = [path for path in videos if path.relative_to(root).as_posix() not in known]
     checkpoint_file = (
         checkpoint_path.expanduser().resolve()
         if checkpoint_path is not None
@@ -353,7 +388,7 @@ def understand_folder(
 
     try:
         detected: dict[Path, list[tuple[float, float]]] = {}
-        for video_path in videos:
+        for video_path in new_videos:
             relative_path = video_path.relative_to(root).as_posix()
             video_info = next(item for item in media.videos if item.path == relative_path)
             report("scene_detection_started", video_path=relative_path)
@@ -384,7 +419,7 @@ def understand_folder(
 
         scenes = _understand_detected_scenes(
             root,
-            videos,
+            new_videos,
             detected,
             analyzer,
             checkpoint,
@@ -392,6 +427,18 @@ def understand_folder(
             samples_per_scene,
             report,
         )
+        # Frames are a cache that can be cleaned up, so kept scenes may need theirs again.
+        for scene in kept:
+            for seen in scene.observations:
+                if not (root / seen.frame_path).is_file():
+                    extract_frame(
+                        root / scene.source_video_path,
+                        seen.timestamp_seconds,
+                        root / seen.frame_path,
+                    )
+        # Keep the order that analyzing every video together would give.
+        order = {relative_path: index for index, relative_path in enumerate(sources)}
+        scenes = sorted(kept + scenes, key=lambda scene: order[scene.source_video_path])
         return VideoUnderstanding(
             project_path=str(root),
             video_count=media.video_count,

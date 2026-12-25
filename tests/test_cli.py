@@ -65,6 +65,27 @@ def test_understand_command_writes_json(tmp_path: Path, monkeypatch) -> None:
     assert json.loads(output.read_text(encoding="utf-8")) == expected.model_dump(mode="json")
 
 
+def test_understand_command_removes_pictures_only_when_it_replaces_the_analysis(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from video_edit_agent import cli
+
+    found = VideoUnderstanding(
+        project_path=str(tmp_path), video_count=1, scene_count=0, scenes=[], model="qwen2.5vl:7b"
+    )
+    monkeypatch.setattr(cli.understanding, "understand_folder", lambda *args, **kwargs: found)
+    unused = tmp_path / ".video-agent" / "frames" / "video" / "frame-01.jpg"
+    unused.parent.mkdir(parents=True)
+    unused.write_bytes(b"picture")
+
+    elsewhere = ["--output", str(tmp_path / "custom.json")]
+    assert runner.invoke(app, ["understand", str(tmp_path), *elsewhere]).exit_code == 0
+    assert unused.exists()
+
+    assert runner.invoke(app, ["understand", str(tmp_path)]).exit_code == 0
+    assert not unused.exists()
+
+
 def test_transcribe_command_writes_json(tmp_path: Path, monkeypatch) -> None:
     from video_edit_agent import cli
 
