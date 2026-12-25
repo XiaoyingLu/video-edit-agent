@@ -8,6 +8,11 @@ semantic-versioning history.
 
 ## Unreleased
 
+- Storyboard can find a story in your Clips. The AI writes three, thoughtful,
+  tender and funny. Using one puts the Clips in its order under named parts whose
+  words you can change, and you can go back to your own order. It uses
+  `gemma4:latest` if installed, and otherwise `granite4.2:3b` for the writing. Set
+  `VIDEO_STORY_MODEL` and `VIDEO_STORY_VISION_MODEL` to choose others.
 - Exporting many 4K Clips no longer runs out of memory. Clips from large videos
   are prepared one at a time and then joined, which needs temporary disk space.
   If memory still runs out, the error says so.

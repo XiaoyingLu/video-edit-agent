@@ -28,6 +28,8 @@ SETTING_DEFAULTS: dict[str, str | None] = {
     "WHISPER_MIN_MEMORY_GB": None,
     "WHISPER_MIN_VRAM_GB": None,
     "FOOTAGE_EMBEDDING_MODEL": None,
+    "VIDEO_STORY_MODEL": None,
+    "VIDEO_STORY_VISION_MODEL": None,
     "SOUNDSTRIPE_API_KEY": None,
     "STABILITY_API_KEY": None,
 }

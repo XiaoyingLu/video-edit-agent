@@ -53,6 +53,7 @@ class ModelClient(Protocol):
         options: dict | None = None,
         timeout_seconds: int = CHAT_TIMEOUT_SECONDS,
         keep_alive: str | int | None = None,
+        think: bool | None = None,
     ) -> dict: ...
 
     def generate(
@@ -141,20 +142,24 @@ class OllamaClient:
         options: dict | None = None,
         timeout_seconds: int = CHAT_TIMEOUT_SECONDS,
         keep_alive: str | int | None = None,
+        think: bool | None = None,
     ) -> dict:
-        """Call /api/chat with JSON-schema output and parse message.content."""
-        payload = self._request(
-            "/api/chat",
-            {
-                "model": model,
-                "keep_alive": self.keep_alive if keep_alive is None else keep_alive,
-                "stream": False,
-                "format": schema,
-                "messages": messages,
-                "options": options or {},
-            },
-            timeout_seconds,
-        )
+        """Call /api/chat with JSON-schema output and parse message.content.
+
+        Pass think=False with a small num_predict: a thinking model can use it all up
+        before it starts to answer.
+        """
+        request = {
+            "model": model,
+            "keep_alive": self.keep_alive if keep_alive is None else keep_alive,
+            "stream": False,
+            "format": schema,
+            "messages": messages,
+            "options": options or {},
+        }
+        if think is not None:
+            request["think"] = think
+        payload = self._request("/api/chat", request, timeout_seconds)
         content = None
         try:
             content = payload["message"]["content"]
@@ -178,6 +183,17 @@ class OllamaClient:
                 endpoint="/api/chat",
             )
         return result
+
+    def installed_models(self) -> set[str]:
+        """Return the names of the models that have been downloaded."""
+        try:
+            with urlopen(f"{self.base_url}/api/tags", timeout=CONTROL_TIMEOUT_SECONDS) as response:
+                return {model["name"] for model in json.loads(response.read())["models"]}
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise ModelClientError(
+                f"Could not reach Ollama at {self.base_url}. Check that it is running.",
+                endpoint="/api/tags",
+            ) from exc
 
     def generate(
         self,

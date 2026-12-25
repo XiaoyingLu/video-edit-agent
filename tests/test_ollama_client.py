@@ -48,7 +48,21 @@ def test_chat_json_builds_structured_request_and_uses_environment(monkeypatch):
     assert captured["payload"]["keep_alive"] == "10m"
     assert captured["payload"]["format"] == {"type": "object"}
     assert captured["payload"]["stream"] is False
+    assert "think" not in captured["payload"]
     assert captured["timeout"] == CHAT_TIMEOUT_SECONDS
+
+
+def test_chat_json_can_turn_thinking_off(monkeypatch):
+    sent = []
+
+    def fake_urlopen(request, timeout):
+        sent.append(json.loads(request.data))
+        return FakeResponse({"message": {"content": "{}"}})
+
+    monkeypatch.setattr("video_edit_agent.editing.ollama_client.urlopen", fake_urlopen)
+    OllamaClient().chat_json("model", [], {"type": "object"}, think=False)
+
+    assert sent[0]["think"] is False
 
 
 @pytest.mark.parametrize("fence", ["```json", "```"])

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle, Aperture, ArrowDown, ArrowLeft, ArrowRight, AudioLines, Check, ChevronDown,
   Clapperboard, Clock3, Download, Film, FolderOpen, Gauge, Grid2X2, HelpCircle,
@@ -8,6 +8,8 @@ import {
 import { buildShots, filmSeconds, isFirstInFilm, splitShot, toEditClips, transitions, type Shot } from "./edits";
 import { hasLength, planFilm } from "./film";
 import { FilmPreview, type FilmPreviewHandle } from "./FilmPreview";
+import { clipsForStory, moveShot, type AcceptedStory, type StoryDraft } from "./story";
+import { BeatHeading, StoryPanel, useStories } from "./StoryPanel";
 
 type Stage = "Create" | "Storyboard" | "Edit" | "Export";
 
@@ -36,6 +38,9 @@ const analysisPhase = (event: string) => {
 export default function App() {
   const [stage, setStage] = useState<Stage>("Create");
   const [shots, setShots] = useState<Shot[]>([]);
+  const [scenes, setScenes] = useState<any[]>([]);
+  // The order before a story was used, until the project is left.
+  const [beforeStory, setBeforeStory] = useState<{ shots: Shot[]; story: AcceptedStory | null } | null>(null);
   const [active, setActive] = useState(1);
   const [brief, setBrief] = useState("A relaxed, cinematic travel film with a sense of discovery. Let the landscapes breathe, with a few energetic moments.");
   const [projectName, setProjectName] = useState("A weekend in the mountains");
@@ -92,12 +97,33 @@ export default function App() {
   const transitionNote = "Transitions appear in the exported video" + (film.seconds - filmSeconds(shots) > 0.5 ? ", which will be about " + total + " seconds long." : ".");
   const currentIsFirst = isFirstInFilm(shots, current.id);
   const update = (id: number, patch: Partial<Shot>) => setShots(prev => prev.map(s => s.id === id ? { ...s, ...patch } : s));
-  const move = (id: number, delta: number) => setShots(prev => { const list = [...prev]; const i = list.findIndex(s => s.id === id); const j = i + delta; if (j < 0 || j >= list.length) return list; [list[i], list[j]] = [list[j], list[i]]; return list; });
+  const move = (id: number, delta: -1 | 1) => setShots(prev => moveShot(prev, id, delta));
   const announce = (message: string) => {
     const isError = /could not|failed|error|missing|invalid|unavailable|not found/i.test(message);
     setNotice(message);
     setNoticeIsError(isError);
     if (!isError) window.setTimeout(() => setNotice(current => current === message ? "" : current), 5000);
+  };
+  const { stories, write: writeStories, accept: acceptStory, edit: editStory } = useStories(projectId, analysisStatus === "completed", announce);
+  // The words belong to clips, so they go when none of those clips are left.
+  const story = stories?.accepted && shots.some(shot => shot.beat !== undefined) ? stories.accepted : null;
+  const scenePicture = (sceneId: string) => {
+    const frame = scenes.find(scene => scene.scene_id === sceneId)?.observations?.[0]?.frame_path;
+    return frame ? "/api/projects/" + projectId + "/frames/" + frame.split("/").map(encodeURIComponent).join("/") : "";
+  };
+  const applyStory = (draft: StoryDraft) => {
+    if (!projectId) return;
+    setBeforeStory({ shots, story });
+    const ordered = buildShots(projectId, scenes, clipsForStory(toEditClips(shots), scenes, draft), brief, duration);
+    setShots(ordered);
+    setActive(ordered[0]?.id ?? 0);
+    acceptStory({ title: draft.title, idea: draft.idea, beats: draft.beats.map(({ name, line }) => ({ name, line })) });
+  };
+  const undoStory = () => {
+    if (!beforeStory) return;
+    setShots(beforeStory.shots);
+    acceptStory(beforeStory.story);
+    setBeforeStory(null);
   };
   const loadStoryboard = async (id: string, briefText: string, durationLabel: string) => {
     const [analysisResponse, editsResponse] = await Promise.all([
@@ -107,6 +133,8 @@ export default function App() {
     // Autosave would overwrite saved edits that failed to load, so do not continue without them.
     if (!analysisResponse.ok || !editsResponse.ok) throw new Error("Could not load the storyboard");
     const [analysis, edits] = await Promise.all([analysisResponse.json(), editsResponse.json()]);
+    setScenes(analysis.scenes ?? []);
+    setBeforeStory(null);
     return buildShots(id, analysis.scenes ?? [], edits.clips ?? [], briefText, durationLabel);
   };
   const createProject = async () => {
@@ -404,7 +432,7 @@ export default function App() {
           <aside className="inspiration-card"><div className="inspiration-image" style={{backgroundImage:`url(${image("photo-1470770841072-f978cf4d019e")})`}}/><div className="inspiration-content"><span className="pill"><WandSparkles size={12}/> YOUR CREATIVE ASSISTANT</span><h3>Good stories start with a feeling.</h3><p>Describe the atmosphere, not every single shot. The AI will find the moments that fit.</p><div className="tip"><Star size={15}/><span><b>A little tip</b> Mention a mood, a place, or a moment you don't want to miss.</span></div></div></aside>
         </section>}
 
-        {stage === "Storyboard" && <><div className="story-toolbar"><div><div className="section-title">Your story <span className="count-pill">{selectedCount} of {shots.length} clips</span></div><p className="section-subtitle">{shots.length ? "Review the clips chosen from your footage." : "Upload your footage and let the editor find the scenes."}</p></div><div className="toolbar-actions">{(analysisStatus === "failed" || analysisStatus === "completed") && <button className="secondary-button" disabled={!hasMedia || startingAnalysis} onClick={startAnalysis}><WandSparkles size={15}/>{startingAnalysis ? "Starting..." : analysisStatus === "failed" ? "Retry analysis" : "Analyze again"}</button>}<button className="primary-button" disabled={!shots.length || analysisStatus !== "completed"} onClick={()=>setStage("Edit")}>Continue to edit <ArrowRight size={16}/></button></div></div>
+        {stage === "Storyboard" && <><div className="story-toolbar"><div><div className="section-title">Your story <span className="count-pill">{selectedCount} of {shots.length} clips</span></div><p className="section-subtitle">{shots.length ? "Review the clips chosen from your footage." : "Upload your footage and let the editor find the scenes."}</p></div><div className="toolbar-actions">{(analysisStatus === "failed" || analysisStatus === "completed") && <button className="secondary-button" disabled={!hasMedia || startingAnalysis || stories?.status === "running"} onClick={startAnalysis}><WandSparkles size={15}/>{startingAnalysis ? "Starting..." : analysisStatus === "failed" ? "Retry analysis" : "Analyze again"}</button>}<button className="primary-button" disabled={!shots.length || analysisStatus !== "completed"} onClick={()=>setStage("Edit")}>Continue to edit <ArrowRight size={16}/></button></div></div>
           {(analysisStatus === "queued" || analysisStatus === "running") && <section className="analysis-card panel" aria-live="polite">
             <div className="analysis-card-heading"><div className="analysis-spinner" /><div><span className="analysis-kicker">{analysisStatus === "queued" ? "QUEUED" : "ANALYSIS IN PROGRESS"}</span><h2>{progressPhase.title}</h2><p>{progressPhase.detail}</p></div></div>
             <div className="analysis-meter">
@@ -424,12 +452,13 @@ export default function App() {
             {typeof analysisProgress.estimated_remaining_seconds === "number" && analysisProgress.estimated_remaining_seconds > 0 && <p className="analysis-eta">Estimated time remaining: about {Math.max(1, Math.ceil(analysisProgress.estimated_remaining_seconds / 60))} min</p>}
             <p className="analysis-reassurance">You can leave this page open. Progress is saved as each frame is analyzed, so completed work can be reused if analysis is interrupted.</p>
           </section>}
+          {shots.length > 0 && stories && <StoryPanel key={projectId} stories={stories} story={story} pictureOf={scenePicture} onWrite={writeStories} onUse={applyStory} onEdit={editStory} onSave={acceptStory} onUndo={beforeStory ? undoStory : undefined}/>}
           {shots.length === 0 ? <section className="empty-story panel">
             <div className="upload-icon"><Film size={21}/></div>
             <h2>{analysisStatus === "running" || analysisStatus === "queued" ? "Finding the scenes in your footage" : analysisStatus === "failed" ? "Analysis needs another try" : hasMedia ? "Your footage is ready to analyze" : "Add footage to get started"}</h2>
             <p>{analysisStatus === "running" || analysisStatus === "queued" ? "The editor is detecting scene boundaries, extracting frames and describing what happens." : analysisStatus === "failed" ? "The analysis did not finish. Check that the vision model is available, then retry." : hasMedia ? "Analyze your videos to turn them into a real, visual storyboard." : "Go back to Project and upload one or more video files. Your original files stay untouched."}</p>
             {!hasMedia ? <button className="primary-button" onClick={()=>setStage("Create")}>Add video footage <ArrowRight size={16}/></button> : null}
-          </section> : <div className="story-layout"><div className="shot-grid">{shots.map((shot, i)=><article key={shot.id} className={`shot-card ${active===shot.id?"focused":""} ${!shot.selected?"dimmed":""}`} onClick={()=>setActive(shot.id)}><div className="shot-image" style={{backgroundImage:`url(${shotImage(shot.image)})`}}><span className="shot-number">{String(i+1).padStart(2,"0")}</span><button className={`select-shot ${shot.selected?"checked":""}`} onClick={e=>{e.stopPropagation();update(shot.id,{selected:!shot.selected})}} aria-label="Include clip"><Check size={13}/></button><span className="shot-duration">{shot.duration.toFixed(1)}s</span></div><div className="shot-info"><b>{shot.title}</b><span>{shot.place}</span><p>{shot.note}</p><div className="shot-card-bottom"><span className="ai-match"><Sparkles size={11}/> Scene detected</span><button className="tiny-action" onClick={e=>{e.stopPropagation();move(shot.id,-1)}} aria-label="Move clip earlier"><ArrowLeft size={13}/></button><button className="tiny-action" onClick={e=>{e.stopPropagation();move(shot.id,1)}} aria-label="Move clip later"><ArrowRight size={13}/></button></div></div></article>)}
+          </section> : <div className="story-layout"><div className="shot-grid">{shots.map((shot, i)=><Fragment key={shot.id}>{story && (i === 0 || shots[i-1].beat !== shot.beat) && <BeatHeading story={story} beat={shot.beat} onEdit={editStory} onSave={acceptStory}/>}<article className={`shot-card ${active===shot.id?"focused":""} ${!shot.selected?"dimmed":""}`} onClick={()=>setActive(shot.id)}><div className="shot-image" style={{backgroundImage:`url(${shotImage(shot.image)})`}}><span className="shot-number">{String(i+1).padStart(2,"0")}</span><button className={`select-shot ${shot.selected?"checked":""}`} onClick={e=>{e.stopPropagation();update(shot.id,{selected:!shot.selected})}} aria-label="Include clip"><Check size={13}/></button><span className="shot-duration">{shot.duration.toFixed(1)}s</span></div><div className="shot-info"><b>{shot.title}</b><span>{shot.place}</span><p>{shot.note}</p><div className="shot-card-bottom"><span className="ai-match"><Sparkles size={11}/> Scene detected</span><button className="tiny-action" onClick={e=>{e.stopPropagation();move(shot.id,-1)}} aria-label="Move clip earlier"><ArrowLeft size={13}/></button><button className="tiny-action" onClick={e=>{e.stopPropagation();move(shot.id,1)}} aria-label="Move clip later"><ArrowRight size={13}/></button></div></div></article></Fragment>)}
             <button className="add-shot" onClick={()=>announce("Choose a clip from your media library (backend integration pending).")}><div><Plus size={20}/></div><b>Add a clip</b><span>Choose from your footage</span></button>
           </div><aside className="story-inspector"><div className="inspector-heading"><span>CLIP DETAILS</span><MoreHorizontal size={17}/></div><div className="inspector-preview" style={{backgroundImage:`url(${shotImage(current.image)})`}}><span className="preview-tag">CLIP {String(shots.findIndex(s=>s.id===current.id)+1).padStart(2,"0")}</span></div><h3>{current.title}</h3><p className="inspector-location">{current.place}</p><div className="inspector-divider"/><div className="detail-row"><span>AI confidence</span><b className="confidence">{current.confidence == null ? "—" : Math.round(current.confidence * 100) + "%"} <span className="confidence-bar"><i/></span></b></div><div className="detail-row"><span>Clip length</span><b>{current.duration.toFixed(1)} sec</b></div><div className="detail-row"><span>In your story</span><b>{current.selected?"Included":"Not included"}</b></div><div className="inspector-divider"/><div className="ai-reason"><span><Sparkles size={13}/> WHY THIS CLIP</span><p>{current.note}</p></div><button className="full-secondary" onClick={()=>update(current.id,{selected:!current.selected})}>{current.selected?"Remove from story":"Add to story"}</button></aside></div>}
           {shots.length > 0 ? <div className="bottom-summary"><div><span className="summary-icon"><Clock3 size={16}/></span><span><b>Looking good so far</b><small>{selectedCount} selected clips · About {total} seconds</small></span></div><span className="summary-right">Your original footage is always safe <Check size={14}/></span></div> : null}
