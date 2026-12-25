@@ -145,8 +145,12 @@ def append_music_mix(
             filters.append("[musicbed]anull[audiomix]")
         return "audiomix"
     if ducking:
+        # A label can only be read once. Without the split, FFmpeg takes the second use from the
+        # input files instead, and the film freezes, fails or gets the wrong sound (#207).
+        filters.append(f"[{base_label}]asplit=2[mixbase][duckkey]")
+        base_label = "mixbase"
         filters.append(
-            f"[musicbed][{base_label}]sidechaincompress=threshold=0.025:ratio=8:"
+            "[musicbed][duckkey]sidechaincompress=threshold=0.025:ratio=8:"
             "attack=20:release=450[duckedmusic]"
         )
         music_label = "duckedmusic"

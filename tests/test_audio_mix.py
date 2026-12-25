@@ -5,6 +5,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from video_edit_agent.artifact_tracking import register_artifact
@@ -14,6 +15,7 @@ from video_edit_agent.rendering.audio_mix import (
     append_music_mix,
     resolve_selected_music,
 )
+from video_edit_agent.rendering.shot_renderer import _build_shot_render_command
 
 
 def test_append_music_input_loops_track_and_returns_next_input_index(tmp_path: Path) -> None:
@@ -49,7 +51,8 @@ def test_blend_graph_includes_fades_and_sidechain_ducking() -> None:
     assert "afade=t=in:st=0:d=0.800000" in graph
     assert "afade=t=out:st=10.800000:d=1.200000" in graph
     assert "sidechaincompress=threshold=0.025:ratio=8" in graph
-    assert "[baseaudio][duckedmusic]amix=inputs=2" in graph
+    assert "[mixbase][duckedmusic]amix=inputs=2" in graph
+    assert graph.count("[baseaudio]") == 1
     assert "alimiter=limit=0.95[audiomix]" in graph
 
 
@@ -251,3 +254,59 @@ def test_music_mix_filter_graph_renders_a_duration_bounded_audio_file(tmp_path: 
         text=True,
     )
     assert float(probe.stdout.strip()) == pytest.approx(2, abs=0.1)
+
+
+def _render_ducked_film(folder: Path, tones: list[int | None]) -> np.ndarray:
+    """Join one 2-second video per tone (None is silent) under dipping 1500 Hz music.
+
+    Returns the film's sound as mono samples at 48 kHz.
+    """
+
+    def run(*arguments: str) -> bytes:
+        # A healthy render takes about a second; the limit catches one that froze.
+        command = ["ffmpeg", "-nostdin", "-v", "error", "-y", *arguments]
+        return subprocess.run(command, check=True, capture_output=True, timeout=30).stdout
+
+    clips = []
+    for tone in tones:
+        video = folder / f"{tone}.mp4"
+        if not video.exists():
+            sound = ["-f", "lavfi", "-i", f"sine=frequency={tone}:duration=2"] if tone else []
+            picture = ["-f", "lavfi", "-i", "color=gray:s=160x90:r=30:d=2"]
+            run(*picture, *sound, "-c:v", "libx264", "-preset", "ultrafast", str(video))
+        clips.append((video, 0.0, 2.0, tone is not None, "cut", 0.0))
+    music = folder / "music.wav"
+    run("-f", "lavfi", "-i", "sine=frequency=1500:duration=5", str(music))
+    film = folder / "film.mp4"
+    command = _build_shot_render_command(
+        "ffmpeg", clips, film, 160, 90, music_path=music, music_ducking=True
+    )
+    run(*command[command.index("-y") + 1 :])
+    samples = run("-i", str(film), "-ac", "1", "-ar", "48000", "-f", "f32le", "-")
+    return np.frombuffer(samples, dtype="<f4")
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="FFmpeg is required")
+@pytest.mark.parametrize(
+    "tones",
+    [[None], [None, 440], [440] * 10],
+    ids=["silent", "silent-first", "many-clips"],
+)
+def test_ducked_film_renders_to_the_end(tmp_path: Path, tones: list[int | None]) -> None:
+    sound = _render_ducked_film(tmp_path, tones)
+
+    assert len(sound) / 48000 == pytest.approx(2 * len(tones), abs=0.1)
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="FFmpeg is required")
+def test_ducking_keeps_every_clips_sound_and_dips_the_music_under_it(tmp_path: Path) -> None:
+    sound = _render_ducked_film(tmp_path, [440, 880, None])
+
+    def level(frequency: int, clip: int) -> float:
+        # Half a second in the middle of a clip, once the music has dipped or come back.
+        middle = sound[int((2 * clip + 0.9) * 48000) :][:24000]
+        return float(np.abs(np.fft.rfft(middle))[frequency // 2])
+
+    assert level(440, 0) > 100 * level(440, 1)
+    assert level(880, 1) > 100 * level(880, 0)
+    assert level(1500, 1) < 0.7 * level(1500, 2)

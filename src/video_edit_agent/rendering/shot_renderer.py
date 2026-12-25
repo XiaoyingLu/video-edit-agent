@@ -880,7 +880,7 @@ def render_approved_shot_timeline(
         ffmpeg_version_result.stdout or ffmpeg_version_result.stderr or ""
     ).splitlines()
     render_config = {
-        "cache_schema": 3,
+        "cache_schema": 4,
         "title_font": configured_font,
         "ffmpeg_version": ffmpeg_version[0] if ffmpeg_version else "unknown",
         "width": width,

@@ -8,7 +8,6 @@ as a lookup table because FFmpeg's own ``tonemap`` can't follow the same curve, 
 
 from __future__ import annotations
 
-import re
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -18,6 +17,7 @@ from typing import Any
 import numpy as np
 
 from .errors import RenderError
+from .filter_escape import escape_filter_value
 
 _LUT_SIZE = 65
 # Brightness of white paper in HDR video, and of the brightest highlight kept, in nits.
@@ -84,12 +84,6 @@ def _write_lut(path: Path, transfer: str) -> None:
         np.savetxt(stream, _to_sdr(signal, transfer), fmt="%.5f")
 
 
-def _escape(path: Path) -> str:
-    """Escape a path once as a filter option and again as part of a filter graph."""
-    option = re.sub(r"([\\':])", r"\\\1", path.as_posix())
-    return re.sub(r"([\\'\[\],;])", r"\\\1", option)
-
-
 def _is_hdr(stream: dict[str, Any]) -> bool:
     return stream.get("color_transfer") in _TO_LIGHT
 
@@ -136,7 +130,7 @@ def bt709_filters(video_streams: list[dict[str, Any]]) -> Iterator[list[str] | N
                     raise RenderError(f"could not prepare HDR color conversion: {exc}") from exc
             filters.append(
                 "scale=in_color_matrix=bt2020:out_range=pc,format=gbrp12le,"
-                f"lut3d=file={_escape(lut)}:interp=tetrahedral,"
+                f"lut3d=file={escape_filter_value(lut.as_posix())}:interp=tetrahedral,"
                 # The last filter drops HDR notes to the screen, which no longer apply.
                 f"setparams=range=pc:colorspace=gbr,{_BT709_OUTPUT},sidedata=mode=delete"
             )

@@ -13,6 +13,7 @@ from ..editing.schemas import ProjectTimeline, VideoTimeline
 from ..media_runner import run_ffmpeg
 from .audio_mix import append_music_input, append_music_mix, resolve_selected_music
 from .errors import RenderError
+from .filter_escape import escape_filter_value
 from .hdr_color import bt709_filters
 
 
@@ -272,18 +273,11 @@ def _build_ffmpeg_command(
     )
     video_output = "[outv]"
     if subtitle_path is not None:
-        escaped_path = (
-            str(subtitle_path.resolve())
-            .replace("\\", "\\\\")
-            .replace(":", "\\:")
-            .replace("'", "\\'")
-        )
+        escaped_path = escape_filter_value(str(subtitle_path.resolve()))
         style = _subtitle_force_style(
             subtitle_style, subtitle_font_size, subtitle_position, width, height
         )
-        filters.append(
-            f"[outv]subtitles=filename='{escaped_path}':force_style='{style}'[subtitled]"
-        )
+        filters.append(f"[outv]subtitles=filename={escaped_path}:force_style='{style}'[subtitled]")
         video_output = "[subtitled]"
     command.extend(
         [

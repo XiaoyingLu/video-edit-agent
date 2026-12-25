@@ -8,6 +8,10 @@ semantic-versioning history.
 
 ## Unreleased
 
+- Films with `--music-ducking` no longer freeze, or fail when the first video has no
+  sound, and the music now dips under the sound of the whole film. Drafts rendered
+  before this are made again instead of reused.
+- Titles can contain apostrophes, and subtitles work in folders whose names do.
 - Using a story keeps the film within the length you asked for, by shortening its
   longest Clips.
 - Storyboard can find a story in your Clips. The AI writes three, thoughtful,
