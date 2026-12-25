@@ -29,11 +29,14 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from .artifact_tracking import register_artifact
 from .atomic_io import write_json_atomic
 from .config import get_setting
+from .editing.ollama_client import ModelClientError, OllamaClient
 from .editing.timeline_schemas import DraftTimelineClip, ProjectDraftTimeline
 from .editing.web_transitions import plan_transitions
+from .film_story import FilmStoryError, choose_models, write_film_stories
 from .rendering.shot_renderer import RenderError, render_approved_shot_timeline
 from .runtime_capabilities import probe_runtime_capabilities
 from .understanding.pipeline import understand_folder
+from .understanding.schemas import VideoScene
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,6 +46,8 @@ CHUNK_SIZE = 1024 * 1024
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".mkv", ".avi", ".webm"}
 
 ACTIVE_ANALYSIS_STATUSES = {"queued", "running"}
+STORY_DRAFTS = Path(".video-agent") / "story-drafts.json"
+ACCEPTED_STORY = Path(".video-agent") / "story-accepted.json"
 
 # Analysis runs in this process, so in-process state is enough to coordinate it.
 # Hold the lock only for short project.json updates, never during uploads or analysis.
@@ -77,6 +82,8 @@ class EditDecision(BaseModel):
     end_seconds: float = Field(gt=0)
     included: bool = True
     transition: Literal["Cut", "Cross dissolve", "Fade through black", "Wipe", "Slide"] = "Cut"
+    # The part of the accepted story this clip belongs to, counted from 0.
+    beat: int | None = Field(default=None, ge=0, le=20)
 
     @field_validator("transition", mode="before")
     @classmethod
@@ -95,6 +102,19 @@ class EditDecisions(BaseModel):
     """Clips in the order they play."""
 
     clips: list[EditDecision] = Field(max_length=2000)
+
+
+class AcceptedBeat(BaseModel):
+    name: str = Field(max_length=120)
+    line: str = Field(max_length=300)
+
+
+class AcceptedStory(BaseModel):
+    """The story the person chose, in their own words. Its clips are in the edit decisions."""
+
+    title: str = Field(max_length=120)
+    idea: str = Field(max_length=500)
+    beats: list[AcceptedBeat] = Field(max_length=20)
 
 
 class ExportRequest(BaseModel):
@@ -153,12 +173,18 @@ def _recover_interrupted_analyses() -> None:
         )
         project["analysis_progress"] = {"event": "failed"}
 
+    def mark_story_interrupted(project: dict) -> None:
+        project["story_status"] = "failed"
+        project["story_error"] = "Writing was interrupted when the server stopped. Try again."
+
     for directory in PROJECTS_DIR.iterdir():
         if not (directory / "project.json").is_file():
             continue
         try:
             if _read_project(directory).get("analysis_status") in ACTIVE_ANALYSIS_STATUSES:
                 _update_project(directory, mark_interrupted)
+            if _read_project(directory).get("story_status") == "running":
+                _update_project(directory, mark_story_interrupted)
         except (OSError, ValueError) as exc:
             _LOGGER.warning("Could not check project %s at startup: %s", directory.name, exc)
 
@@ -398,11 +424,117 @@ def start_project_analysis(project_id: str, background_tasks: BackgroundTasks) -
             raise HTTPException(
                 status_code=409, detail="Wait for the upload to finish before analysis"
             )
+        if project.get("story_status") == "running":
+            raise HTTPException(status_code=409, detail="Wait for the story to be written first")
         if not project.get("media"):
             raise HTTPException(status_code=400, detail="Upload at least one video before analysis")
         project = _update_project(path, queue)
     background_tasks.add_task(_run_project_analysis, project_id)
     return project
+
+
+def _story_drafts(path: Path) -> list[dict]:
+    """Return the saved drafts, leaving out any about scenes that no longer exist."""
+    try:
+        drafts = json.loads((path / STORY_DRAFTS).read_text(encoding="utf-8"))
+        understanding = json.loads(
+            (path / ".video-agent" / "understanding.json").read_text(encoding="utf-8")
+        )
+    except FileNotFoundError:
+        return []
+    known = {scene["scene_id"] for scene in understanding["scenes"]}
+    return [
+        draft
+        for draft in drafts
+        if all(known.issuperset(beat["scene_ids"]) for beat in draft["beats"])
+    ]
+
+
+@app.get("/api/projects/{project_id}/stories")
+def get_stories(project_id: str) -> dict:
+    path = _project_path(project_id)
+    project = _read_project(path)
+    drafts = _story_drafts(path)
+    status = project.get("story_status") or "none"
+    if status == "ready" and not drafts:
+        status = "none"
+    try:
+        accepted = json.loads((path / ACCEPTED_STORY).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        accepted = None
+    return {
+        "status": status,
+        "progress": project.get("story_progress") if status == "running" else None,
+        "error": project.get("story_error") if status == "failed" else None,
+        "drafts": drafts,
+        "accepted": accepted,
+    }
+
+
+@app.post("/api/projects/{project_id}/stories", status_code=202)
+def start_stories(project_id: str, background_tasks: BackgroundTasks) -> dict:
+    path = _project_path(project_id)
+
+    def start(project: dict) -> None:
+        project.update(story_status="running", story_progress=None, story_error=None)
+
+    with _project_lock:
+        project = _read_project(path)
+        if project.get("story_status") != "running":
+            if project.get("analysis_status") != "completed":
+                raise HTTPException(status_code=409, detail="Analyze footage before the story")
+            _update_project(path, start)
+            background_tasks.add_task(_write_project_stories, project_id)
+    return get_stories(project_id)
+
+
+def _write_project_stories(project_id: str) -> None:
+    path = _project_path(project_id)
+
+    def report(scene: int, total: int) -> None:
+        progress = {"scene": scene, "total": total}
+        _update_project(path, lambda project: project.update(story_progress=progress))
+
+    def finish(status: str, error: str | None = None) -> None:
+        _update_project(
+            path, lambda project: project.update(story_status=status, story_error=error)
+        )
+
+    try:
+        project = _read_project(path)
+        understanding = json.loads(
+            (path / ".video-agent" / "understanding.json").read_text(encoding="utf-8")
+        )
+        client = OllamaClient()
+        vision_model, writer_model = choose_models(client)
+        stories = write_film_stories(
+            path,
+            [VideoScene.model_validate(scene) for scene in understanding["scenes"]],
+            film_name=project["name"],
+            description=project.get("brief") or "",
+            client=client,
+            vision_model=vision_model,
+            writer_model=writer_model,
+            on_progress=report,
+        )
+        write_json_atomic(path / STORY_DRAFTS, [story.model_dump() for story in stories])
+        finish("ready")
+    except (FilmStoryError, ModelClientError) as exc:
+        finish("failed", str(exc))
+    except Exception:
+        _LOGGER.exception("Could not write stories for project %s", project_id)
+        finish("failed", "Something went wrong while writing the story. Try again.")
+
+
+@app.put("/api/projects/{project_id}/stories/accepted")
+def save_accepted_story(project_id: str, story: AcceptedStory | None = None) -> dict:
+    path = _project_path(project_id)
+    _read_project(path)  # Check that the project exists.
+    if story is None:
+        (path / ACCEPTED_STORY).unlink(missing_ok=True)
+    else:
+        write_json_atomic(path / ACCEPTED_STORY, story.model_dump())
+    return get_stories(project_id)
 
 
 @app.get("/api/projects/{project_id}/edit-decisions")
@@ -434,7 +566,7 @@ def save_edit_decisions(project_id: str, request: EditDecisions) -> dict:
         source = (path / clip.source_video_path).resolve()
         if not source.is_relative_to((path / "source").resolve()) or not source.is_file():
             raise HTTPException(status_code=400, detail="Edit references an invalid source video")
-    payload = request.model_dump(mode="json")
+    payload = request.model_dump(mode="json", exclude_none=True)
     artifact = path / ".video-agent" / "edit-decisions.json"
     write_json_atomic(artifact, payload)
     _update_project(path, lambda _project: None)  # Refresh updated_at.

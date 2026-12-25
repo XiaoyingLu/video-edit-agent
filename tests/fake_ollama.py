@@ -16,6 +16,8 @@ import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+INSTALLED_MODELS = ("qwen2.5vl:3b", "granite4.2:3b")
+
 
 def _example(schema: dict) -> object:
     """Return a small value that fits a JSON schema."""
@@ -55,6 +57,15 @@ class FakeOllama:
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                models = [{"name": n} for n in INSTALLED_MODELS if n not in fake.missing_models]
+                content = json.dumps({"models": models}).encode()
+                self.send_response(200 if self.path == "/api/tags" else 404)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(content)))
+                self.end_headers()
+                self.wfile.write(content)
+
             def do_POST(self) -> None:
                 body = self.rfile.read(int(self.headers["Content-Length"]))
                 payload = json.loads(body)

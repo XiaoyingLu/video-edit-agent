@@ -1,4 +1,4 @@
-export type Shot = { id: number; title: string; place: string; duration: number; start: number; end: number; image: string; note: string; transition: string; selected: boolean; confidence?: number; sceneId?: string; sourceVideoPath?: string };
+export type Shot = { id: number; title: string; place: string; duration: number; start: number; end: number; image: string; note: string; transition: string; selected: boolean; confidence?: number; sceneId?: string; sourceVideoPath?: string; /** Which part of the accepted story it belongs to, from 0. */ beat?: number };
 
 export const formatTime = (seconds: number) => `${Math.floor(seconds / 60).toString().padStart(2, "0")}:${Math.floor(seconds % 60).toString().padStart(2, "0")}`;
 
@@ -51,6 +51,7 @@ export const toEditClips = (shots: Shot[]) => shots.filter(shot => shot.sceneId 
   end_seconds: shot.end,
   included: shot.selected,
   transition: shot.transition,
+  beat: shot.beat,
 }));
 
 const selectScenesForBrief = (scenes: any[], briefText: string, durationLabel: string) => {
@@ -128,6 +129,7 @@ export const buildShots = (projectId: string, scenes: any[], savedClips: any[], 
       // "Fade" is the earlier name for a fade through black.
       transition: clip.transition === "Fade" ? "Fade through black" : clip.transition ?? "Cut",
       selected: clip.included !== false,
+      beat: clip.beat ?? undefined,
     };
   });
 };
