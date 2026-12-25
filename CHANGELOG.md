@@ -8,6 +8,8 @@ semantic-versioning history.
 
 ## Unreleased
 
+- Using a story keeps the film within the length you asked for, by shortening its
+  longest Clips.
 - Storyboard can find a story in your Clips. The AI writes three, thoughtful,
   tender and funny. Using one puts the Clips in its order under named parts whose
   words you can change, and you can go back to your own order. It uses
