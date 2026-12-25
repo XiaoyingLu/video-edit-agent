@@ -70,75 +70,11 @@ def test_background_analysis_persists_result_and_status(tmp_path: Path, monkeypa
     assert web_api.get_project_analysis(project["id"])["scene_count"] == 1
 
 
-def test_save_edit_decisions_validates_and_persists(tmp_path: Path, monkeypatch) -> None:
-    project = _create_project(tmp_path, monkeypatch)
-    project_path = tmp_path / project["id"]
-    source = project_path / "source" / "clip.mp4"
-    source.parent.mkdir(parents=True, exist_ok=True)
-    source.write_bytes(b"video")
-    artifact = project_path / ".video-agent" / "understanding.json"
-    artifact.parent.mkdir(parents=True, exist_ok=True)
-    artifact.write_text(
-        '{"scenes":[{"scene_id":"scene-1","source_video_path":"source/clip.mp4",'
-        '"start_seconds":2.0,"end_seconds":8.0}]}',
-        encoding="utf-8",
-    )
-
-    request = web_api.EditDecisions(
-        clips=[
-            web_api.EditDecision(
-                clip_id="clip-1",
-                scene_id="scene-1",
-                source_video_path="source/clip.mp4",
-                start_seconds=3.0,
-                end_seconds=7.0,
-                included=True,
-            )
-        ]
-    )
-    result = web_api.save_edit_decisions(project["id"], request)
-
-    assert result["clips"][0]["start_seconds"] == 3.0
-    saved = web_api.get_edit_decisions(project["id"])
-    assert saved == result
-
-
-def test_save_edit_decisions_rejects_interval_outside_detected_scene(
-    tmp_path: Path, monkeypatch
-) -> None:
-    project = _create_project(tmp_path, monkeypatch)
-    project_path = tmp_path / project["id"]
-    source = project_path / "source" / "clip.mp4"
-    source.write_bytes(b"video")
-    artifact = project_path / ".video-agent" / "understanding.json"
-    artifact.parent.mkdir(parents=True, exist_ok=True)
-    artifact.write_text(
-        '{"scenes":[{"scene_id":"scene-1","source_video_path":"source/clip.mp4",'
-        '"start_seconds":2.0,"end_seconds":8.0}]}',
-        encoding="utf-8",
-    )
-    request = web_api.EditDecisions(
-        clips=[
-            web_api.EditDecision(
-                clip_id="clip-1",
-                scene_id="scene-1",
-                source_video_path="source/clip.mp4",
-                start_seconds=1.0,
-                end_seconds=7.0,
-            )
-        ]
-    )
-
-    with pytest.raises(HTTPException) as exc_info:
-        web_api.save_edit_decisions(project["id"], request)
-    assert exc_info.value.status_code == 400
-
-
-def test_edit_decision_put_allows_frontend_cors_preflight() -> None:
+def test_saving_an_edit_allows_frontend_cors_preflight() -> None:
     from fastapi.testclient import TestClient
 
     response = TestClient(web_api.app, base_url="http://localhost").options(
-        "/api/projects/example/edit-decisions",
+        "/api/projects/example/edit",
         headers={
             "Origin": "http://localhost:5173",
             "Access-Control-Request-Method": "PUT",
@@ -186,12 +122,12 @@ def test_export_project_renders_included_clips_and_returns_mp4(tmp_path, monkeyp
         output_path.write_bytes(b"rendered-mp4")
 
     monkeypatch.setattr(web_api, "render_approved_shot_timeline", fake_render)
-    response = TestClient(web_api.app, base_url="http://localhost").post(
-        f"/api/projects/{project['id']}/export",
+    client = TestClient(web_api.app, base_url="http://localhost")
+    client.put(
+        f"/api/projects/{project['id']}/edit",
         json={
-            "aspect_ratio": "9:16",
-            "resolution": "720p",
-            "frame_rate": 24,
+            "revision": 0,
+            "shape": "9:16",
             "clips": [
                 {
                     "clip_id": "clip-1",
@@ -204,6 +140,10 @@ def test_export_project_renders_included_clips_and_returns_mp4(tmp_path, monkeyp
             ],
         },
     )
+    response = client.post(
+        f"/api/projects/{project['id']}/export",
+        json={"revision": 1, "resolution": "720p", "frame_rate": 24},
+    )
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("video/mp4")
@@ -215,19 +155,7 @@ def test_export_project_requires_at_least_one_included_clip(tmp_path, monkeypatc
 
     project = _create_project(tmp_path, monkeypatch)
     response = TestClient(web_api.app, base_url="http://localhost").post(
-        f"/api/projects/{project['id']}/export",
-        json={
-            "clips": [
-                {
-                    "clip_id": "clip-1",
-                    "scene_id": "scene-1",
-                    "source_video_path": "source/clip.mp4",
-                    "start_seconds": 1.0,
-                    "end_seconds": 2.0,
-                    "included": False,
-                }
-            ],
-        },
+        f"/api/projects/{project['id']}/export", json={"revision": 0}
     )
 
     assert response.status_code == 400
@@ -507,32 +435,3 @@ def test_api_only_accepts_local_host_names(tmp_path: Path, monkeypatch, host, ex
     client = TestClient(web_api.app, base_url="http://localhost")
 
     assert client.get("/api/projects", headers={"Host": host}).status_code == expected
-
-
-def test_edit_decisions_keep_play_order_and_transitions(tmp_path: Path, monkeypatch) -> None:
-    from fastapi.testclient import TestClient
-
-    project = _create_project(tmp_path, monkeypatch)
-    path = tmp_path / project["id"]
-    (path / "source" / "clip.mp4").write_bytes(b"video")
-    scenes = [
-        {
-            "scene_id": f"scene-{index}",
-            "source_video_path": "source/clip.mp4",
-            "start_seconds": index,
-            "end_seconds": index + 1,
-        }
-        for index in range(2)
-    ]
-    web_api.write_json_atomic(path / ".video-agent" / "understanding.json", {"scenes": scenes})
-    clips = [
-        {**scenes[1], "clip_id": "2", "included": True, "transition": "Wipe"},
-        {**scenes[0], "clip_id": "1", "included": False, "transition": "Cut"},
-    ]
-    client = TestClient(web_api.app, base_url="http://localhost")
-    url = f"/api/projects/{project['id']}/edit-decisions"
-
-    assert client.put(url, json={"clips": clips}).status_code == 200
-    assert client.get(url).json() == {"clips": clips}
-    clips[0]["transition"] = "Explode"
-    assert client.put(url, json={"clips": clips}).status_code == 422

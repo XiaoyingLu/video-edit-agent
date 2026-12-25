@@ -142,9 +142,14 @@ def test_clips_remember_their_story_beat(project) -> None:
         "end_seconds": 5,
     }
     client.put(
-        f"{url}/edit-decisions", json={"clips": [{**clip, "beat": 2}, {**clip, "clip_id": "2"}]}
+        f"{url}/edit",
+        json={
+            "revision": 0,
+            "shape": "16:9",
+            "clips": [{**clip, "beat": 2}, {**clip, "clip_id": "2"}],
+        },
     )
-    clips = client.get(f"{url}/edit-decisions").json()["clips"]
+    clips = client.get(f"{url}/edit").json()["clips"]
     assert [saved.get("beat") for saved in clips] == [2, None]
 
 
