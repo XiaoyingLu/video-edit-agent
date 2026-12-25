@@ -216,10 +216,10 @@ def test_title_font_uses_configured_family_and_dejavu_for_non_ascii(monkeypatch)
     from video_edit_agent.rendering.overlay_filters import _font_option
 
     monkeypatch.setenv("TITLE_FONT", "DejaVu Sans")
-    assert _font_option("A title") == "font='DejaVu Sans'"
+    assert _font_option("A title") == "font=DejaVu Sans"
     monkeypatch.setenv("TITLE_FONT", "Lato")
     assert _font_option("A title").startswith("fontfile=")
-    assert _font_option("Été à Québec") == "font='DejaVu Sans'"
+    assert _font_option("Été à Québec") == "font=DejaVu Sans"
 
 
 def test_renderer_keeps_legacy_linear_fade_and_slide_filter_strings(tmp_path: Path):

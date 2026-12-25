@@ -8,18 +8,11 @@ import tempfile
 from pathlib import Path
 
 from ..config import DEFAULT_TITLE_FONT, get_setting
+from .filter_escape import escape_filter_value
 from .renderer import _seconds
 from .title_overlays import TitleOverlay
 
 _BUNDLED_FONT = Path(__file__).parent / "fonts" / "Lato-Regular.ttf"
-
-
-def _escape_drawtext(value: str) -> str:
-    """Escape user text for a quoted FFmpeg filter value with expansion disabled."""
-    escaped = value.replace("\\", "\\\\")
-    for character in (":", "'", ",", ";", "[", "]"):
-        escaped = escaped.replace(character, "\\" + character)
-    return escaped
 
 
 def _bundled_font_path() -> Path | None:
@@ -47,12 +40,12 @@ def _font_option(text: str) -> str:
         if text.isascii():
             font_path = _bundled_font_path()
             if font_path is not None:
-                return f"fontfile='{_escape_drawtext(str(font_path))}'"
-        return "font='DejaVu Sans'"
+                return f"fontfile={escape_filter_value(str(font_path))}"
+        return "font=DejaVu Sans"
     path = Path(configured).expanduser()
     if path.is_file():
-        return f"fontfile='{_escape_drawtext(str(path.resolve()))}'"
-    return f"font='{_escape_drawtext(configured or 'DejaVu Sans')}'"
+        return f"fontfile={escape_filter_value(str(path.resolve()))}"
+    return f"font={escape_filter_value(configured or 'DejaVu Sans')}"
 
 
 def _ease_progress(start: float, duration: float, easing: str, *, reverse: bool = False) -> str:
@@ -188,7 +181,7 @@ def _append_title_overlay_filters(
     for index, overlay in enumerate(title_overlays or []):
         if overlay.decision != "approved" or overlay.overlay_kind == "asset":
             continue
-        escaped_text = _escape_drawtext(overlay.text or "")
+        escaped_text = escape_filter_value(overlay.text or "")
         font_option = _font_option(overlay.text or "")
         next_label = f"vtitle{index}"
         if overlay.overlay_kind == "lower_third":
@@ -238,7 +231,7 @@ def _append_title_overlay_filters(
             alpha, primary_y = _animation_expressions(overlay, "h*0.785", lower_third=True)
             primary_label = f"vtitle{index}primary"
             filters.append(
-                f"[{card_output}]drawtext=text='{escaped_text}':expansion=none:"
+                f"[{card_output}]drawtext=text={escaped_text}:expansion=none:"
                 f"{font_option}:fontsize={primary_size}:fontcolor=white:"
                 f"x=w*0.09:y='{primary_y}':alpha='{alpha}':"
                 f"enable='between(t,{_seconds(overlay.start_seconds)},"
@@ -251,7 +244,7 @@ def _append_title_overlay_filters(
                     overlay, "h*0.835", lower_third=True
                 )
                 filters.append(
-                    f"[{primary_label}]drawtext=text='{_escape_drawtext(overlay.secondary_text)}':"
+                    f"[{primary_label}]drawtext=text={escape_filter_value(overlay.secondary_text)}:"
                     f"expansion=none:{_font_option(overlay.secondary_text)}:"
                     f"fontsize={secondary_size}:"
                     f"fontcolor=white@0.88:x=w*0.09:y='{secondary_y}':alpha='{secondary_alpha}':"
@@ -279,7 +272,7 @@ def _append_title_overlay_filters(
         alpha, y_position = _animation_expressions(overlay, base_y)
         x_position = _horizontal_animation_expression(overlay, "(w-text_w)/2")
         filters.append(
-            f"[{video_label}]drawtext=text='{escaped_text}':expansion=none:"
+            f"[{video_label}]drawtext=text={escaped_text}:expansion=none:"
             f"{font_option}:fontsize={font_size}:fontcolor=white:"
             f"x='{x_position}':y='{y_position}':alpha='{alpha}':{box_options}:"
             f"enable='between(t,{_seconds(overlay.start_seconds)},"
