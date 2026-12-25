@@ -6,14 +6,17 @@ import {
   Plus, Scissors, Settings2, Sparkles, Star, Trash2, WandSparkles, X,
 } from "lucide-react";
 import { buildShots, filmSeconds, isFirstInFilm, splitShot, toEditClips, transitions, type Shot } from "./edits";
-import { EditSaver, loadEdit, useSaveStatus, type Shape } from "./editSaver";
+import { EditSaver, loadEdit, type Shape } from "./editSaver";
 import { hasLength, planFilm } from "./film";
 import { FilmPreview, type FilmPreviewHandle } from "./FilmPreview";
 import { clipsForStory, findTrims, fitClips, moveShot, targetSeconds, undoTrims, type Trims, type AcceptedStory, type StoryDraft } from "./story";
+import { SaveStatus } from "./SaveStatus";
 import { BeatHeading, StoryPanel, useStories } from "./StoryPanel";
 
 /** A project's format is a shape followed by where it is used, such as "9:16 · Reels / TikTok". */
 const shapeOf = (format: string): Shape => format.startsWith("9:16") ? "9:16" : format.startsWith("1:1") ? "1:1" : "16:9";
+
+type LoadedFilm = { scenes: any[]; shots: Shot[]; saver: EditSaver };
 
 type Stage = "Create" | "Storyboard" | "Edit" | "Export";
 
@@ -56,7 +59,6 @@ export default function App() {
   // The film's shape. The format above is for the next project.
   const [shape, setShape] = useState<Shape>("16:9");
   const [saver, setSaver] = useState<EditSaver | null>(null);
-  const saveStatus = useSaveStatus(saver);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [creatingProject, setCreatingProject] = useState(false);
   const [projectId, setProjectId] = useState<string | null>(null);
@@ -109,7 +111,7 @@ export default function App() {
     setNoticeIsError(isError);
     if (!isError) window.setTimeout(() => setNotice(current => current === message ? "" : current), 5000);
   };
-  const { stories, write: writeStories, accept: acceptStory, edit: editStory } = useStories(projectId, analysisStatus === "completed", announce);
+  const { stories, write: writeStories, accept: acceptStory, edit: editStory } = useStories(projectId, analysisStatus === "completed", saver, announce);
   // The words belong to clips, so they go when none of those clips are left.
   const story = stories?.accepted && shots.some(shot => shot.beat !== undefined) ? stories.accepted : null;
   const scenePicture = (sceneId: string) => {
@@ -134,7 +136,7 @@ export default function App() {
     setBeforeStory(null);
   };
   /** Load a project's saved film, or its first draft. The page stays as it is until showFilm. */
-  const loadFilm = async (id: string, analyzed: boolean, briefText: string, durationLabel: string) => {
+  const loadFilm = async (id: string, analyzed: boolean, briefText: string, durationLabel: string): Promise<LoadedFilm> => {
     const loadScenes = async (): Promise<any[]> => {
       const response = await fetch("/api/projects/" + id + "/analysis");
       if (!response.ok) throw new Error("Could not load the storyboard");
@@ -145,7 +147,7 @@ export default function App() {
     const opened = { shape: saved.shape, clips: shots.length ? toEditClips(shots) : saved.clips };
     return { scenes, shots, saver: new EditSaver(id, saved.revision, opened) };
   };
-  const showFilm = ({ scenes, shots, saver }: { scenes: any[]; shots: Shot[]; saver: EditSaver }) => {
+  const showFilm = ({ scenes, shots, saver }: LoadedFilm) => {
     setScenes(scenes);
     setShots(shots);
     setShape(saver.opened.shape);
@@ -160,6 +162,15 @@ export default function App() {
       await saver?.finish();
     } catch (error) {
       throw new Error("Could not leave this film, because its changes aren't saved. " + (error as Error).message);
+    }
+  };
+  /** Load a film to show, starting again if the one on the page is changed meanwhile. */
+  const replaceFilm = async (...film: Parameters<typeof loadFilm>) => {
+    for (;;) {
+      await leaveFilm();
+      const before = saver?.latest;
+      const loaded = await loadFilm(...film);
+      if (saver?.latest === before) return loaded;
     }
   };
   const createProject = async () => {
@@ -200,6 +211,7 @@ export default function App() {
           initialAnalysisStatus = "failed";
         }
       }
+      await leaveFilm();  // The film could be changed during the upload.
       setProjectId(project.id);
       showFilm({ scenes: [], shots: [], saver: new EditSaver(project.id, 0, { shape: shapeOf(format), clips: [] }) });
       setHasMedia(uploadedMediaCount > 0);
@@ -216,11 +228,10 @@ export default function App() {
   };
   const openProject = async (id: string, openStage: Stage = "Storyboard") => {
     try {
-      await leaveFilm();
       const response = await fetch("/api/projects/" + id);
       if (!response.ok) throw new Error("Could not open this project");
       const project = await response.json();
-      const loaded = await loadFilm(id, project.analysis_status === "completed", project.brief ?? "", project.target_duration ?? duration);
+      const loaded = await replaceFilm(id, project.analysis_status === "completed", project.brief ?? "", project.target_duration ?? duration);
       setProjectId(project.id);
       showFilm(loaded);
       setProjectName(project.name);
@@ -282,10 +293,13 @@ export default function App() {
         if (!response.ok) throw new Error("Could not read project status");
         const project = await response.json();
         // Load the film first: changing the status ends this polling effect.
-        let loaded: Awaited<ReturnType<typeof loadFilm>> | null = null;
+        let loaded: LoadedFilm | null = null;
+        let unsaved = false;
         if (project.analysis_status === "completed") {
           await saver?.finish().catch(() => undefined);
-          loaded = await loadFilm(projectId, true, brief, duration);
+          // Keep changes that can't be saved on the page. The save status says what to do.
+          unsaved = ["failed", "outdated"].includes(saver?.getStatus().state ?? "");
+          if (!unsaved) loaded = await replaceFilm(projectId, true, brief, duration);
         }
         if (cancelled) return;
         setAnalysisStatus(project.analysis_status);
@@ -293,6 +307,8 @@ export default function App() {
         if (loaded) {
           showFilm(loaded);
           announce("Analysis complete. " + loaded.shots.length + " clips are ready in your storyboard.");
+        } else if (unsaved) {
+          announce("Analysis is complete, but your latest changes aren't saved, so the film stays as it is.", true);
         } else if (project.analysis_status === "failed") {
           announce(project.analysis_error || "Footage analysis failed. You can retry.");
         }
@@ -389,12 +405,7 @@ export default function App() {
     </aside>
 
     <main className="main-area">
-      <header className="topbar"><div className="breadcrumbs"><span>Projects</span><span className="crumb-slash">/</span><b>{projectName}</b>{saver && <span className={"save-status " + saveStatus.state} role="status">
-        {saveStatus.state === "saved" && <Check size={12}/>}
-        <span>{saveStatus.state === "unchanged" ? "No changes yet" : saveStatus.state === "saving" ? "Saving changes…" : saveStatus.state === "saved" ? "All changes saved" : saveStatus.state === "failed" ? "Changes not saved. " + saveStatus.problem : saveStatus.problem}</span>
-        {saveStatus.state === "failed" && <button onClick={() => saver.save().catch(() => undefined)}>Try again</button>}
-        {saveStatus.state === "outdated" && projectId && <button onClick={() => openProject(projectId, stage)}>Reload</button>}
-      </span>}</div><div className="top-actions"><button className="icon-button" aria-label="Help"><HelpCircle size={17}/></button><div className="avatar small-avatar">XL</div></div></header>
+      <header className="topbar"><div className="breadcrumbs"><span>Projects</span><span className="crumb-slash">/</span><b>{projectName}</b>{saver && projectId && <SaveStatus saver={saver} onReload={() => openProject(projectId, stage)}/>}</div><div className="top-actions"><button className="icon-button" aria-label="Help"><HelpCircle size={17}/></button><div className="avatar small-avatar">XL</div></div></header>
       <div className="page-wrap">
         <div className="page-heading"><div><div className="eyebrow"><Sparkles size={13}/> YOUR STORY, BEAUTIFULLY EDITED</div><h1>{stage === "Create" ? "Start with an idea." : stage === "Storyboard" ? "Shape your story." : stage === "Edit" ? "Make it yours." : "Ready for the world."}</h1><p>{stage === "Create" ? "Tell us what you want to remember. We'll help bring it to life." : stage === "Storyboard" ? "Your footage, thoughtfully arranged into a story. Make it yours." : stage === "Edit" ? "Fine-tune the moments, pacing and transitions." : "One last look before your film is ready to share."}</p></div></div>
         <nav className="stepper">{stages.map((s, i) => <button key={s.name} disabled={s.name === "Edit" && analysisStatus !== "completed"} className={`step ${stage === s.name ? "current" : ""} ${stages.findIndex(x=>x.name===stage)>i ? "complete" : ""}`} onClick={() => setStage(s.name)}><span className="step-icon">{stages.findIndex(x=>x.name===stage)>i ? <Check size={15}/> : <s.icon size={15}/>}</span><span className="step-copy"><b>{s.name}</b><small>{s.label === "Project" ? "Add your footage" : s.label === "Storyboard" ? "Review the story" : s.label === "Edit" ? "Polish your film" : "Preview & export"}</small></span></button>)}</nav>

@@ -620,10 +620,10 @@ def save_edit(project_id: str, request: EditSave) -> dict:
     return edit
 
 
-def _check_clips(path: Path, clips: list[EditClip]) -> None:
-    """Refuse Clips that don't fit the analyzed footage."""
+def _check_clips(path: Path, clips: list[EditClip]) -> dict[str, dict]:
+    """Refuse Clips that don't fit the analyzed footage, and return its Scenes by ID."""
     if not clips:
-        return
+        return {}
     understanding_path = path / ".video-agent" / "understanding.json"
     if not understanding_path.is_file():
         raise HTTPException(status_code=409, detail="Analyze footage before saving edits")
@@ -641,6 +641,7 @@ def _check_clips(path: Path, clips: list[EditClip]) -> None:
         source = (path / clip.source_video_path).resolve()
         if not source.is_relative_to((path / "source").resolve()) or not source.is_file():
             raise HTTPException(status_code=400, detail="Edit references an invalid source video")
+    return scenes
 
 
 @app.post("/api/projects/{project_id}/export")
@@ -656,10 +657,7 @@ def export_project(project_id: str, request: ExportRequest) -> FileResponse:
         raise HTTPException(status_code=400, detail="Include at least one clip before exporting")
 
     # The footage may have been analyzed again since the Edit was saved.
-    _check_clips(path, edit.clips)
-    understanding_path = path / ".video-agent" / "understanding.json"
-    understanding = json.loads(understanding_path.read_text(encoding="utf-8"))
-    scenes = {scene["scene_id"]: scene for scene in understanding.get("scenes", [])}
+    scenes = _check_clips(path, edit.clips)
     transitions = plan_transitions(
         [(clip.end_seconds - clip.start_seconds, clip.transition) for clip in included]
     )
@@ -704,7 +702,9 @@ def export_project(project_id: str, request: ExportRequest) -> FileResponse:
     timeline_path = path / ".video-agent" / "web-export-timeline.json"
     write_json_atomic(timeline_path, timeline)
     # The Edit isn't a dependency: the person can keep changing it while this version renders.
-    register_artifact(path, timeline_path, dependencies=[understanding_path])
+    register_artifact(
+        path, timeline_path, dependencies=[path / ".video-agent" / "understanding.json"]
+    )
 
     export_dir = path / "exports"
     export_dir.mkdir(parents=True, exist_ok=True)

@@ -23,7 +23,7 @@ const request = async (url: string, options?: RequestInit): Promise<Stories> => 
 };
 
 /** The stories the AI has written for a project, and the one the person accepted. */
-export function useStories(projectId: string | null, analyzed: boolean, onError: (message: string) => void) {
+export function useStories(projectId: string | null, analyzed: boolean, /** Changes each time the film is loaded again. */ film: unknown, onError: (message: string) => void) {
   const [stories, setStories] = useState<Stories | null>(null);
   const url = "/api/projects/" + projectId + "/stories";
   const running = stories?.status === "running";
@@ -34,7 +34,7 @@ export function useStories(projectId: string | null, analyzed: boolean, onError:
     let current = true;
     request(url).then(loaded => current && setStories(loaded), error => current && onError(error.message));
     return () => { current = false; };
-  }, [projectId, analyzed]);
+  }, [projectId, analyzed, film]);
 
   useEffect(() => {
     if (!running) return;

@@ -42,7 +42,7 @@ export const splitShot = (shots: Shot[], id: number): Shot[] => {
   });
 };
 
-/** Convert the storyboard into the edit decisions stored by the API, in play order. */
+/** Convert the storyboard into the Edit's Clips, in play order. */
 export const toEditClips = (shots: Shot[]) => shots.filter(shot => shot.sceneId && shot.sourceVideoPath).map(shot => ({
   clip_id: String(shot.id),
   scene_id: shot.sceneId,
@@ -92,7 +92,7 @@ const selectScenesForBrief = (scenes: any[], briefText: string, durationLabel: s
 };
 
 /**
- * Build the storyboard from detected scenes and saved edit decisions.
+ * Build the storyboard from detected scenes and the Clips of the saved Edit.
  * Saved clips are used exactly as saved. Without any, scenes are chosen from the brief.
  */
 export const buildShots = (projectId: string, scenes: any[], savedClips: any[], brief: string, duration: string): Shot[] => {

@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Page, Route, expect
 
 
 def _open_project(page: Page) -> None:
@@ -70,7 +70,9 @@ def test_an_out_of_date_tab_has_to_reload(film: Page) -> None:
 
     expect(other.get_by_text("changed in another tab")).to_be_visible()
     _expect_end(other, "2")
-    other.get_by_role("button", name="Reload", exact=True).click()
+    # The story's words are loaded again too.
+    with other.expect_response("**/stories"):
+        other.get_by_role("button", name="Reload", exact=True).click()
     _expect_end(other, "3")
     # The reloaded tab can save again.
     other.get_by_role("spinbutton", name="OUT").fill("3.5")
@@ -97,6 +99,47 @@ def test_a_failed_save_keeps_the_changes_and_can_be_tried_again(film: Page) -> N
     expect(film.get_by_text("All changes saved")).to_be_visible()
     _open_edit(film)
     _expect_end(film, "2.5")
+
+
+@pytest.mark.parametrize("seconds", ["4", "3"], ids=["undone", "changed again"])
+def test_a_save_whose_answer_was_lost_is_not_mistaken_for_another_tab(
+    film: Page, seconds: str
+) -> None:
+    def lose_answer(route: Route) -> None:
+        if route.request.method == "PUT":
+            route.fetch()
+            route.abort()
+        else:
+            route.fallback()
+
+    film.route("**/api/projects/*/edit", lose_answer)
+    film.get_by_role("spinbutton", name="OUT").fill("2.5")
+    expect(film.get_by_role("button", name="Try again")).to_be_visible()
+    film.unroute("**/api/projects/*/edit")
+
+    film.get_by_role("spinbutton", name="OUT").fill(seconds)
+
+    expect(film.get_by_text("All changes saved")).to_be_visible()
+    _open_edit(film)
+    _expect_end(film, seconds)
+
+
+def test_new_analysis_keeps_changes_that_could_not_be_saved(film: Page) -> None:
+    film.route(
+        "**/api/projects/*/edit",
+        lambda route: route.abort() if route.request.method == "PUT" else route.fallback(),
+    )
+    film.get_by_role("spinbutton", name="OUT").fill("2.5")
+    expect(film.get_by_role("button", name="Try again")).to_be_visible()
+
+    film.get_by_role("button", name="Storyboard Review the story").click()
+    film.get_by_role("button", name="Analyze again").click()
+
+    expect(film.get_by_role("alert")).to_contain_text("aren't saved", timeout=60_000)
+    expect(film.locator(".shot-duration")).to_have_text("2.5s")
+    film.unroute("**/api/projects/*/edit")
+    film.get_by_role("button", name="Try again").click()
+    expect(film.get_by_text("All changes saved")).to_be_visible()
 
 
 def test_a_film_from_a_newer_editor_is_not_opened(film: Page, tmp_path: Path) -> None:

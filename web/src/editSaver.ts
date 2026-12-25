@@ -35,9 +35,12 @@ export const loadEdit = async (projectId: string): Promise<SavedEdit> => {
  */
 export class EditSaver {
   private status: SaveStatus;
-  private latest: Edit;
+  /** The Edit as the page shows it. */
+  latest: Edit;
   /** What needs no saving: the Edit as it was opened, then as it was last saved. */
   private kept: string;
+  /** Sent without getting an answer, so it may or may not be saved. */
+  private unanswered?: Edit;
   private timer?: ReturnType<typeof setTimeout>;
   private saving?: Promise<number>;
   private listeners = new Set<() => void>();
@@ -81,19 +84,21 @@ export class EditSaver {
     if (this.status.state !== "outdated" && (this.saving || this.hasChanges())) await this.save();
   }
 
-  private hasChanges = () => JSON.stringify(this.latest) !== this.kept;
+  private hasChanges = () => this.unanswered !== undefined || JSON.stringify(this.latest) !== this.kept;
 
   private async send(): Promise<number> {
     this.report({ state: "saving" });
     try {
       do {
-        const edit = this.latest;
+        // Settle an unanswered save first. Sending it again is safe, and returns its revision.
+        const edit = this.unanswered ?? this.latest;
         if (edit.clips.some(clip => clip.end_seconds <= clip.start_seconds)) throw new Error("A Clip must end after it starts.");
         const response = await fetch("/api/projects/" + this.projectId + "/edit", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ ...edit, revision: this.revision }),
-        }).catch(() => { throw new Error("The editor isn't responding. Check that it is still running."); });
+        }).catch(() => { this.unanswered = edit; throw new Error("The editor isn't responding. Check that it is still running."); });
+        this.unanswered = response.status >= 500 ? edit : undefined;
         if (!response.ok) {
           const problem = await problemIn(response, "Something went wrong.");
           this.report({ state: response.status === OUT_OF_DATE ? "outdated" : "failed", problem });
@@ -116,8 +121,4 @@ export class EditSaver {
   }
 }
 
-const noStatus: SaveStatus = { state: "unchanged" };
-const noSubscription = () => () => undefined;
-
-export const useSaveStatus = (saver: EditSaver | null) =>
-  useSyncExternalStore(saver?.subscribe ?? noSubscription, saver?.getStatus ?? (() => noStatus));
+export const useSaveStatus = (saver: EditSaver) => useSyncExternalStore(saver.subscribe, saver.getStatus);
