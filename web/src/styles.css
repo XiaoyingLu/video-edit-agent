@@ -45,7 +45,7 @@
   white-space: nowrap;
 }
 
-.toolbar-actions button:disabled {
+.toolbar-actions button:disabled, .story-panel button:disabled {
   opacity: .5;
   cursor: not-allowed;
 }

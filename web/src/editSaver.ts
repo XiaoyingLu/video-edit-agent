@@ -18,6 +18,9 @@ export type SaveStatus = {
 const SAVE_DELAY_MS = 700;
 const OUT_OF_DATE = 412;
 
+/** An Edit's content, to tell whether it has changed. The Scene only describes a Clip, and analyzing the footage again can change it. */
+const contentOf = (edit: Edit) => JSON.stringify(edit, (key, value) => key === "scene_id" ? undefined : value);
+
 const problemIn = async (response: Response, otherwise: string) => {
   const { detail } = await response.json().catch(() => ({}));
   return typeof detail === "string" ? detail : otherwise;
@@ -47,7 +50,7 @@ export class EditSaver {
 
   constructor(private projectId: string, private revision: number, readonly opened: Edit) {
     this.latest = opened;
-    this.kept = JSON.stringify(opened);
+    this.kept = contentOf(opened);
     this.status = { state: revision ? "saved" : "unchanged" };
   }
 
@@ -84,7 +87,7 @@ export class EditSaver {
     if (this.status.state !== "outdated" && (this.saving || this.hasChanges())) await this.save();
   }
 
-  private hasChanges = () => this.unanswered !== undefined || JSON.stringify(this.latest) !== this.kept;
+  private hasChanges = () => this.unanswered !== undefined || contentOf(this.latest) !== this.kept;
 
   private async send(): Promise<number> {
     this.report({ state: "saving" });
@@ -105,7 +108,7 @@ export class EditSaver {
           throw new Error(problem);
         }
         this.revision = (await response.json()).revision;
-        this.kept = JSON.stringify(edit);
+        this.kept = contentOf(edit);
       } while (this.hasChanges());
     } catch (error) {
       if (this.getStatus().state === "saving") this.report({ state: "failed", problem: (error as Error).message });

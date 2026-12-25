@@ -28,6 +28,13 @@ def _expect_end(page: Page, seconds: str) -> None:
     expect(page.get_by_role("spinbutton", name="OUT")).to_have_value(seconds)
 
 
+def _export(page: Page) -> None:
+    page.get_by_role("button", name="Preview film").click()
+    with page.expect_download(timeout=120_000) as download:
+        page.get_by_role("button", name="Render & download MP4").click()
+    assert download.value.path().stat().st_size > 0
+
+
 @pytest.fixture
 def film(page: Page, make_footage: Callable[..., Path], open_edit: Callable[..., None]) -> Page:
     """A 4-second Clip, open in Edit. Nothing has been changed."""
@@ -156,7 +163,11 @@ def test_a_finished_analysis_keeps_changes_that_could_not_be_saved(
 
 
 def test_the_film_stays_the_same_when_its_scenes_move(
-    page: Page, tmp_path: Path, make_footage: Callable[..., Path], open_edit: Callable[..., None]
+    page: Page,
+    tmp_path: Path,
+    fail_analysis: Callable[[], Path],
+    make_footage: Callable[..., Path],
+    open_edit: Callable[..., None],
 ) -> None:
     open_edit(make_footage("footage.mp4", ["red", "blue"], seconds=3))
     trim_in = page.get_by_role("spinbutton", name="IN")
@@ -197,16 +208,116 @@ def test_the_film_stays_the_same_when_its_scenes_move(
     page.get_by_role("button", name="Storyboard Review the story").click()
     expect(page.get_by_role("button", name="Continue to edit")).to_be_enabled()
     expect(page.get_by_role("button", name="Analyze again")).to_have_count(0)
-    details = json.loads(project.read_text())
-    project.write_text(json.dumps({**details, "analysis_status": "failed"}))
+    fail_analysis()
     saved = (project.parent / "edit.json").read_bytes()
     _open_project(page)
     page.get_by_role("button", name="Retry analysis").click()
-    expect(page.locator(".shot-duration")).to_have_text(["3.0s", "5.0s"], timeout=60_000)
+    expect(page.get_by_text("Analysis complete")).to_be_visible(timeout=60_000)
+    expect(page.locator(".shot-duration")).to_have_text(["3.0s", "5.0s"])
     assert len(json.loads(analysis.read_text())["scenes"]) == 2
     assert json.loads(analysis.read_text())["scenes"][0]["end_seconds"] == pytest.approx(3, abs=0.1)
     page.wait_for_timeout(1500)
     assert (project.parent / "edit.json").read_bytes() == saved
+
+
+def test_a_saved_film_opens_after_a_failed_analysis(
+    film: Page, fail_analysis: Callable[[], Path]
+) -> None:
+    film.get_by_role("spinbutton", name="OUT").fill("2.5")
+    expect(film.get_by_text("All changes saved")).to_be_visible()
+    fail_analysis()
+
+    _open_project(film)
+    expect(film.locator(".shot-duration")).to_have_text(["2.5s"])
+    expect(film.get_by_text("Analysis needs another try")).to_be_visible()
+    expect(film.get_by_role("button", name="Retry analysis")).to_be_enabled()
+
+    film.get_by_role("button", name="Continue to edit").click()
+    film.get_by_role("spinbutton", name="OUT").fill("2")
+    expect(film.get_by_text("All changes saved")).to_be_visible()
+    _open_edit(film)
+    _expect_end(film, "2")
+    _export(film)
+
+
+def test_a_saved_film_can_be_changed_during_an_analysis(
+    page: Page,
+    ollama: FakeOllama,
+    fail_analysis: Callable[[], Path],
+    make_footage: Callable[..., Path],
+    open_edit: Callable[..., None],
+) -> None:
+    open_edit(make_footage("footage.mp4", ["red", "blue"], seconds=3))
+    trim_out = page.get_by_role("spinbutton", name="OUT")
+    trim_out.fill("2.5")
+    expect(page.get_by_text("All changes saved")).to_be_visible()
+    project = fail_analysis()
+    ollama.delay_seconds = 2  # Leave time to change the film during the analysis.
+    _open_project(page)
+    page.get_by_role("button", name="Retry analysis").click()
+    expect(page.get_by_text("ANALYSIS IN PROGRESS")).to_be_visible()
+
+    _open_project(page)
+    expect(page.get_by_text("ANALYSIS IN PROGRESS")).to_be_visible()
+    expect(page.locator(".shot-duration")).to_have_text(["2.5s", "3.0s"])
+    page.get_by_role("button", name="Continue to edit").click()
+    page.get_by_role("button", name=re.compile(r"^2\. ")).click()
+    trim_out.fill("5.5")
+    expect(page.get_by_text("All changes saved")).to_be_visible()
+    # A change that can't be saved is kept too.
+    page.route(
+        "**/api/projects/*/edit",
+        lambda route: route.abort() if route.request.method == "PUT" else route.fallback(),
+    )
+    trim_out.fill("5")
+    expect(page.get_by_role("button", name="Try again")).to_be_visible()
+    assert json.loads((project / "project.json").read_text())["analysis_status"] == "running"
+
+    expect(page.get_by_text("Analysis complete")).to_be_visible(timeout=60_000)
+    _expect_end(page, "5")  # The same Clip is still selected.
+    # The new descriptions make the page save again. Let that fail before trying by hand.
+    expect(page.get_by_role("button", name="Try again")).to_be_visible()
+    page.unroute("**/api/projects/*/edit")
+    page.get_by_role("button", name="Try again").click()
+    expect(page.get_by_text("All changes saved")).to_be_visible()
+    _open_project(page)
+    expect(page.locator(".shot-duration")).to_have_text(["2.5s", "2.0s"])
+
+
+def test_a_film_can_be_exported_during_an_analysis_that_then_fails(
+    film: Page, ollama: FakeOllama, fail_analysis: Callable[[], Path]
+) -> None:
+    film.get_by_role("spinbutton", name="OUT").fill("2.5")
+    expect(film.get_by_text("All changes saved")).to_be_visible()
+    project = fail_analysis() / "project.json"
+    ollama.delay_seconds = 60  # The analysis waits until Ollama stops.
+    _open_project(film)
+    film.get_by_role("button", name="Retry analysis").click()
+    expect(film.get_by_text("ANALYSIS IN PROGRESS")).to_be_visible()
+    film.get_by_role("button", name="Continue to edit").click()
+    _export(film)
+    assert json.loads(project.read_text())["analysis_status"] == "running"
+
+    ollama.stop()
+
+    film.get_by_role("button", name="Storyboard Review the story").click()
+    expect(film.get_by_text("Analysis needs another try")).to_be_visible(timeout=60_000)
+    expect(film.get_by_role("button", name="Retry analysis")).to_be_enabled()
+    expect(film.locator(".shot-duration")).to_have_text(["2.5s"])
+
+
+def test_a_failed_analysis_without_a_saved_film_only_offers_a_retry(
+    film: Page, fail_analysis: Callable[[], Path]
+) -> None:
+    fail_analysis()
+
+    _open_project(film)
+
+    expect(film.get_by_text("Analysis needs another try")).to_be_visible()
+    expect(film.get_by_text("0 of 0 clips")).to_be_visible()
+    expect(film.get_by_role("button", name="Continue to edit")).to_be_disabled()
+    expect(film.get_by_role("button", name="Edit Polish your film")).to_be_disabled()
+    expect(film.get_by_role("button", name="Retry analysis")).to_be_enabled()
 
 
 def test_a_film_from_a_newer_editor_is_not_opened(film: Page, tmp_path: Path) -> None:

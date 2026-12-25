@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import socket
@@ -174,3 +175,16 @@ def open_edit(page: Page) -> Callable[..., None]:
         page.get_by_role("button", name="Continue to edit").click()
 
     return open_edit
+
+
+@pytest.fixture
+def fail_analysis(tmp_path: Path) -> Callable[[], Path]:
+    """Leave the only project as a server that stopped during a retry does. Return its folder."""
+
+    def fail_analysis() -> Path:
+        (project,) = (tmp_path / "projects").glob("*/project.json")
+        details = json.loads(project.read_text())
+        project.write_text(json.dumps({**details, "analysis_status": "failed"}))
+        return project.parent
+
+    return fail_analysis
