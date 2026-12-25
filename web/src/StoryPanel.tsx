@@ -23,18 +23,23 @@ const request = async (url: string, options?: RequestInit): Promise<Stories> => 
 };
 
 /** The stories the AI has written for a project, and the one the person accepted. */
-export function useStories(projectId: string | null, analyzed: boolean, /** Changes each time the film is loaded again. */ film: unknown, onError: (message: string) => void) {
+export function useStories(projectId: string | null, /** Whether the page shows a film. */ open: boolean, analyzed: boolean, /** Changes each time the film is loaded again. */ film: unknown, onError: (message: string) => void) {
   const [stories, setStories] = useState<Stories | null>(null);
   const url = "/api/projects/" + projectId + "/stories";
   const running = stories?.status === "running";
 
+  useEffect(() => setStories(null), [projectId, open, film]);
+
   useEffect(() => {
-    setStories(null);
-    if (!projectId || !analyzed) return;
+    if (!projectId || !open) return;
     let current = true;
-    request(url).then(loaded => current && setStories(loaded), error => current && onError(error.message));
+    // A finished analysis can change which drafts still fit. Keep the accepted words, which may be being changed.
+    request(url).then(
+      loaded => current && setStories(previous => previous ? { ...loaded, accepted: previous.accepted } : loaded),
+      error => current && onError(error.message),
+    );
     return () => { current = false; };
-  }, [projectId, analyzed, film]);
+  }, [projectId, open, film, analyzed]);
 
   useEffect(() => {
     if (!running) return;
@@ -63,7 +68,8 @@ type Props = {
   stories: Stories;
   story: AcceptedStory | null;
   pictureOf: (sceneId: string) => string;
-  onWrite: () => void;
+  /** Missing when the last analysis has not finished, because writing needs it. */
+  onWrite?: () => void;
   onUse: (draft: StoryDraft) => void;
   onEdit: (story: AcceptedStory) => void;
   onSave: (story: AcceptedStory) => void;
@@ -88,9 +94,9 @@ export function StoryPanel({ stories, story, pictureOf, onWrite, onUse, onEdit, 
       <div><h2>{progress && progress.scene < progress.total ? "Looking for what's special in your clips" : progress ? "Writing three stories" : "Getting ready"}</h2>
         <p>{progress ? "Clip " + progress.scene + " of " + progress.total + ". " : ""}This can take a few minutes. You can keep working.</p></div>
     </div>}
-    {status === "failed" && <div className="story-failed"><p>{error}</p><button className="secondary-button" onClick={onWrite}><RefreshCw size={14}/> Try again</button></div>}
-    {status === "none" && !story && <div className="story-start"><div><h2>What story do your clips tell?</h2><p>The AI watches your clips again and writes three stories: a thoughtful one, a tender one and a funny one.</p></div>
-      <button className="primary-button" onClick={onWrite}><Sparkles size={15}/> Find a story</button></div>}
+    {status === "failed" && <div className="story-failed"><p>{error}</p><button className="secondary-button" disabled={!onWrite} onClick={onWrite}><RefreshCw size={14}/> Try again</button></div>}
+    {status === "none" && !story && <div className="story-start"><div><h2>What story do your clips tell?</h2><p>{onWrite ? "The AI watches your clips again and writes three stories: a thoughtful one, a tender one and a funny one." : "The AI can write stories once your footage has been analyzed."}</p></div>
+      <button className="primary-button" disabled={!onWrite} onClick={onWrite}><Sparkles size={15}/> Find a story</button></div>}
 
     {draft && <div className="story-draft">
       <span className="analysis-kicker">{(voices[draft.voice] ?? draft.voice).toUpperCase()} · STORY {shown % drafts.length + 1} OF {drafts.length}</span>
@@ -102,7 +108,7 @@ export function StoryPanel({ stories, story, pictureOf, onWrite, onUse, onEdit, 
       <div className="story-actions">
         <button className="primary-button" onClick={() => { onUse(draft); setBrowsing(false); }}>Use this story</button>
         {drafts.length > 1 && <button className="secondary-button" onClick={another}>Try another story</button>}
-        <button className="secondary-button" onClick={onWrite}><RefreshCw size={14}/> Write new ones</button>
+        <button className="secondary-button" disabled={!onWrite} onClick={onWrite}><RefreshCw size={14}/> Write new ones</button>
         <button className="story-quiet" onClick={() => setBrowsing(false)}>{story ? "Keep my story" : "Not now"}</button>
       </div>
       <small>Using a story puts your clips in its order, and shortens long ones if the film would run over. The words stay here for now and don't appear in the film.</small>
@@ -115,7 +121,7 @@ export function StoryPanel({ stories, story, pictureOf, onWrite, onUse, onEdit, 
     </div>}
     {!draft && status !== "running" && (story || drafts.length > 0) && <div className="story-actions">
       {drafts.length > 0 ? <button className="secondary-button" onClick={story ? another : () => setBrowsing(true)}>{story ? "Try another story" : "See the stories"}</button>
-        : <button className="secondary-button" onClick={onWrite}><Sparkles size={14}/> Write new stories</button>}
+        : <button className="secondary-button" disabled={!onWrite} onClick={onWrite}><Sparkles size={14}/> Write new stories</button>}
       {onUndo && <button className="secondary-button" onClick={onUndo}><Undo2 size={14}/> Go back to my order</button>}
     </div>}
   </section>;

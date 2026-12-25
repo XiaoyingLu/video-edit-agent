@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from pathlib import Path
 
 from playwright.sync_api import Page, expect
 
@@ -100,3 +102,41 @@ def test_a_story_keeps_to_the_length_asked_for(
         ).click()
         page.get_by_role("button", name="Use this story").click()
         assert _lengths(page) == ["5.0s", "27.5s", "27.5s"]
+
+
+def test_a_story_stays_during_an_analysis(
+    page: Page, ollama: FakeOllama, make_footage, fail_analysis: Callable[[], Path]
+) -> None:
+    footage = [make_footage(f"{seconds}.mp4", ["red"], seconds) for seconds in (2, 3, 4)]
+    page.locator("input[type=file]").set_input_files(footage)
+    page.get_by_role("button", name="Create project").click()
+    expect(page.get_by_role("article")).to_have_count(3, timeout=ANALYSIS_TIMEOUT_MS)
+    first_order = _lengths(page)
+    beats = [{"clips": [n], "line": f"Line {n}.", "name": f"Part {n}"} for n in (3, 2, 1)]
+    ollama.answer = json.dumps({"idea": "Naps.", "beats": beats, "title": "Nap", "moment": "Hm."})
+    page.get_by_role("button", name="Find a story").click()
+    page.get_by_role("button", name="Use this story").click(timeout=30_000)
+    expect(page.get_by_text("All changes saved")).to_be_visible()
+
+    fail_analysis()
+    ollama.answer = None
+    ollama.delay_seconds = 1
+    page.reload()
+    page.get_by_role("button", name="All projects").click()
+    page.locator("button", has_text="A weekend in the mountains").last.click()
+    line = page.get_by_role("textbox", name="Part line").first
+    expect(line).to_have_value("Line 3.")
+    page.get_by_role("button", name="Try another story").click()
+    # Writing needs a finished analysis, but a story that is already written can be used.
+    expect(page.get_by_role("button", name="Write new ones")).to_be_disabled()
+    page.get_by_role("button", name="Use this story").click()
+    page.get_by_role("button", name="Retry analysis").click()
+    expect(page.get_by_text("ANALYSIS IN PROGRESS")).to_be_visible()
+    line.fill("My own words")
+
+    expect(page.get_by_text("Analysis complete")).to_be_visible(timeout=60_000)
+    page.wait_for_timeout(1000)  # The stories are loaded again.
+    expect(line).to_have_value("My own words")
+    expect(line).to_be_focused()
+    assert _lengths(page) == first_order[::-1]
+    expect(page.get_by_role("button", name="Go back to my order")).to_be_visible()

@@ -8,6 +8,8 @@ semantic-versioning history.
 
 ## Unreleased
 
+- A saved film opens and can be edited and exported when its last analysis failed, or
+  while one is running. Changes made during an analysis are kept when it finishes.
 - A saved film stays exactly as it was when its footage is analyzed again and its
   Scenes move. Clips that cross a Scene boundary can be saved, exported and trimmed
   up to the edges of the Scenes they touch, and a new draft never replaces a saved
