@@ -70,3 +70,33 @@ def test_a_stopped_ollama_is_explained_and_can_be_tried_again(
     page.get_by_role("button", name="Find a story").click()
     expect(page.get_by_text("ollama pull granite4.2:3b")).to_be_visible(timeout=30_000)
     expect(page.get_by_role("button", name="Try again")).to_be_visible()
+
+
+def test_a_story_keeps_to_the_length_asked_for(
+    page: Page, ollama: FakeOllama, make_footage
+) -> None:
+    # The story uses three Scenes, 73 seconds in all, for a film of 30 to 60 seconds.
+    footage = [make_footage(f"{seconds}.mp4", ["red"], seconds) for seconds in (5, 28, 40)]
+    page.locator("input[type=file]").set_input_files(footage)
+    page.get_by_role("combobox").filter(has_text="2–3 minutes").select_option("2–3 minutes")
+    page.get_by_role("button", name="Create project").click()
+    expect(page.get_by_role("article")).to_have_count(3, timeout=ANALYSIS_TIMEOUT_MS)
+    assert _lengths(page) == ["28.0s", "40.0s", "5.0s"]  # In the order of the file names.
+
+    beats = [{"clips": [n], "line": f"Line {n}.", "name": f"Part {n}"} for n in (3, 2, 1)]
+    ollama.answer = json.dumps({"idea": "Naps.", "beats": beats, "title": "Nap", "moment": "Hm."})
+    page.get_by_role("button", name="Find a story").click()
+    page.get_by_role("button", name="Use this story").click(timeout=30_000)
+    assert _lengths(page) == ["5.0s", "40.0s", "28.0s"]
+    expect(page.get_by_text("You asked for 2–3 minutes")).to_be_visible()
+
+    # Ask for a shorter film.
+    page.get_by_role("button", name="Create Add your footage").click()
+    page.get_by_role("combobox").filter(has_text="2–3 minutes").select_option("30–60 seconds")
+    page.get_by_role("button", name="Storyboard Review the story").click()
+    for _ in range(2):  # A second story must not shorten the Clips again.
+        page.get_by_role("button", name="See the stories").or_(
+            page.get_by_role("button", name="Try another story")
+        ).click()
+        page.get_by_role("button", name="Use this story").click()
+        assert _lengths(page) == ["5.0s", "27.5s", "27.5s"]

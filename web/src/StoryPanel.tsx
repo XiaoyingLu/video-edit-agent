@@ -68,9 +68,11 @@ type Props = {
   onEdit: (story: AcceptedStory) => void;
   onSave: (story: AcceptedStory) => void;
   onUndo?: () => void;
+  /** Says so when there isn't enough footage for the length asked for. */
+  tooShort?: string;
 };
 
-export function StoryPanel({ stories, story, pictureOf, onWrite, onUse, onEdit, onSave, onUndo }: Props) {
+export function StoryPanel({ stories, story, pictureOf, onWrite, onUse, onEdit, onSave, onUndo, tooShort }: Props) {
   const { status, progress, error, drafts } = stories;
   const [shown, setShown] = useState(0);
   const [browsing, setBrowsing] = useState(!story);
@@ -103,12 +105,13 @@ export function StoryPanel({ stories, story, pictureOf, onWrite, onUse, onEdit, 
         <button className="secondary-button" onClick={onWrite}><RefreshCw size={14}/> Write new ones</button>
         <button className="story-quiet" onClick={() => setBrowsing(false)}>{story ? "Keep my story" : "Not now"}</button>
       </div>
-      <small>Using a story puts your clips in its order. The words stay here for now and don't appear in the film.</small>
+      <small>Using a story puts your clips in its order, and shortens long ones if the film would run over. The words stay here for now and don't appear in the film.</small>
     </div>}
 
     {!draft && status !== "running" && story && <div className="story-accepted">
       <input aria-label="Story title" className="story-title" maxLength={120} value={story.title} onChange={event => onEdit({ ...story, title: event.target.value })} onBlur={() => onSave(story)}/>
       <textarea aria-label="Story idea" rows={2} maxLength={500} value={story.idea} onChange={event => onEdit({ ...story, idea: event.target.value })} onBlur={() => onSave(story)}/>
+      {tooShort && <p>{tooShort}</p>}
     </div>}
     {!draft && status !== "running" && (story || drafts.length > 0) && <div className="story-actions">
       {drafts.length > 0 ? <button className="secondary-button" onClick={story ? another : () => setBrowsing(true)}>{story ? "Try another story" : "See the stories"}</button>

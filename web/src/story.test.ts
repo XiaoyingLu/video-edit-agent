@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildShots, toEditClips, type Shot } from "./edits.ts";
-import { clipsForStory, moveShot, type StoryDraft } from "./story.ts";
+import { clipsForStory, findTrims, fitClips, moveShot, targetSeconds, undoTrims, type StoryDraft } from "./story.ts";
 
 const scenes = [0, 1, 2, 3].map(index => ({ scene_id: "s" + index, source_video_path: "source/a.mp4", start_seconds: index * 20, end_seconds: index * 20 + 20 }));
 const clip = (id: number, scene: number, included = true) => ({ clip_id: String(id), scene_id: "s" + scene, source_video_path: "source/a.mp4", start_seconds: scene * 20, end_seconds: scene * 20 + 5, included, transition: "Cut" });
@@ -44,4 +44,42 @@ test("moving a clip swaps it inside a part, and joins the next part at the edge"
   const joined = moveShot(shots, 4, -1);
   assert.deepEqual([joined[3].beat, joined[3].selected], [1, true]);
   assert.equal(moveShot(shots, 1, -1), shots);
+});
+
+test("the target length is read from the project's label", () => {
+  assert.deepEqual(targetSeconds("60–90 seconds"), { min: 60, max: 90 });
+  assert.deepEqual(targetSeconds("2–3 minutes"), { min: 120, max: 180 });
+  assert.deepEqual(targetSeconds("30 seconds"), { min: 30, max: 30 });
+  assert.deepEqual(targetSeconds("5+ minutes"), { min: 300, max: Infinity });
+  assert.equal(targetSeconds("As long as it needs"), null);
+});
+
+const timed = (...seconds: number[]) => seconds.map((length, index) => ({ clip_id: String(index), start_seconds: 10, end_seconds: 10 + length, included: true }));
+const lengths = (clips: any[]) => clips.map(item => Math.round((item.end_seconds - item.start_seconds) * 1000) / 1000);
+
+test("a story that is too long has its longest clips shortened, around their middle", () => {
+  const result = fitClips(timed(30, 4, 20), 24);
+  assert.deepEqual(lengths(result), [10, 4, 10]);
+  assert.deepEqual([result[0].start_seconds, result[0].end_seconds], [20, 30]);
+});
+
+test("a story that fits is left alone, and switched-off clips don't count", () => {
+  const clips = timed(5, 5);
+  assert.deepEqual(fitClips(clips, 10), clips);
+  const withOff = [...clips, { ...timed(60)[0], included: false }];
+  assert.deepEqual(fitClips(withOff, 10), withOff);
+});
+
+test("clips are never cut shorter than a second and a half", () => {
+  assert.deepEqual(lengths(fitClips(timed(9, 9, 1), 2)), [1.5, 1.5, 1]);
+});
+
+test("another story starts from the clips as they were before the last one shortened them", () => {
+  const clips = timed(30, 4, 20);
+  const fitted = fitClips(clips, 24);
+  const trims = findTrims(clips, fitted);
+  assert.deepEqual(undoTrims(fitted, trims), clips);
+  // A clip the person has trimmed since keeps their trim.
+  const edited = fitted.map((item, index) => index === 0 ? { ...item, end_seconds: 25 } : item);
+  assert.deepEqual(lengths(undoTrims(edited, trims)), [5, 4, 20]);
 });

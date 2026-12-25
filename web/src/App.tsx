@@ -8,7 +8,7 @@ import {
 import { buildShots, filmSeconds, isFirstInFilm, splitShot, toEditClips, transitions, type Shot } from "./edits";
 import { hasLength, planFilm } from "./film";
 import { FilmPreview, type FilmPreviewHandle } from "./FilmPreview";
-import { clipsForStory, moveShot, type AcceptedStory, type StoryDraft } from "./story";
+import { clipsForStory, findTrims, fitClips, moveShot, targetSeconds, undoTrims, type Trims, type AcceptedStory, type StoryDraft } from "./story";
 import { BeatHeading, StoryPanel, useStories } from "./StoryPanel";
 
 type Stage = "Create" | "Storyboard" | "Edit" | "Export";
@@ -39,6 +39,7 @@ export default function App() {
   const [stage, setStage] = useState<Stage>("Create");
   const [shots, setShots] = useState<Shot[]>([]);
   const [scenes, setScenes] = useState<any[]>([]);
+  const storyTrims = useRef<Trims>(new Map());
   // The order before a story was used, until the project is left.
   const [beforeStory, setBeforeStory] = useState<{ shots: Shot[]; story: AcceptedStory | null } | null>(null);
   const [active, setActive] = useState(1);
@@ -114,7 +115,10 @@ export default function App() {
   const applyStory = (draft: StoryDraft) => {
     if (!projectId) return;
     setBeforeStory({ shots, story });
-    const ordered = buildShots(projectId, scenes, clipsForStory(toEditClips(shots), scenes, draft), brief, duration);
+    const clips = clipsForStory(undoTrims(toEditClips(shots), storyTrims.current), scenes, draft);
+    const fitted = fitClips(clips, targetSeconds(duration)?.max ?? Infinity);
+    storyTrims.current = findTrims(clips, fitted);
+    const ordered = buildShots(projectId, scenes, fitted, brief, duration);
     setShots(ordered);
     setActive(ordered[0]?.id ?? 0);
     acceptStory({ title: draft.title, idea: draft.idea, beats: draft.beats.map(({ name, line }) => ({ name, line })) });
@@ -135,6 +139,7 @@ export default function App() {
     const [analysis, edits] = await Promise.all([analysisResponse.json(), editsResponse.json()]);
     setScenes(analysis.scenes ?? []);
     setBeforeStory(null);
+    storyTrims.current = new Map();
     return buildShots(id, analysis.scenes ?? [], edits.clips ?? [], briefText, durationLabel);
   };
   const createProject = async () => {
@@ -452,7 +457,7 @@ export default function App() {
             {typeof analysisProgress.estimated_remaining_seconds === "number" && analysisProgress.estimated_remaining_seconds > 0 && <p className="analysis-eta">Estimated time remaining: about {Math.max(1, Math.ceil(analysisProgress.estimated_remaining_seconds / 60))} min</p>}
             <p className="analysis-reassurance">You can leave this page open. Progress is saved as each frame is analyzed, so completed work can be reused if analysis is interrupted.</p>
           </section>}
-          {shots.length > 0 && stories && <StoryPanel key={projectId} stories={stories} story={story} pictureOf={scenePicture} onWrite={writeStories} onUse={applyStory} onEdit={editStory} onSave={acceptStory} onUndo={beforeStory ? undoStory : undefined}/>}
+          {shots.length > 0 && stories && <StoryPanel key={projectId} stories={stories} story={story} pictureOf={scenePicture} onWrite={writeStories} onUse={applyStory} onEdit={editStory} onSave={acceptStory} onUndo={beforeStory ? undoStory : undefined} tooShort={total < (targetSeconds(duration)?.min ?? 0) ? "This makes a film of about " + total + " seconds. You asked for " + duration + "." : undefined}/>}
           {shots.length === 0 ? <section className="empty-story panel">
             <div className="upload-icon"><Film size={21}/></div>
             <h2>{analysisStatus === "running" || analysisStatus === "queued" ? "Finding the scenes in your footage" : analysisStatus === "failed" ? "Analysis needs another try" : hasMedia ? "Your footage is ready to analyze" : "Add footage to get started"}</h2>
