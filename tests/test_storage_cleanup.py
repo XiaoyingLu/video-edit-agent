@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from video_edit_agent.storage_cleanup import cleanup_generated_storage
+from video_edit_agent.storage_cleanup import cleanup_generated_storage, remove_unused_frames
 
 
 def _write(path: Path, content: bytes = b"frame", *, age_days: float = 0) -> Path:
@@ -87,3 +87,12 @@ def test_cleanup_rejects_invalid_limits(tmp_path: Path, kwargs: dict, message: s
 def test_cleanup_rejects_missing_project(tmp_path: Path) -> None:
     with pytest.raises(NotADirectoryError):
         cleanup_generated_storage(tmp_path / "missing")
+
+
+def test_no_pictures_are_removed_when_the_analysis_cannot_be_read(tmp_path: Path) -> None:
+    picture = _write(tmp_path / ".video-agent/frames/a/frame-01.jpg")
+    _write(tmp_path / ".video-agent/understanding.json", b"{")
+
+    remove_unused_frames(tmp_path)
+
+    assert picture.exists()

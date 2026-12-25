@@ -44,7 +44,7 @@ def test_start_project_analysis_requires_uploaded_media(tmp_path: Path, monkeypa
 def test_background_analysis_persists_result_and_status(tmp_path: Path, monkeypatch) -> None:
     project = _create_project(tmp_path, monkeypatch)
 
-    def fake_understand_folder(folder, *, provider, progress_callback):
+    def fake_understand_folder(folder, *, provider, extend, progress_callback):
         assert folder == tmp_path / project["id"]
         assert provider == "ollama"
         progress_callback("scene_detection_completed", {"scene_count": 1})
@@ -400,7 +400,7 @@ def test_analysis_keeps_project_changes_made_while_running(tmp_path: Path, monke
     project = _create_project(tmp_path, monkeypatch)
     path = tmp_path / project["id"]
 
-    def fake_understand_folder(_folder, *, provider, progress_callback):
+    def fake_understand_folder(_folder, *, provider, extend, progress_callback):
         web_api._update_project(path, lambda saved: saved.update(name="Renamed"))
         progress_callback("scene_completed", {})
         return SimpleNamespace(video_count=1, scene_count=0, model_dump=lambda mode: {})

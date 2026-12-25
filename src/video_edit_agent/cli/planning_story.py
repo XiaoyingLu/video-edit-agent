@@ -4,6 +4,7 @@
 from . import common
 import webbrowser
 from ..atomic_io import write_json_atomic
+from ..storage_cleanup import remove_unused_frames
 from ..editing.planning_schemas import VideoProjectPlan
 from ..editing.revision_preview import render_timeline_revision_preview
 from ..rendering.title_overlays import load_title_overlays
@@ -152,6 +153,7 @@ def _create_storyboard_video_draft(
             "samples_per_scene": samples_per_scene,
         },
     )
+    remove_unused_frames(folder)
     project_plan, plan_path = create_video_project_plan(folder, prompt)
     suggestions = suggest_storyboard_footage(
         folder,
