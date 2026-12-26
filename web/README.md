@@ -47,6 +47,6 @@ npm test
 npm run build
 ```
 
-The live preview's timing and framing are tested against `tests/fixtures/web_preview.json`, and so is the export (`tests/test_web_preview.py`). Change both sides together.
+The live preview's timing, framing and Transitions are tested against `tests/fixtures/web_preview.json`, and so is the export (`tests/test_web_preview.py`). Change both sides together.
 
 CI runs both on every pull request. It also makes a tiny film with the whole editor in a real browser; see [the browser test](../browser_tests/README.md).

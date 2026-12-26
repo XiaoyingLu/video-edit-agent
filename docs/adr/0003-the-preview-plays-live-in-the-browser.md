@@ -16,6 +16,8 @@ Safari froze badly with the first prototype, so this was looked at again in Dece
 
 - Transitions, titles and captions are drawn twice, once by the browser and once by the export. A change to one needs the same change to the other, and the two need checking against each other.
 - Clip order and trims, length, framing, words, line breaks, text position and the Transition used must match the export. Sharpness, a frame or two of timing, and exact music levels may differ.
+- During a Transition both video players are on screen. If the next Clip is late, the one before it plays on to its end, and the Transition starts from there.
+- In the darkest part of a Fade through black, the export is slightly darker than the preview, because FFmpeg fades to a deeper black.
 - The preview uses the export's fonts.
 - For iPhone HDR footage, the export is fixed to look like the preview.
 - Playback depends on what each browser can play. In Safari 26.2 on an M3 Mac, the simpler player showed small copies without freezing in two of three plays. The third was interrupted, probably by a hidden tab. Original files had 4 to 9 short freezes in a 32-second film, none longer than 0.35 seconds. The Mac was busy with other work during these tests.

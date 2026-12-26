@@ -276,7 +276,8 @@ def test_shot_renderer_uses_concat_for_hard_cuts(tmp_path):
         720,
     )
     graph = command[command.index("-filter_complex") + 1]
-    assert "[v0][a0][v1][a1]concat=n=2:v=1:a=1" in graph
+    assert "[v0][v1]concat=n=2:v=1:a=0" in graph
+    assert "[a0][a1]concat=n=2:v=0:a=1" in graph
     assert "anullsrc=r=48000:cl=stereo" in graph
 
 

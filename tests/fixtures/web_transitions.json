@@ -7,5 +7,7 @@
   {"name": "a short outgoing clip shortens the transition", "clips": [[1, "Cut"], [5, "Wipe"]], "overlaps": [0, 0.25], "starts": [0, 0.75], "film_seconds": 5.75},
   {"name": "0.4 second clips can still have a transition", "clips": [[0.4, "Cut"], [0.4, "Slide"]], "overlaps": [0, 0.1], "starts": [0, 0.3], "film_seconds": 0.7},
   {"name": "a clip under 0.4 seconds forces cuts on both sides", "clips": [[5, "Cut"], [0.39, "Wipe"], [5, "Wipe"]], "overlaps": [0, 0, 0], "starts": [0, 5, 5.39], "film_seconds": 10.39},
-  {"name": "overlaps round down to the millisecond", "clips": [[1.2345, "Cut"], [5, "Slide"]], "overlaps": [0, 0.308], "starts": [0, 0.9265], "film_seconds": 5.9265}
+  {"name": "overlaps round down to the millisecond", "clips": [[1.2345, "Cut"], [5, "Slide"]], "overlaps": [0, 0.308], "starts": [0, 0.9265], "film_seconds": 5.9265},
+  {"name": "many short clips joined with cuts", "clips": [[0.55, "Cut"], [0.55, "Cut"], [0.55, "Cut"], [0.55, "Cut"], [0.55, "Cut"], [0.55, "Cut"], [0.55, "Cut"], [0.55, "Cut"], [0.55, "Cut"], [0.55, "Cut"], [0.55, "Cut"], [0.55, "Cut"], [0.55, "Cut"], [0.55, "Cut"]], "overlaps": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "starts": [0, 0.55, 1.1, 1.65, 2.2, 2.75, 3.3, 3.85, 4.4, 4.95, 5.5, 6.05, 6.6, 7.15], "film_seconds": 7.7},
+  {"name": "many short clips joined with cuts and transitions", "clips": [[1.02, "Cut"], [0.55, "Cut"], [0.71, "Wipe"], [1.02, "Cut"], [0.55, "Cut"], [0.71, "Wipe"], [1.02, "Cut"], [0.55, "Cut"], [0.71, "Wipe"], [1.02, "Cut"], [0.55, "Cut"], [0.71, "Wipe"], [1.02, "Cut"], [0.55, "Cut"]], "overlaps": [0, 0, 0.137, 0, 0, 0.137, 0, 0, 0.137, 0, 0, 0.137, 0, 0], "starts": [0, 1.02, 1.433, 2.143, 3.163, 3.576, 4.286, 5.306, 5.719, 6.429, 7.449, 7.862, 8.572, 9.592], "film_seconds": 10.142}
 ]
