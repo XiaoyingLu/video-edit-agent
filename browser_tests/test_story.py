@@ -1,4 +1,4 @@
-"""The AI's stories in Storyboard, from the first request to Clips in the story's order."""
+"""The AI's stories in the Story tool, from the first request to Clips in the story's order."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ ANALYSIS_TIMEOUT_MS = 120_000
 
 
 def _lengths(page: Page) -> list[str]:
-    return page.locator(".shot-duration").all_inner_texts()
+    return page.locator(".strip-clip small").all_inner_texts()
 
 
 def test_use_a_story_change_its_words_and_go_back(
@@ -23,7 +23,7 @@ def test_use_a_story_change_its_words_and_go_back(
     # Four videos of different lengths, so that each Clip can be told apart.
     footage = [make_footage(f"{seconds}.mp4", ["red"], seconds) for seconds in (2, 3, 4, 5)]
     create_project(*footage)
-    expect(page.get_by_role("article")).to_have_count(4, timeout=ANALYSIS_TIMEOUT_MS)
+    expect(page.locator(".strip-clip")).to_have_count(4, timeout=ANALYSIS_TIMEOUT_MS)
     first_order = _lengths(page)
 
     beats = [{"clips": [n], "line": f"Line {n}.", "name": f"Part {n}"} for n in (3, 1, 4)]
@@ -35,10 +35,11 @@ def test_use_a_story_change_its_words_and_go_back(
     assert _lengths(page) == first_order  # Nothing changes until a story is used.
 
     page.get_by_role("button", name="Use this story").click()
-    expect(page.get_by_text("Not in this story")).to_be_visible()
-    story_order = [first_order[index] for index in (2, 0, 3, 1)]
+    left_out = page.get_by_role("list", name="Left out").get_by_role("listitem")
+    expect(left_out).to_have_count(1)
+    expect(left_out).to_contain_text(first_order[1].replace("s", " sec"))
+    story_order = [first_order[index] for index in (2, 0, 3)]
     assert _lengths(page) == story_order
-    expect(page.locator(".shot-card.dimmed")).to_have_count(1)
 
     # The person's own words are kept with the project.
     line = page.get_by_role("textbox", name="Part line").first
@@ -65,7 +66,7 @@ def test_a_stopped_ollama_is_explained_and_can_be_tried_again(
     page: Page, ollama: FakeOllama, make_footage, create_project
 ) -> None:
     create_project(make_footage("a.mp4", ["red"], 2))
-    expect(page.get_by_role("article")).to_have_count(1, timeout=ANALYSIS_TIMEOUT_MS)
+    expect(page.locator(".strip-clip")).to_have_count(1, timeout=ANALYSIS_TIMEOUT_MS)
     ollama.missing_models.add("granite4.2:3b")
     page.get_by_role("button", name="Find a story").click()
     expect(page.get_by_text("ollama pull granite4.2:3b")).to_be_visible(timeout=30_000)
@@ -79,7 +80,7 @@ def test_a_story_keeps_to_the_length_asked_for(
     footage = [make_footage(f"{seconds}.mp4", ["red"], seconds) for seconds in (5, 28, 40)]
     page.get_by_role("combobox").filter(has_text="2–3 minutes").select_option("2–3 minutes")
     create_project(*footage)
-    expect(page.get_by_role("article")).to_have_count(3, timeout=ANALYSIS_TIMEOUT_MS)
+    expect(page.locator(".strip-clip")).to_have_count(3, timeout=ANALYSIS_TIMEOUT_MS)
     assert _lengths(page) == ["28.0s", "40.0s", "5.0s"]  # In the order of the file names.
 
     beats = [{"clips": [n], "line": f"Line {n}.", "name": f"Part {n}"} for n in (3, 2, 1)]
@@ -92,7 +93,7 @@ def test_a_story_keeps_to_the_length_asked_for(
     # Ask for a shorter film.
     page.get_by_role("button", name="Create Add your footage").click()
     page.get_by_role("combobox").filter(has_text="2–3 minutes").select_option("30–60 seconds")
-    page.get_by_role("button", name="Storyboard Review the story").click()
+    page.get_by_role("button", name="Edit Polish your film").click()
     for _ in range(2):  # A second story must not shorten the Clips again.
         page.get_by_role("button", name="See the stories").or_(
             page.get_by_role("button", name="Try another story")
@@ -106,7 +107,7 @@ def test_a_story_stays_during_an_analysis(
 ) -> None:
     footage = [make_footage(f"{seconds}.mp4", ["red"], seconds) for seconds in (2, 3, 4)]
     create_project(*footage)
-    expect(page.get_by_role("article")).to_have_count(3, timeout=ANALYSIS_TIMEOUT_MS)
+    expect(page.locator(".strip-clip")).to_have_count(3, timeout=ANALYSIS_TIMEOUT_MS)
     first_order = _lengths(page)
     beats = [{"clips": [n], "line": f"Line {n}.", "name": f"Part {n}"} for n in (3, 2, 1)]
     ollama.answer = json.dumps({"idea": "Naps.", "beats": beats, "title": "Nap", "moment": "Hm."})

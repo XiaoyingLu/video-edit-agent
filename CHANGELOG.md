@@ -8,6 +8,12 @@ semantic-versioning history.
 
 ## Unreleased
 
+- The editor has three steps: Create, Edit and Export. Storyboard is gone. A Story tool in
+  Edit shows the description and then the film as a script, with each Clip's picture,
+  description and length. The AI's stories, their words and the Clips they leave out are
+  there too.
+- A new project opens in Edit, which shows how the analysis is going, what went wrong if it
+  failed, and "Retry analysis". The first draft appears there when it finishes.
 - Edit is one workspace: a Clips tool beside a large preview, with a strip of the film's
   Clips below. The strip shows when each Clip starts in the exported film and how long the
   film is, and its arrows move the selected Clip. A trim bar shows the Clip's place in its
@@ -43,7 +49,7 @@ semantic-versioning history.
 - Titles can contain apostrophes, and subtitles work in folders whose names do.
 - Using a story keeps the film within the length you asked for, by shortening its
   longest Clips.
-- Storyboard can find a story in your Clips. The AI writes three, thoughtful,
+- The Story tool can find a story in your Clips. The AI writes three, thoughtful,
   tender and funny. Using one puts the Clips in its order under named parts whose
   words you can change, and you can go back to your own order. It uses
   `gemma4:latest` if installed, and otherwise `granite4.2:3b` for the writing. Set

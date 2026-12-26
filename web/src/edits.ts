@@ -1,4 +1,4 @@
-export type Shot = { id: number; title: string; place: string; duration: number; start: number; end: number; image: string; note: string; transition: string; selected: boolean; sceneId?: string; sourceVideoPath?: string; /** Which part of the accepted story it belongs to, from 0. */ beat?: number };
+export type Shot = { id: number; title: string; duration: number; start: number; end: number; image: string; note: string; transition: string; selected: boolean; sceneId?: string; sourceVideoPath?: string; /** Which part of the accepted story it belongs to, from 0. */ beat?: number };
 
 export const formatTime = (seconds: number) => `${Math.floor(seconds / 60).toString().padStart(2, "0")}:${Math.floor(seconds % 60).toString().padStart(2, "0")}`;
 
@@ -44,7 +44,7 @@ export const filmSeconds = (shots: Shot[]) => {
 };
 
 const timesOf = (start: number, end: number) => ({
-  start, end, duration: Math.max(0.1, end - start), place: formatTime(start) + " – " + formatTime(end),
+  start, end, duration: Math.max(0.1, end - start),
 });
 
 export const trimShot = (shot: Shot, start: number, end: number): Shot => ({ ...shot, ...timesOf(start, end) });
@@ -107,7 +107,7 @@ export const splitShot = (shots: Shot[], id: number): Shot[] => {
   });
 };
 
-/** Convert the storyboard into the Edit's Clips, in play order. */
+/** Convert the page's Clips into the Edit's, in play order. */
 export const toEditClips = (shots: Shot[]) => shots.filter(shot => shot.sceneId && shot.sourceVideoPath).map(shot => ({
   clip_id: String(shot.id),
   scene_id: shot.sceneId,
@@ -157,7 +157,7 @@ const selectScenesForBrief = (scenes: any[], briefText: string, durationLabel: s
 };
 
 /**
- * Build the storyboard from detected scenes and the Clips of the saved Edit.
+ * Build the film from detected scenes and the Clips of the saved Edit.
  * Saved clips keep their exact footage, even if analyzing it again has moved the scenes.
  * Only a project without any gets a first draft, chosen from the brief.
  */

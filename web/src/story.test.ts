@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildShots, toEditClips, type Shot } from "./edits.ts";
-import { clipsForStory, findTrims, fitClips, moveInFilm, moveShot, targetSeconds, undoTrims, type StoryDraft } from "./story.ts";
+import { clipsForStory, filmParts, findTrims, fitClips, moveInFilm, targetSeconds, undoTrims, type StoryDraft } from "./story.ts";
 
 const scenes = [0, 1, 2, 3].map(index => ({ scene_id: "s" + index, source_video_path: "source/a.mp4", start_seconds: index * 20, end_seconds: index * 20 + 20 }));
 const clip = (id: number, scene: number, included = true) => ({ clip_id: String(id), scene_id: "s" + scene, source_video_path: "source/a.mp4", start_seconds: scene * 20, end_seconds: scene * 20 + 5, included, transition: "Cut" });
@@ -36,14 +36,15 @@ test("story parts survive saving and reopening", () => {
   assert.deepEqual(reopened.map(shot => shot.beat), [0, undefined]);
 });
 
-test("moving a clip swaps it inside a part, and joins the next part at the edge", () => {
-  const shots = [[1, 0], [2, 0], [3, 1], [4, undefined]].map(([id, beat]) => ({ id, beat, selected: beat !== undefined }) as Shot);
-  const outlineOf = (list: Shot[]) => list.map(shot => [shot.id, shot.beat]);
-  assert.deepEqual(outlineOf(moveShot(shots, 1, 1)), [[2, 0], [1, 0], [3, 1], [4, undefined]]);
-  assert.deepEqual(outlineOf(moveShot(shots, 2, 1)), [[1, 0], [2, 1], [3, 1], [4, undefined]]);
-  const joined = moveShot(shots, 4, -1);
-  assert.deepEqual([joined[3].beat, joined[3].selected], [1, true]);
-  assert.equal(moveShot(shots, 1, -1), shots);
+test("the film is read in order, in the parts of its story", () => {
+  const list = (...clips: [number, number | undefined, boolean?][]) => clips.map(([id, beat, selected = true]) => ({ id, beat, selected }) as Shot);
+  const outlineOf = (shots: Shot[], beats: number) => filmParts(shots, beats).map(part => [part.beat, part.shots.map(shot => shot.id)]);
+  // Without a story there is one part.
+  assert.deepEqual(outlineOf(list([1, undefined], [2, undefined, false], [3, undefined]), 0), [[undefined, [1, 3]]]);
+  assert.deepEqual(outlineOf([], 0), []);
+  // Every part of the story is there, even if none of its clips are in the film.
+  const shots = list([1, 1], [2, 1], [3, 2, false], [4, 3], [5, undefined], [6, undefined, false]);
+  assert.deepEqual(outlineOf(shots, 5), [[0, []], [1, [1, 2]], [2, []], [3, [4]], [4, []], [undefined, [5]]]);
 });
 
 test("moving a clip in the film passes the next clip that is in it", () => {
@@ -60,6 +61,24 @@ test("moving a clip in the film passes the next clip that is in it", () => {
   const story = list([1, 0], [2, 0], [3, 0, false], [4, 1], [5, 1]);
   assert.deepEqual(outlineOf(moveInFilm(story, 2, 1)), [[1, 0], [3, 0], [4, 1], [2, 1], [5, 1]]);
   assert.deepEqual(outlineOf(moveInFilm(story, 4, -1)), [[1, 0], [4, 0], [2, 0], [3, 0], [5, 1]]);
+});
+
+test("a clip can move into a part of the story that has no clips in the film", () => {
+  const list = (...clips: [number, number | undefined, boolean?][]) => clips.map(([id, beat, selected = true]) => ({ id, beat, selected }) as Shot);
+  const outlineOf = (shots: Shot[]) => shots.map(shot => [shot.id, shot.beat]);
+  // Clip 2 is left out, so the middle part is empty. It is entered from both sides.
+  const shots = list([1, 0], [2, 1, false], [3, 2]);
+  assert.deepEqual(outlineOf(moveInFilm(shots, 1, 1, 3)), [[1, 1], [2, 1], [3, 2]]);
+  assert.deepEqual(outlineOf(moveInFilm(shots, 3, -1, 3)), [[1, 0], [2, 1], [3, 1]]);
+  // At the film's edges too. A move that empties a part can be taken back.
+  const passed = moveInFilm(list([1, 0], [2, 1]), 1, 1, 2);
+  assert.deepEqual(outlineOf(passed), [[2, 1], [1, 1]]);
+  const back = moveInFilm(moveInFilm(passed, 1, -1, 2), 1, -1, 2);
+  assert.deepEqual(outlineOf(back), [[1, 0], [2, 1]]);
+  assert.equal(moveInFilm(back, 1, -1, 2), back);
+  assert.deepEqual(outlineOf(moveInFilm(list([1, 0], [2, 0]), 2, 1, 2)), [[1, 0], [2, 1]]);
+  // A clip outside every part goes back into the nearest one.
+  assert.deepEqual(outlineOf(moveInFilm(list([1, 0], [2, undefined]), 2, -1, 2)), [[1, 0], [2, 1]]);
 });
 
 test("the target length is read from the project's label", () => {

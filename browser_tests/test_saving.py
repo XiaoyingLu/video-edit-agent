@@ -21,7 +21,7 @@ def _open_project(page: Page) -> None:
 
 def _open_edit(page: Page) -> None:
     _open_project(page)
-    page.get_by_role("button", name="Continue to edit").click()
+    page.get_by_role("button", name="Clips", exact=True).click()
 
 
 def _expect_end(page: Page, seconds: str) -> None:
@@ -193,11 +193,11 @@ def test_the_film_stays_the_same_when_its_scenes_move(
     ]
     analysis.write_text(json.dumps(found))
     _open_project(page)
-    expect(page.locator(".shot-duration")).to_have_text(["3.0s", "2.5s"])
-    expect(page.locator(".shot-info > b")).to_have_text(["Early", "Late"])
+    expect(page.locator(".strip-clip small")).to_have_text(["3.0s", "2.5s"])
+    expect(page.locator(".strip-clip span")).to_have_text(["1. Early", "2. Late"])
 
     # The second Clip, from 3 to 5.5, now touches both Scenes, so it can reach their outer edges.
-    page.get_by_role("button", name="Continue to edit").click()
+    page.get_by_role("button", name="Clips", exact=True).click()
     second_clip.click()
     trim_in.fill("1")
     expect(page.get_by_role("button", expanded=True)).to_contain_text("Early")
@@ -207,15 +207,13 @@ def test_the_film_stays_the_same_when_its_scenes_move(
     expect(page.get_by_text("All changes saved")).to_be_visible()
 
     # Trying a failed analysis again finds the first Scenes, and keeps the film too.
-    page.get_by_role("button", name="Storyboard Review the story").click()
-    expect(page.get_by_role("button", name="Continue to edit")).to_be_enabled()
     expect(page.get_by_role("button", name="Analyze again")).to_have_count(0)
     fail_analysis()
     saved = (project.parent / "edit.json").read_bytes()
     _open_project(page)
     page.get_by_role("button", name="Retry analysis").click()
     expect(page.get_by_text("Analysis complete")).to_be_visible(timeout=60_000)
-    expect(page.locator(".shot-duration")).to_have_text(["3.0s", "5.0s"])
+    expect(page.locator(".strip-clip small")).to_have_text(["3.0s", "5.0s"])
     assert len(json.loads(analysis.read_text())["scenes"]) == 2
     assert json.loads(analysis.read_text())["scenes"][0]["end_seconds"] == pytest.approx(3, abs=0.1)
     page.wait_for_timeout(1500)
@@ -230,11 +228,11 @@ def test_a_saved_film_opens_after_a_failed_analysis(
     fail_analysis()
 
     _open_project(film)
-    expect(film.locator(".shot-duration")).to_have_text(["2.5s"])
+    expect(film.locator(".strip-clip small")).to_have_text(["2.5s"])
     expect(film.get_by_text("Analysis needs another try")).to_be_visible()
     expect(film.get_by_role("button", name="Retry analysis")).to_be_enabled()
 
-    film.get_by_role("button", name="Continue to edit").click()
+    film.get_by_role("button", name="Clips", exact=True).click()
     film.get_by_role("spinbutton", name="OUT").fill("2")
     expect(film.get_by_text("All changes saved")).to_be_visible()
     _open_edit(film)
@@ -261,8 +259,8 @@ def test_a_saved_film_can_be_changed_during_an_analysis(
 
     _open_project(page)
     expect(page.get_by_text("ANALYSIS IN PROGRESS")).to_be_visible()
-    expect(page.locator(".shot-duration")).to_have_text(["2.5s", "3.0s"])
-    page.get_by_role("button", name="Continue to edit").click()
+    expect(page.locator(".strip-clip small")).to_have_text(["2.5s", "3.0s"])
+    page.get_by_role("button", name="Clips", exact=True).click()
     page.get_by_role("button", name=re.compile(r"^2\. ")).click()
     trim_out.fill("5.5")
     expect(page.get_by_text("All changes saved")).to_be_visible()
@@ -283,7 +281,7 @@ def test_a_saved_film_can_be_changed_during_an_analysis(
     page.get_by_role("button", name="Try again").click()
     expect(page.get_by_text("All changes saved")).to_be_visible()
     _open_project(page)
-    expect(page.locator(".shot-duration")).to_have_text(["2.5s", "2.0s"])
+    expect(page.locator(".strip-clip small")).to_have_text(["2.5s", "2.0s"])
 
 
 def test_a_film_can_be_exported_during_an_analysis_that_then_fails(
@@ -296,16 +294,16 @@ def test_a_film_can_be_exported_during_an_analysis_that_then_fails(
     _open_project(film)
     film.get_by_role("button", name="Retry analysis").click()
     expect(film.get_by_text("ANALYSIS IN PROGRESS")).to_be_visible()
-    film.get_by_role("button", name="Continue to edit").click()
+    film.get_by_role("button", name="Clips", exact=True).click()
     _export(film)
     assert json.loads(project.read_text())["analysis_status"] == "running"
 
     ollama.stop()
 
-    film.get_by_role("button", name="Storyboard Review the story").click()
+    film.get_by_role("button", name="Edit Polish your film").click()
     expect(film.get_by_text("Analysis needs another try")).to_be_visible(timeout=60_000)
     expect(film.get_by_role("button", name="Retry analysis")).to_be_enabled()
-    expect(film.locator(".shot-duration")).to_have_text(["2.5s"])
+    expect(film.locator(".strip-clip small")).to_have_text(["2.5s"])
 
 
 def test_a_failed_analysis_without_a_saved_film_only_offers_a_retry(
@@ -316,9 +314,7 @@ def test_a_failed_analysis_without_a_saved_film_only_offers_a_retry(
     _open_project(film)
 
     expect(film.get_by_text("Analysis needs another try")).to_be_visible()
-    expect(film.get_by_text("0 of 0 clips")).to_be_visible()
-    expect(film.get_by_role("button", name="Continue to edit")).to_be_disabled()
-    expect(film.get_by_role("button", name="Edit Polish your film")).to_be_disabled()
+    expect(film.get_by_role("navigation", name="Tools")).to_have_count(0)
     expect(film.get_by_role("button", name="Retry analysis")).to_be_enabled()
 
 

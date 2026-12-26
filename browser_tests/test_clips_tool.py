@@ -51,7 +51,9 @@ def _expect_trim(page: Page, start: str, end: str) -> None:
 
 def test_selecting_a_clip_opens_it_and_shows_it(film: Page) -> None:
     # Only tools that work are in the rail.
-    expect(film.get_by_role("navigation", name="Tools").get_by_role("button")).to_have_text("Clips")
+    expect(film.get_by_role("navigation", name="Tools").get_by_role("button")).to_have_text(
+        ["Story", "Clips"]
+    )
     position = film.get_by_role("slider", name="Position in the film")
 
     _select(film, 3)
@@ -141,7 +143,7 @@ def test_a_clip_left_out_comes_back_as_it_was(film: Page) -> None:
     film.goto("/")
     film.get_by_role("button", name="All projects").click()
     film.locator("button", has_text="Tiny film").last.click()
-    film.get_by_role("button", name="Continue to edit").click()
+    film.get_by_role("button", name="Clips", exact=True).click()
     left_out = _tool(film).get_by_role("list", name="Left out")
     expect(left_out.get_by_role("listitem")).to_have_count(1)
     _press(left_out.get_by_role("button", name="Put back"))

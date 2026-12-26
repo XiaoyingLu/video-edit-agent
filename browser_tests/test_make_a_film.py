@@ -114,18 +114,18 @@ def test_make_a_film_from_uploaded_footage(
     tmp_path: Path,
     create_project: Callable[..., None],
 ) -> None:
-    # Create a project and upload footage. Analysis starts by itself.
+    # Create a project and upload footage. Analysis starts by itself, in Edit.
     create_project(footage)
 
     # The first draft has a Clip from each Scene, described by the model.
-    clips = page.get_by_role("article")
+    clips = page.get_by_role("list", name="Script").get_by_role("button")
     _wait_for(page, clips.first, ANALYSIS_TIMEOUT_MS)
     expect(clips).to_have_count(3)
     expect(clips.first).to_contain_text("Fake answer")
-    expect(clips.first).to_contain_text("4.0s")
+    expect(clips.first).to_contain_text("4.0 sec")
 
     # Trim the first Clip from 4 seconds to 2.5.
-    page.get_by_role("button", name="Continue to edit").click()
+    page.get_by_role("button", name="Clips", exact=True).click()
     page.get_by_role("spinbutton", name="OUT").fill("2.5")
     expect(page.get_by_text("All changes saved")).to_be_visible()
 

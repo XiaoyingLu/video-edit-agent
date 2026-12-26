@@ -101,8 +101,7 @@ def test_a_new_description_or_length_does_not_change_the_film(
 ) -> None:
     # The first draft takes 75 of the 80 seconds. A shorter film would take fewer.
     open_edit(make_footage("footage.mp4", ["red", "blue"], seconds=40))
-    clips = page.locator(".shot-duration")
-    page.get_by_role("button", name="Storyboard Review the story").click()
+    clips = page.locator(".strip-clip small")
     before = clips.all_inner_texts()
     assert sum(float(text.rstrip("s")) for text in before) > 70
 
@@ -118,7 +117,7 @@ def test_a_new_description_or_length_does_not_change_the_film(
     expect(_length(page)).to_have_value("30–60 seconds")
     # The main button opens the film in Edit.
     page.get_by_role("button", name="Continue to edit").click()
-    expect(page.get_by_role("spinbutton", name="OUT")).to_be_visible()
+    expect(clips).to_have_text(before)
 
 
 def test_a_first_draft_is_kept_when_only_the_shape_was_saved_before_it(
@@ -133,9 +132,9 @@ def test_a_first_draft_is_kept_when_only_the_shape_was_saved_before_it(
     _show_create(page)
     _shape(page).select_option("9:16")
     expect(page.get_by_text("All changes saved")).to_be_visible()
-    page.get_by_role("button", name="Storyboard Review the story").click()
-    expect(page.get_by_role("article")).to_have_count(2, timeout=120_000)
-    clips = page.locator(".shot-duration")
+    page.get_by_role("button", name="Edit Polish your film").click()
+    expect(page.locator(".strip-clip")).to_have_count(2, timeout=120_000)
+    clips = page.locator(".strip-clip small")
     before = clips.all_inner_texts()
 
     _show_create(page)
@@ -247,7 +246,7 @@ def test_dropped_videos_make_exactly_one_project(
     # The same videos can be sent again, to the same project.
     page.unroute("**/api/projects/*/media")
     page.get_by_role("button", name="Add footage").click()
-    expect(page.get_by_role("article")).to_have_count(2, timeout=120_000)
+    expect(page.locator(".strip-clip")).to_have_count(2, timeout=120_000)
     (project,) = _projects(tmp_path)
     assert sorted(video["name"] for video in project["media"]) == ["blue.mp4", "red.mp4"]
 

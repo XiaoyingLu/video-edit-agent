@@ -183,12 +183,12 @@ def create_project(page: Page) -> Callable[..., None]:
 
 @pytest.fixture
 def open_edit(page: Page, create_project: Callable[..., None]) -> Callable[..., None]:
-    """Make a project from footage and open its first draft in Edit."""
+    """Make a project from footage and open its first draft in the Clips tool."""
 
     def open_edit(*footage: Path) -> None:
         create_project(*footage)
-        expect(page.get_by_role("article").first).to_be_visible(timeout=ANALYSIS_TIMEOUT_MS)
-        page.get_by_role("button", name="Continue to edit").click()
+        expect(page.locator(".strip-clip").first).to_be_visible(timeout=ANALYSIS_TIMEOUT_MS)
+        page.get_by_role("button", name="Clips", exact=True).click()
 
     return open_edit
 

@@ -1,4 +1,4 @@
-import type { Shot } from "./edits";
+import { filmShots, type Shot } from "./edits.ts";
 
 export type StoryDraft = { title: string; idea: string; voice: string; beats: { name: string; line: string; scene_ids: string[] }[] };
 export type AcceptedStory = { title: string; idea: string; beats: { name: string; line: string }[] };
@@ -82,29 +82,27 @@ export const undoTrims = (clips: any[], trims: Trims): any[] => clips.map(clip =
   return { ...clip, start_seconds: trim.from[0], end_seconds: trim.from[1] };
 });
 
-/** Move a clip one place. At the edge of a story part it first joins the part next to it. */
-export const moveShot = (shots: Shot[], id: number, delta: -1 | 1): Shot[] => {
-  const from = shots.findIndex(shot => shot.id === id);
-  const neighbor = shots[from + delta];
-  if (from < 0 || !neighbor) return shots;
-  const list = [...shots];
-  if (neighbor.beat !== list[from].beat) {
-    list[from] = { ...list[from], beat: neighbor.beat, selected: neighbor.beat === undefined ? list[from].selected : true };
-  } else {
-    [list[from], list[from + delta]] = [neighbor, list[from]];
-  }
-  return list;
-};
-
 /**
  * Move a clip past the next one that is in the film, joining its part of the story.
  * Clips left out in between keep their place, so that they can be put back there.
+ * If a part of the story on the way has no clips in the film, the clip joins that one first.
  */
-export const moveInFilm = (shots: Shot[], id: number, delta: -1 | 1): Shot[] => {
+export const moveInFilm = (shots: Shot[], id: number, delta: -1 | 1, /** How many parts the story has. */ beats = 0): Shot[] => {
   const from = shots.findIndex(shot => shot.id === id);
   let to = from + delta;
   while (shots[to] && !shots[to].selected) to += delta;
-  if (from < 0 || !shots[to]) return shots;
+  if (from < 0) return shots;
+  // Clips outside every part come after the last one.
+  const partOf = (shot: Shot) => shot.beat ?? beats;
+  const nextPart = shots[to] ? partOf(shots[to]) : delta > 0 ? beats : -1;
+  const target = partOf(shots[from]) + delta;
+  if (delta > 0 ? target < nextPart : target > nextPart) {
+    const list = shots.filter(shot => shot.id !== id);
+    const before = list.filter(shot => delta > 0 ? partOf(shot) < target : partOf(shot) <= target).length;
+    list.splice(before, 0, { ...shots[from], beat: target });
+    return list;
+  }
+  if (!shots[to]) return shots;
   const [moved, passed] = [shots[from], shots[to]];
   const list = [...shots];
   if (moved.beat === passed.beat) {
@@ -115,4 +113,27 @@ export const moveInFilm = (shots: Shot[], id: number, delta: -1 | 1): Shot[] => 
     list.splice(to, 0, { ...moved, beat: passed.beat });
   }
   return list;
+};
+
+/**
+ * The film's clips in play order, in the parts of a story with this many beats.
+ * A beat without clips in the film is there too. Clips outside every beat have a part without one.
+ */
+export const filmParts = (shots: Shot[], beats: number): { beat?: number; shots: Shot[] }[] => {
+  const parts: { beat?: number; shots: Shot[] }[] = [];
+  let next = 0;
+  const addEmptyBefore = (beat: number) => { while (next < beat) parts.push({ beat: next++, shots: [] }); };
+  for (const shot of filmShots(shots)) {
+    const beat = shot.beat !== undefined && shot.beat < beats ? shot.beat : undefined;
+    const last = parts.at(-1);
+    if (last && last.beat === beat) {
+      last.shots.push(shot);
+      continue;
+    }
+    addEmptyBefore(beat ?? beats);
+    parts.push({ beat, shots: [shot] });
+    next = Math.max(next, (beat ?? -1) + 1);
+  }
+  addEmptyBefore(beats);
+  return parts;
 };
