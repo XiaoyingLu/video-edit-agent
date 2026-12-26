@@ -11,8 +11,8 @@ type Props = {
   shape: string;
   /** The file to play for a video. The preview changes to another one without losing its place. */
   urlOf: (source: string) => string;
-  /** Without it, videos that this browser can't play stay that way. */
-  copies?: PreviewCopies;
+  /** Copies of the videos that this browser can't play, or not smoothly. */
+  copies: PreviewCopies;
   volume: number;
   onVolume: (volume: number) => void;
   /** The Clip to start on. Without one, the film starts at its beginning. */
@@ -65,10 +65,10 @@ export const FilmPreview = forwardRef<FilmPreviewHandle, Props>(({ film, shape, 
   useEffect(() => player.current?.setFilm(film), [film]);
   useEffect(() => player.current?.setShape(shape), [shape]);
   useEffect(() => player.current?.setVolume(volume), [volume]);
-  useEffect(() => { if (state.stuckOn) copies?.check(state.stuckOn); }, [state.stuckOn]);
+  useEffect(() => { if (state.stuckOn) copies.check(state.stuckOn); }, [state.stuckOn]);
   useEffect(() => { if (startOn !== undefined) showClip(startOn); }, []);
 
-  const awaited = copies?.awaited.length ?? 0;
+  const awaited = copies.awaited.length;
   const empty = film.stretches.length === 0;
   const toggleFullScreen = () => {
     const change = fullScreen ? document.exitFullscreen() : box.current?.requestFullscreen();
@@ -78,7 +78,7 @@ export const FilmPreview = forwardRef<FilmPreviewHandle, Props>(({ film, shape, 
     <div className="film-screen" style={{ "--shape": shapeRatio(shape) } as React.CSSProperties}>
       <video ref={first}/><video ref={second}/>
       {empty ? <div className="film-message"><FilmIcon size={28}/><b>No Clips to play yet</b><span>Analyze your footage and keep at least one Clip in the film to preview it.</span></div>
-        : state.stuckOn ? <div className="film-message" role="alert">{stuckMessage(copies?.stateOf(state.stuckOn))}</div>
+        : state.stuckOn ? <div className="film-message" role="alert">{stuckMessage(copies.stateOf(state.stuckOn))}</div>
         : state.loading && <span className="film-loading" role="status">Loading…</span>}
     </div>
     <div className="player-controls">

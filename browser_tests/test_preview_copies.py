@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
 from playwright.sync_api import Page, Route, expect
 
-from browser_tests.test_live_preview import WATCH, _expect_color, _position, _screen_color, _trim
+from browser_tests.test_live_preview import (
+    LOOK,
+    WATCH,
+    _expect_color,
+    _position,
+    _screen_color,
+    _trim,
+)
 
 # This Chromium can't play HEVC, which iPhones record.
 COPY_TIMEOUT_MS = 60_000
@@ -185,3 +193,59 @@ def test_safari_uses_a_copy_from_the_next_clip_while_playing(
     assert "media/source/1-red.mp4" in _files(page)
     expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible(timeout=10_000)
     assert _position(page) == 10
+
+
+def test_a_failed_copy_is_shown_once_it_works(
+    page: Page, make_footage: Callable[..., Path], open_edit: Callable[..., None]
+) -> None:
+    go_on = _hold_copies(page, "failed")
+    open_edit(_hevc(make_footage("footage.mp4", ["blue"], seconds=2)))
+    expect(page.get_by_role("alert")).to_contain_text("It will still be in the exported film.")
+    page.wait_for_timeout(3000)
+
+    go_on()
+
+    page.wait_for_function(f"({LOOK})().color === 'blue'", timeout=COPY_TIMEOUT_MS)
+    expect(page.get_by_role("alert")).to_be_hidden()
+
+
+def test_a_copy_of_the_clip_before_does_not_disturb_the_message(
+    page: Page, make_footage: Callable[..., Path], open_edit: Callable[..., None]
+) -> None:
+    ready: set[str] = set()
+
+    def answer(route: Route) -> None:
+        videos = json.loads(route.request.post_data)["videos"]
+        copies = {video: "ready" if video in ready else "making" for video in videos}
+        route.fulfill(status=202, json={"copies": copies})
+
+    page.route("**/copies", answer)
+    _act_like_safari(page)
+    open_edit(
+        make_footage("1-red.mp4", ["red"], seconds=6),
+        _hevc(make_footage("2-blue.mp4", ["blue"], seconds=2)),
+    )
+    page.get_by_role("button", name=re.compile(r"^2\. ")).click()
+    page.get_by_role("combobox", name="Transition into this Clip").select_option("Cross dissolve")
+    page.get_by_role("slider", name="Position in the film").fill("0")
+    _expect_color(page, "red")
+    page.get_by_role("button", name="Play", exact=True).click()
+    ready.add("source/1-red.mp4")
+
+    message = page.get_by_role("alert")
+    expect(message).to_contain_text("The editor is making a copy", timeout=15_000)
+    disturbed = page.evaluate(
+        """async () => {
+            const seen = { opened: 0, gone: 0 };
+            for (const video of document.querySelectorAll(".film-screen video")) {
+                video.addEventListener("loadstart", () => { seen.opened += 1; });
+            }
+            const until = performance.now() + 2500;
+            while (performance.now() < until) {
+                if (!document.querySelector(".film-screen [role=alert]")) seen.gone += 1;
+                await new Promise(requestAnimationFrame);
+            }
+            return seen;
+        }"""
+    )
+    assert disturbed == {"opened": 0, "gone": 0}

@@ -55,6 +55,10 @@ MAX_UPLOAD_BYTES = 20 * 1024 * 1024 * 1024
 CHUNK_SIZE = 1024 * 1024
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".mkv", ".avi", ".webm"}
 
+# A video can be replaced by another one with the same name, so browsers must ask before
+# playing one that they kept.
+CHECK_FOR_CHANGES = {"Cache-Control": "no-cache"}
+
 ACTIVE_ANALYSIS_STATUSES = {"queued", "running"}
 # The export allows the same, because a video's length is rounded.
 VIDEO_END_TOLERANCE = 0.01
@@ -870,7 +874,9 @@ def _source_video(path: Path, video: str) -> Path:
 @app.get("/api/projects/{project_id}/media/{media_path:path}")
 def get_project_media(project_id: str, media_path: str) -> FileResponse:
     """Serve an uploaded source video so the browser can play and seek it."""
-    return FileResponse(_source_video(_project_path(project_id), media_path))
+    return FileResponse(
+        _source_video(_project_path(project_id), media_path), headers=CHECK_FOR_CHANGES
+    )
 
 
 @app.post("/api/projects/{project_id}/copies", status_code=202)
@@ -894,7 +900,11 @@ def ask_for_copies(project_id: str, request: CopyRequest) -> dict:
 def get_copy(project_id: str, media_path: str) -> FileResponse:
     """Serve the small copy of a source video."""
     path = _project_path(project_id)
-    copy = copy_path(path, _source_video(path, media_path))
+    source = _source_video(path, media_path)
+    try:
+        copy = copy_path(path, source)
+    except OSError as exc:
+        raise HTTPException(status_code=404, detail="Source video not found") from exc
     if not copy.is_file():
         raise HTTPException(status_code=404, detail="This video has no copy yet")
-    return FileResponse(copy, media_type="video/mp4")
+    return FileResponse(copy, media_type="video/mp4", headers=CHECK_FOR_CHANGES)

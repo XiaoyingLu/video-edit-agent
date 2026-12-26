@@ -12,6 +12,7 @@ import { ExportPage, type ExportSettings, type FilmPart } from "./ExportPage";
 import { FilmPreview } from "./FilmPreview";
 import { clipsForStory, findTrims, fitClips, targetSeconds, undoTrims, type Trims, type AcceptedStory, type StoryDraft } from "./story";
 import { usePreviewCopies } from "./previewCopies";
+import { projectFileUrl } from "./projectFiles";
 import { ProjectLibrary } from "./ProjectLibrary";
 import { StoryPanel, useStories } from "./StoryPanel";
 import { TopBar } from "./TopBar";
@@ -81,7 +82,7 @@ export default function App() {
   const story = stories?.accepted && shots.some(shot => shot.beat !== undefined) ? stories.accepted : null;
   const scenePicture = (sceneId: string) => {
     const frame = scenes.find(scene => scene.scene_id === sceneId)?.observations?.[0]?.frame_path;
-    return frame ? "/api/projects/" + projectId + "/frames/" + frame.split("/").map(encodeURIComponent).join("/") : "";
+    return frame ? projectFileUrl(projectId, "frames", frame) : "";
   };
   const applyStory = (draft: StoryDraft) => {
     if (!projectId) return;

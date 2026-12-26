@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Film } from "./film";
+import { projectFileUrl } from "./projectFiles";
 
 export type CopyState = "waiting" | "making" | "ready" | "failed";
 
@@ -13,6 +14,8 @@ export type PreviewCopies = {
 };
 
 const ASK_AGAIN_MS = 2000;
+/** The editor decides when to try a failed copy again, so ask about it now and then. */
+const ASK_ABOUT_FAILED_MS = 15_000;
 
 /** Safari plays 4K originals, but not smoothly (ADR-0003). Every browser on an iPhone or iPad is the same inside. */
 const strugglesWithOriginals = () => navigator.vendor.startsWith("Apple");
@@ -58,12 +61,13 @@ export const usePreviewCopies = (projectId: string | null, film: Film): { urlOf:
     setUnplayable([]);
   }
 
-  const fileUrl = (kind: "media" | "copies", source: string) => "/api/projects/" + projectId + "/" + kind + "/" + source.split("/").map(encodeURIComponent).join("/");
   const sourceKey = [...new Set(film.stretches.map(stretch => stretch.source))].join("\n");
   const sources = useMemo(() => sourceKey ? sourceKey.split("\n") : [], [sourceKey]);
 
+  // Counts the times the player got stuck, to ask about the copies again.
+  const [timesStuck, setTimesStuck] = useState(0);
   const check = async (source: string) => {
-    const original = fileUrl("media", source);
+    const original = projectFileUrl(projectId, "media", source);
     if (await canPlay(original) || !await isSent(original) || openProject.current !== projectId) return;
     setUnplayable(found => found.includes(source) ? found : [...found, source]);
   };
@@ -96,17 +100,26 @@ export const usePreviewCopies = (projectId: string | null, film: Film): { urlOf:
       }).then(response => response.ok ? response.json() : null).catch(() => null);
       if (left) return;
       if (answer) setStates(known => JSON.stringify(known) === JSON.stringify(answer.copies) ? known : answer.copies);
-      const settled = answer && Object.values(answer.copies).every(state => state === "ready" || state === "failed");
-      if (!settled) timer = window.setTimeout(ask, ASK_AGAIN_MS);
+      const found = answer && Object.values(answer.copies);
+      if (found?.every(state => state === "ready")) return;
+      const onlyFailedLeft = found?.every(state => state === "ready" || state === "failed");
+      timer = window.setTimeout(ask, onlyFailedLeft ? ASK_ABOUT_FAILED_MS : ASK_AGAIN_MS);
     };
     ask();
     return () => {
       left = true;
       window.clearTimeout(timer);
     };
-  }, [projectId, wantedKey]);
+  }, [projectId, wantedKey, timesStuck]);
 
   const readyKey = Object.keys(states).filter(source => states[source] === "ready").sort().join("\n");
-  const urlOf = useCallback((source: string) => fileUrl(states[source] === "ready" ? "copies" : "media", source), [projectId, readyKey]);
-  return { urlOf, copies: { stateOf: source => states[source], awaited: needed.filter(source => !["ready", "failed"].includes(states[source])), check } };
+  const urlOf = useCallback((source: string) => projectFileUrl(projectId, states[source] === "ready" ? "copies" : "media", source), [projectId, readyKey]);
+  return { urlOf, copies: {
+    stateOf: source => states[source],
+    awaited: needed.filter(source => !["ready", "failed"].includes(states[source])),
+    check: source => {
+      setTimesStuck(times => times + 1);  // A copy may have gone because its video was replaced.
+      check(source);
+    },
+  } };
 };

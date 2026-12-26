@@ -750,8 +750,8 @@ def render_approved_shot_timeline(
     """Render only approved shots after every proposed shot has a decision.
 
     The browser turns off use_command_line_choices, because its film is separate from the command
-    line's (ADR-0001). That ignores the saved overrides and soundtrack selection, and neither reads
-    nor changes the artifact manifest.
+    line's (ADR-0001). That ignores the saved overrides, soundtrack selection and project plan, and
+    neither reads nor changes the artifact manifest.
     """
     if timeout_seconds <= 0:
         raise ValueError("timeout_seconds must be greater than zero")
@@ -882,7 +882,7 @@ def render_approved_shot_timeline(
     if beat_punch_in and music_analysis_file.is_file():
         dependencies.append(music_analysis_file)
     plan_file = root / ".video-agent" / "video-project-plan.json"
-    if plan_file.is_file():
+    if use_command_line_choices and plan_file.is_file():
         dependencies.append(plan_file)
     if crop_anchors_path is not None:
         dependencies.append(

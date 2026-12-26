@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests import test_hdr_export as hdr
-from video_edit_agent import web_api
+from video_edit_agent import preview_copies, web_api
 
 
 @pytest.fixture(autouse=True)
@@ -224,3 +224,97 @@ def test_only_the_projects_own_videos_are_copied(project, video) -> None:
 
     assert project.ask(video, "source/good.mp4") == {video: "failed", "source/good.mp4": "waiting"}
     assert project.client.get(f"{project.url}/copies/{video}").status_code == 404
+
+
+def test_a_replaced_video_gets_a_new_copy(project, tmp_path) -> None:
+    source = project.folder / "source" / "trip.mp4"
+    _footage(source, size="640x360", seconds=2)
+    project.ask("source/trip.mp4")
+    project.wait_for("source/trip.mp4", "ready")
+
+    _footage(tmp_path / "new.mp4", size="640x360", seconds=4)
+    (tmp_path / "new.mp4").replace(source)
+
+    # The old copy isn't played meanwhile.
+    assert project.client.get(f"{project.url}/copies/source/trip.mp4").status_code == 404
+    assert project.ask("source/trip.mp4") == {"source/trip.mp4": "waiting"}
+    project.wait_for("source/trip.mp4", "ready")
+    copy = project.download("source/trip.mp4", tmp_path / "copy.mp4")
+    assert _seconds(copy) == pytest.approx(4, abs=0.05)
+    # The old one doesn't stay on the disk.
+    assert len(list((project.folder / ".video-agent").rglob("*trip*"))) == 1
+
+
+def test_a_video_replaced_while_its_copy_is_made_gets_a_new_copy(project, tmp_path) -> None:
+    source = project.folder / "source" / "trip.mp4"
+    _footage(source, size="1280x720", seconds=30)
+    _footage(tmp_path / "new.mp4", size="640x360", seconds=4)
+    project.ask("source/trip.mp4")
+    project.wait_for("source/trip.mp4", "making")
+    time.sleep(0.5)  # FFmpeg has opened the old video by now.
+
+    (tmp_path / "new.mp4").replace(source)
+
+    project.wait_for("source/trip.mp4", "ready")
+    copy = project.download("source/trip.mp4", tmp_path / "copy.mp4")
+    assert _seconds(copy) == pytest.approx(4, abs=0.05)
+
+
+def test_browsers_check_that_a_video_is_still_the_same(project) -> None:
+    _footage(project.folder / "source" / "trip.mp4", size="640x360")
+    project.ask("source/trip.mp4")
+    project.wait_for("source/trip.mp4", "ready")
+
+    for kind in ("media", "copies"):
+        response = project.client.get(f"{project.url}/{kind}/source/trip.mp4")
+        assert response.headers["cache-control"] == "no-cache"
+        assert response.headers["etag"]
+
+
+def test_a_video_missing_for_a_moment_still_gets_its_copy(project, tmp_path) -> None:
+    source = project.folder / "source" / "trip.mp4"
+    _footage(source, size="640x360")
+    with web_api._copies.paused():
+        project.ask("source/trip.mp4")
+        source.rename(tmp_path / "trip.mp4")
+    _footage(project.folder / "source" / "next.mp4", size="640x360")
+    project.ask("source/next.mp4")
+    project.wait_for("source/next.mp4", "ready")
+    assert project.ask("source/trip.mp4") == {"source/trip.mp4": "failed"}
+
+    (tmp_path / "trip.mp4").rename(source)
+
+    project.wait_for("source/trip.mp4", "ready")
+
+
+def _wait_until_it_fails(project: Project, video: str) -> None:
+    deadline = time.monotonic() + 60
+    while project.ask(video) != {video: "failed"}:
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+
+
+def test_a_failed_copy_is_tried_again_later(project, monkeypatch) -> None:
+    monkeypatch.setattr(preview_copies, "FIRST_RETRY_SECONDS", 1)
+    _footage(project.folder / "source" / "trip.mp4", size="640x360")
+    # Nothing can be written, as on a full disk.
+    blocked = project.folder / ".video-agent" / "preview-copies"
+    blocked.parent.mkdir(exist_ok=True)
+    blocked.write_bytes(b"")
+    project.ask("source/trip.mp4")
+    _wait_until_it_fails(project, "source/trip.mp4")
+
+    blocked.unlink()
+    time.sleep(1)
+
+    project.wait_for("source/trip.mp4", "ready")
+
+
+def test_a_bad_video_is_not_tried_over_and_over(project) -> None:
+    (project.folder / "source" / "broken.mp4").write_bytes(b"not a video")
+    project.ask("source/broken.mp4")
+    _wait_until_it_fails(project, "source/broken.mp4")
+
+    until = time.monotonic() + 2
+    while time.monotonic() < until:
+        assert project.ask("source/broken.mp4") == {"source/broken.mp4": "failed"}
