@@ -149,7 +149,7 @@ def test_a_failed_export_says_why_and_keeps_the_film(film: Page, tmp_path: Path)
 
 
 def test_the_page_fits_a_narrow_window(film: Page) -> None:
-    film.set_viewport_size({"width": 400, "height": 900})
     _show_export(film)
+    film.set_viewport_size({"width": 400, "height": 900})
     expect(_summary(film)).to_have_count(4)
     assert film.evaluate("document.documentElement.scrollWidth") <= 400
