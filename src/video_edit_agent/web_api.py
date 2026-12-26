@@ -706,8 +706,11 @@ def _check_clips(path: Path, clips: list[EditClip]) -> list[dict]:
         clips_end[video] = max(clips_end.get(video, 0), clip.end_seconds)
     for video, end in clips_end.items():
         source = (path / video).resolve()
-        if not source.is_relative_to((path / "source").resolve()) or not source.is_file():
+        if not source.is_relative_to((path / "source").resolve()):
             raise HTTPException(status_code=400, detail="Edit references an invalid source video")
+        if not source.is_file():
+            problem = f"{source.name} is missing from the project's source folder. Put it back."
+            raise HTTPException(status_code=400, detail=problem)
         # Scenes are inside their video, so it is only measured for a Clip that ends after them.
         known = (scene["end_seconds"] for scene in scenes if scene["source_video_path"] == video)
         if end > max(known, default=0) and end > _video_seconds(source) + VIDEO_END_TOLERANCE:
