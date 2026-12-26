@@ -8,6 +8,10 @@ semantic-versioning history.
 
 ## Unreleased
 
+- Export shows what is in the film: its length, how many Clips it has, how many are left out
+  and its shape. Each one leads to where it can be changed.
+- A failed export says why, and that the film is as you left it. If a video is missing from
+  the project, the message names it.
 - The live preview shows every Transition as the export does, and blends the footage sound
   across it. Choosing a Transition shows its middle at once.
 - Clips in an exported film start on time however many there are. Each Cut used to add up to
