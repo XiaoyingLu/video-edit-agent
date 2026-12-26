@@ -13,6 +13,7 @@ LOOK = """() => {
     const box = document.querySelector(".film-screen").getBoundingClientRect();
     const video = document.elementsFromPoint(box.x + box.width / 2, box.y + box.height / 2)
         .find(element => element.tagName === "VIDEO");
+    if (!video) return {};  // The first picture isn't ready yet.
     const pixel = document.createElement("canvas").getContext("2d");
     pixel.drawImage(video, 0, 0, 1, 1);
     const [red, , blue] = pixel.getImageData(0, 0, 1, 1).data;
@@ -139,7 +140,7 @@ def test_the_preview_follows_edits_and_the_person(
     # Leaving the Clip out shows what comes next.
     _select(page, 2)
     _expect_color(page, "blue")
-    page.get_by_role("button", name="Remove clip").click()
+    page.get_by_role("button", name="Leave out").click()
     _expect_color(page, "red")
     assert page.evaluate(f"({LOOK})().second") >= 6
 

@@ -1,11 +1,11 @@
 [
-  {"name": "no clips", "clips": [], "overlaps": [], "film_seconds": 0},
-  {"name": "cuts do not overlap", "clips": [[5, "Cut"], [5, "Cut"]], "overlaps": [0, 0], "film_seconds": 10},
-  {"name": "each transition shortens the film", "clips": [[5, "Cut"], [5, "Cross dissolve"], [5, "Fade through black"], [5, "Wipe"], [5, "Slide"]], "overlaps": [0, 0.5, 0.5, 0.5, 0.5], "film_seconds": 23},
-  {"name": "the first clip always enters with a cut", "clips": [[5, "Slide"], [5, "Cut"]], "overlaps": [0, 0], "film_seconds": 10},
-  {"name": "a short incoming clip shortens the transition", "clips": [[5, "Cut"], [1, "Wipe"]], "overlaps": [0, 0.25], "film_seconds": 5.75},
-  {"name": "a short outgoing clip shortens the transition", "clips": [[1, "Cut"], [5, "Wipe"]], "overlaps": [0, 0.25], "film_seconds": 5.75},
-  {"name": "0.4 second clips can still have a transition", "clips": [[0.4, "Cut"], [0.4, "Slide"]], "overlaps": [0, 0.1], "film_seconds": 0.7},
-  {"name": "a clip under 0.4 seconds forces cuts on both sides", "clips": [[5, "Cut"], [0.39, "Wipe"], [5, "Wipe"]], "overlaps": [0, 0, 0], "film_seconds": 10.39},
-  {"name": "overlaps round down to the millisecond", "clips": [[1.2345, "Cut"], [5, "Slide"]], "overlaps": [0, 0.308], "film_seconds": 5.9265}
+  {"name": "no clips", "clips": [], "overlaps": [], "starts": [], "film_seconds": 0},
+  {"name": "cuts do not overlap", "clips": [[5, "Cut"], [5, "Cut"]], "overlaps": [0, 0], "starts": [0, 5], "film_seconds": 10},
+  {"name": "each transition shortens the film", "clips": [[5, "Cut"], [5, "Cross dissolve"], [5, "Fade through black"], [5, "Wipe"], [5, "Slide"]], "overlaps": [0, 0.5, 0.5, 0.5, 0.5], "starts": [0, 4.5, 9, 13.5, 18], "film_seconds": 23},
+  {"name": "the first clip always enters with a cut", "clips": [[5, "Slide"], [5, "Cut"]], "overlaps": [0, 0], "starts": [0, 5], "film_seconds": 10},
+  {"name": "a short incoming clip shortens the transition", "clips": [[5, "Cut"], [1, "Wipe"]], "overlaps": [0, 0.25], "starts": [0, 4.75], "film_seconds": 5.75},
+  {"name": "a short outgoing clip shortens the transition", "clips": [[1, "Cut"], [5, "Wipe"]], "overlaps": [0, 0.25], "starts": [0, 0.75], "film_seconds": 5.75},
+  {"name": "0.4 second clips can still have a transition", "clips": [[0.4, "Cut"], [0.4, "Slide"]], "overlaps": [0, 0.1], "starts": [0, 0.3], "film_seconds": 0.7},
+  {"name": "a clip under 0.4 seconds forces cuts on both sides", "clips": [[5, "Cut"], [0.39, "Wipe"], [5, "Wipe"]], "overlaps": [0, 0, 0], "starts": [0, 5, 5.39], "film_seconds": 10.39},
+  {"name": "overlaps round down to the millisecond", "clips": [[1.2345, "Cut"], [5, "Slide"]], "overlaps": [0, 0.308], "starts": [0, 0.9265], "film_seconds": 5.9265}
 ]

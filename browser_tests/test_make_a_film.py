@@ -14,7 +14,8 @@ from playwright.sync_api import Browser, Locator, Page, expect
 ANALYSIS_TIMEOUT_MS = 120_000
 EXPORT_TIMEOUT_MS = 180_000
 GREEN_SIDES = (
-    "[0:v][1:v]concat=n=2,drawbox=w=40:color=lime:t=fill,drawbox=x=iw-40:w=40:color=lime:t=fill[v]"
+    "[0:v][1:v][2:v]concat=n=3,"
+    "drawbox=w=40:color=lime:t=fill,drawbox=x=iw-40:w=40:color=lime:t=fill[v]"
 )
 
 
@@ -26,18 +27,19 @@ def _run(*command: str | Path) -> subprocess.CompletedProcess[bytes]:
 
 @pytest.fixture
 def footage(tmp_path: Path) -> Path:
-    """Four seconds of red, then four of blue, with a steady tone and green down both sides."""
+    """Four seconds each of red, blue and white, with a steady tone and green down both sides."""
     path = tmp_path / "footage.mp4"
     inputs = []
     for source in (
         "color=red:size=320x180:rate=30:duration=4",
         "color=blue:size=320x180:rate=30:duration=4",
-        "sine=frequency=440:duration=8",
+        "color=white:size=320x180:rate=30:duration=4",
+        "sine=frequency=440:duration=12",
     ):
         inputs += ["-f", "lavfi", "-i", source]
     _run(
         *("ffmpeg", "-v", "error", *inputs),
-        *("-filter_complex", GREEN_SIDES, "-map", "[v]", "-map", "2:a"),
+        *("-filter_complex", GREEN_SIDES, "-map", "[v]", "-map", "3:a"),
         *("-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", path),
     )
     return path
@@ -118,7 +120,7 @@ def test_make_a_film_from_uploaded_footage(
     # The first draft has a Clip from each Scene, described by the model.
     clips = page.get_by_role("article")
     _wait_for(page, clips.first, ANALYSIS_TIMEOUT_MS)
-    expect(clips).to_have_count(2)
+    expect(clips).to_have_count(3)
     expect(clips.first).to_contain_text("Fake answer")
     expect(clips.first).to_contain_text("4.0s")
 
@@ -127,16 +129,25 @@ def test_make_a_film_from_uploaded_footage(
     page.get_by_role("spinbutton", name="OUT").fill("2.5")
     expect(page.get_by_text("All changes saved")).to_be_visible()
 
+    # Move the blue Clip to the start, and leave the white one out.
+    strip = page.get_by_role("group", name="Clips in your film")
+    strip.get_by_role("button", name=re.compile(r"^2\. ")).click()
+    strip.get_by_role("button", name="Move earlier").click()
+    strip.get_by_role("button", name=re.compile(r"^3\. ")).click()
+    page.get_by_role("button", name="Leave out").click()
+    expect(strip.get_by_text("Film length")).to_contain_text("0:06.5")
+    expect(page.get_by_text("All changes saved")).to_be_visible()
+
     # The live preview plays both Clips, one after the other.
     picture = tmp_path / "preview.png"
     position = page.get_by_role("slider", name="Position in the film")
     position.fill("0")
     page.get_by_role("button", name="Play", exact=True).click()
     expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible()
-    assert _preview_color(page, picture) == "red"
+    assert _preview_color(page, picture) == "blue"
     expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible(timeout=20_000)
     assert float(position.input_value()) == pytest.approx(6.5)
-    assert _preview_color(page, picture) == "blue"
+    assert _preview_color(page, picture) == "red"
     assert _preview_color(page, picture, across=0) == "green"
 
     # Export with settings that differ from the defaults.
@@ -145,7 +156,7 @@ def test_make_a_film_from_uploaded_footage(
     page.get_by_role("combobox").filter(has_text="9:16").select_option(label="9:16")
     # The preview takes the film's new shape, which leaves out the green sides, as the film does.
     page.wait_for_timeout(500)
-    assert _preview_color(page, picture, across=0) == "red"
+    assert _preview_color(page, picture, across=0) == "blue"
     with page.expect_download(timeout=EXPORT_TIMEOUT_MS) as download:
         page.get_by_role("button", name="Render & download MP4").click()
         _wait_for(page, page.get_by_text("rendered and downloaded"), EXPORT_TIMEOUT_MS)
@@ -153,16 +164,17 @@ def test_make_a_film_from_uploaded_footage(
     film = tmp_path / "film.mp4"
     download.value.save_as(film)
 
-    # The finished film has the chosen size, and 2.5 seconds of red before 4 seconds of blue.
+    # The finished film has the chosen size, and 4 seconds of blue before 2.5 seconds of red.
     probe = _run("ffprobe", "-v", "error", "-show_streams", "-of", "json", film)
     streams = {stream["codec_type"]: stream for stream in json.loads(probe.stdout)["streams"]}
     assert (streams["video"]["width"], streams["video"]["height"]) == (720, 1280)
     assert float(streams["video"]["duration"]) == pytest.approx(6.5, abs=0.15)
     assert float(streams["audio"]["duration"]) == pytest.approx(6.5, abs=0.15)
-    assert _color_at(film, 2.2) == "red"
-    assert _color_at(film, 2.8) == "blue"
-    assert _color_at(film, 2.2, across=0) == "red"
-    assert _color_at(film, 6.2) == "blue"
-    assert _mean_volume_db(film, 0, 2.4) > -40
-    assert _mean_volume_db(film, 2.6, 6.4) > -40
+    assert _color_at(film, 0.2) == "blue"
+    assert _color_at(film, 3.7) == "blue"
+    assert _color_at(film, 3.7, across=0) == "blue"
+    assert _color_at(film, 4.3) == "red"
+    assert _color_at(film, 6.2) == "red"
+    assert _mean_volume_db(film, 0, 3.9) > -40
+    assert _mean_volume_db(film, 4.1, 6.4) > -40
     assert _seconds_played_to_the_end(browser, film) == pytest.approx(6.5, abs=0.15)

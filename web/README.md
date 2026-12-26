@@ -1,6 +1,6 @@
 # Frame web editor
 
-The React + TypeScript frontend for the local-first Video Edit Agent. The Create screen creates a real project folder through the local API and uploads selected source videos into that project's `source/` directory. The Storyboard screen runs the existing scene-understanding pipeline and displays extracted representative frames. The Edit screen persists trim, split, and inclusion decisions, and plays the whole film live from the original files. Export compiles the selected clips into an approved timeline and invokes the verified FFmpeg shot renderer to create a downloadable MP4.
+The React + TypeScript frontend for the local-first Video Edit Agent. The Create screen creates a real project folder through the local API and uploads selected source videos into that project's `source/` directory. The Storyboard screen runs the existing scene-understanding pipeline and displays extracted representative frames. The Edit screen has a Clips tool to trim, split, reorder and leave out Clips and choose their Transitions, beside a live preview of the whole film from the original files. A strip below shows the Clips at their times in the exported film. Export compiles the selected clips into an approved timeline and invokes the verified FFmpeg shot renderer to create a downloadable MP4.
 
 ## Run with Docker Compose
 
