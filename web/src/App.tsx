@@ -11,6 +11,7 @@ import { EditWorkspace, type Tool } from "./EditWorkspace";
 import { ExportPage, type ExportSettings, type FilmPart } from "./ExportPage";
 import { FilmPreview } from "./FilmPreview";
 import { clipsForStory, findTrims, fitClips, targetSeconds, undoTrims, type Trims, type AcceptedStory, type StoryDraft } from "./story";
+import { usePreviewCopies } from "./previewCopies";
 import { ProjectLibrary } from "./ProjectLibrary";
 import { StoryPanel, useStories } from "./StoryPanel";
 import { TopBar } from "./TopBar";
@@ -65,7 +66,7 @@ export default function App() {
   const shownProject = useRef(projectId);
   shownProject.current = projectId;
   const film = useMemo(() => planFilm(shots), [shots]);
-  const mediaUrl = (source: string) => "/api/projects/" + projectId + "/media/" + source.split("/").map(encodeURIComponent).join("/");
+  const { urlOf: mediaUrl, copies } = usePreviewCopies(projectId, film);
   // Whole seconds, so every page shows the same length.
   const total = useMemo(() => Math.round(filmSeconds(shots)), [shots]);
   /** Change which footage clips show, and describe them by the scenes they show now. */
@@ -440,11 +441,11 @@ export default function App() {
 
         {stage === "Edit" && <>
           <AnalysisStatus status={analysisStatus} progress={analysisProgress} hasFilm={shots.length > 0} hasMedia={hasMedia} starting={startingAnalysis} onRetry={startAnalysis} onAddFootage={() => setStage("Create")}/>
-          {shots.length > 0 && <EditWorkspace key={projectId} tool={tool} onTool={setTool} story={{ description: details.brief, onChangeDescription: () => setStage("Create"), drafts: storyDrafts, story, onEdit: editStory, onSave: acceptStory }} shots={shots} scenes={scenes} film={film} shape={shape} urlOf={mediaUrl} volume={previewVolume} onVolume={setPreviewVolume} active={active} onActive={setActive} onChange={recut} onAnnounce={message => announce(message, false)} onExport={() => setStage("Export")}/>}
+          {shots.length > 0 && <EditWorkspace key={projectId} tool={tool} onTool={setTool} story={{ description: details.brief, onChangeDescription: () => setStage("Create"), drafts: storyDrafts, story, onEdit: editStory, onSave: acceptStory }} shots={shots} scenes={scenes} film={film} shape={shape} urlOf={mediaUrl} copies={copies} volume={previewVolume} onVolume={setPreviewVolume} active={active} onActive={setActive} onChange={recut} onAnnounce={message => announce(message, false)} onExport={() => setStage("Export")}/>}
         </>}
 
         {stage === "Export" && <ExportPage name={openName} film={film} shots={shots} shape={shape} onShape={setShape} onChangePart={changePart} settings={exportSettings} onSettings={setExportSettings} exporting={exporting} onExport={exportVideo}
-          preview={<FilmPreview key={projectId} film={film} shape={shape} urlOf={mediaUrl} volume={previewVolume} onVolume={setPreviewVolume}/>}/>}
+          preview={<FilmPreview key={projectId} film={film} shape={shape} urlOf={mediaUrl} copies={copies} volume={previewVolume} onVolume={setPreviewVolume}/>}/>}
         <footer className="page-footer"><span>Made for the moments that matter.</span><span>FRAME <span className="footer-dot">●</span> AI VIDEO EDITOR</span></footer>
       </div>
     </main>
