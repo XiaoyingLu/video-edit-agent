@@ -1,5 +1,6 @@
 """Render an explicitly approved shot timeline with real FFmpeg transitions."""
 
+import math
 import re
 import shutil
 from pathlib import Path
@@ -42,6 +43,28 @@ def _output_cut_boundaries(
         boundaries.append(elapsed if transition == "cut" else elapsed - overlap / 2)
         elapsed += end - start - (overlap if transition != "cut" else 0.0)
     return boundaries
+
+
+def _film_frames(
+    clips: list[tuple[Path, float, float, bool, str, float]], frame_rate: float
+) -> list[tuple[int, int]]:
+    """Return the film's frames that each clip covers, as (first, end).
+
+    A clip's exact length is rarely a whole number of frames. Rounding its place in the film,
+    not its length, stops the differences from adding up over many clips.
+    """
+    frames: list[tuple[int, int]] = []
+    seconds = 0.0
+    for _path, start, end, _has_audio, transition, overlap in clips:
+        previous_end = frames[-1][1] if frames else 0
+        first = previous_end
+        if frames and transition != "cut" and overlap > 0:
+            seconds -= overlap
+            # At least one frame has to overlap for a transition.
+            first = min(previous_end - 1, math.floor(seconds * frame_rate + 0.5))
+        seconds += end - start
+        frames.append((first, max(first + 1, math.floor(seconds * frame_rate + 0.5))))
+    return frames
 
 
 def _safe_source(root: Path, relative_path: str) -> Path:
@@ -271,6 +294,7 @@ def _build_shot_render_command(
     music_input_index = append_music_input(command, music_path)
 
     filters: list[str] = []
+    film_frames = _film_frames(clips, frame_rate)
     for index, (_, start, end, has_audio, _, _) in enumerate(clips):
         duration = end - start
         if crop_anchors is not None and len(crop_anchors) != len(clips):
@@ -313,10 +337,13 @@ def _build_shot_render_command(
         )
         # A prepared clip is already cut, and its last frame can start just after its exact end.
         trim = "" if prepared else f"trim=start={_seconds(start)}:end={_seconds(end)},"
+        first_frame, end_frame = film_frames[index]
         filters.append(
             f"[{index}:v:0]{trim}"
             f"setpts=PTS-STARTPTS,{fit_filters},"
-            f"setsar=1,fps={_seconds(frame_rate)},settb=AVTB,"
+            f"setsar=1,fps={_seconds(frame_rate)},"
+            # Exactly the frames it covers, repeating the last one if the footage falls short.
+            f"tpad=stop=-1:stop_mode=clone,trim=end_frame={end_frame - first_frame},settb=AVTB,"
             f"{_beat_zoom_filter(zoom_path, width, height)}"
             f"{color_filter}format=yuv420p[v{index}]"
         )
@@ -324,7 +351,9 @@ def _build_shot_render_command(
             filters.append(
                 f"[{index}:a:0]atrim=start={_seconds(start)}:end={_seconds(end)},"
                 f"asetpts=PTS-STARTPTS,aresample=48000,"
-                f"aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[a{index}]"
+                f"aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,"
+                # Silence, if the footage's sound ends before its picture.
+                f"apad=whole_dur={_seconds(duration)}[a{index}]"
             )
         else:
             filters.append(
@@ -345,10 +374,9 @@ def _build_shot_render_command(
         output_audio = f"ax{index}"
 
         if transition == "cut" or transition_duration <= 0:
-            filters.append(
-                f"[{current_video}][{current_audio}][{next_video}][{next_audio}]"
-                f"concat=n=2:v=1:a=1[{output_video}][{output_audio}]"
-            )
+            filters.append(f"[{current_video}][{next_video}]concat=n=2:v=1:a=0[{output_video}]")
+            # Joined on its own, because joining both would wait for the longer one each time.
+            filters.append(f"[{current_audio}][{next_audio}]concat=n=2:v=0:a=1[{output_audio}]")
             current_duration += clip_duration
         else:
             if transition_duration > min(current_duration, clip_duration) * 0.25 + 0.001:
@@ -356,10 +384,11 @@ def _build_shot_render_command(
                     f"Transition before clip {index + 1} is too long for adjacent shots"
                 )
             transition_name = _XFADE_TRANSITIONS[transition]
-            offset = current_duration - transition_duration
+            offset = film_frames[index][0] / frame_rate
+            overlap = (film_frames[index - 1][1] - film_frames[index][0]) / frame_rate
             filters.append(
                 f"[{current_video}][{next_video}]xfade=transition={transition_name}:"
-                f"duration={_seconds(transition_duration)}:offset={_seconds(offset)}"
+                f"duration={_seconds(overlap)}:offset={_seconds(offset)}"
                 f"[{output_video}]"
             )
             filters.append(

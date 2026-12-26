@@ -8,6 +8,10 @@ semantic-versioning history.
 
 ## Unreleased
 
+- The live preview shows every Transition as the export does, and blends the footage sound
+  across it. Choosing a Transition shows its middle at once.
+- Clips in an exported film start on time however many there are. Each Cut used to add up to
+  a frame, so a film with many short Clips ran late and could lose footage at a Transition.
 - The editor has three steps: Create, Edit and Export. Storyboard is gone. A Story tool in
   Edit shows the description and then the film as a script, with each Clip's picture,
   description and length. The AI's stories, their words and the Clips they leave out are

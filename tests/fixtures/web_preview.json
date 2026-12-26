@@ -9,7 +9,11 @@
     {"name": "one-second clips in a row are each shown in full", "clips": [{"id": 1, "start": 1, "end": 2}, {"id": 2, "start": 5, "end": 6}, {"id": 3, "start": 3, "end": 4}, {"id": 4, "start": 10, "end": 11}], "film_seconds": 4,
       "moments": [{"at": 0.1, "clip": 1, "source": 1.1}, {"at": 1.1, "clip": 2, "source": 5.1}, {"at": 1.9, "clip": 2, "source": 5.9}, {"at": 2.1, "clip": 3, "source": 3.1}, {"at": 3.1, "clip": 4, "source": 10.1}, {"at": 3.9, "clip": 4, "source": 10.9}]},
     {"name": "a split clip plays on without a break", "clips": [{"id": 1, "start": 2, "end": 3.5}, {"id": 2, "start": 3.5, "end": 5}, {"id": 3, "start": 9, "end": 10}], "film_seconds": 4,
-      "moments": [{"at": 1.4, "clip": 1, "source": 3.4}, {"at": 1.7, "clip": 2, "source": 3.7}, {"at": 3.5, "clip": 3, "source": 9.5}]}
+      "moments": [{"at": 1.4, "clip": 1, "source": 3.4}, {"at": 1.7, "clip": 2, "source": 3.7}, {"at": 3.5, "clip": 3, "source": 9.5}]},
+    {"name": "clips from the same video overlap for a transition", "clips": [{"id": 1, "start": 1, "end": 3}, {"id": 2, "start": 8, "end": 10, "transition": "Cross dissolve"}, {"id": 3, "start": 4, "end": 6, "transition": "Slide"}], "film_seconds": 5,
+      "moments": [{"at": 1.4, "clip": 1, "source": 2.4}, {"at": 2.1, "clip": 2, "source": 8.6}, {"at": 2.9, "clip": 2, "source": 9.4}, {"at": 3.6, "clip": 3, "source": 4.6}, {"at": 4.8, "clip": 3, "source": 5.8}]},
+    {"name": "a very short clip has short transitions", "clips": [{"id": 1, "start": 1, "end": 3}, {"id": 2, "start": 8, "end": 8.6, "transition": "Wipe"}, {"id": 3, "start": 4, "end": 6, "transition": "Fade through black"}], "film_seconds": 4.3,
+      "moments": [{"at": 1.8, "clip": 1, "source": 2.8}, {"at": 2.15, "clip": 2, "source": 8.3}, {"at": 2.5, "clip": 3, "source": 4.2}, {"at": 4.1, "clip": 3, "source": 5.8}]}
   ],
   "framing": [
     {"name": "wide footage fills a wide film", "source": [320, 180], "shape": "16:9", "visible": {"left": 0, "top": 0, "width": 1, "height": 1}},
@@ -18,5 +22,30 @@
     {"name": "4:3 footage loses its top and bottom in a wide film", "source": [320, 240], "shape": "16:9", "visible": {"left": 0, "top": 0.125, "width": 1, "height": 0.75}},
     {"name": "tall footage loses its top and bottom in a wide film", "source": [240, 320], "shape": "16:9", "visible": {"left": 0, "top": 0.2891, "width": 1, "height": 0.4219}},
     {"name": "3:4 footage loses its sides in a tall film", "source": [240, 320], "shape": "9:16", "visible": {"left": 0.125, "top": 0, "width": 0.75, "height": 1}}
-  ]
+  ],
+  "looks": {
+    "clips": [{"id": 1, "start": 0, "end": 2}, {"id": 2, "start": 6, "end": 8}],
+    "transitions": [
+    {"transition": "Cross dissolve", "moments": [
+        {"at": 1.55, "progress": 0.1, "outgoing": {"opacity": 1, "left": 0, "from": 0, "volume": 0.9}, "incoming": {"opacity": 0.1, "left": 0, "from": 0, "volume": 0.1}},
+        {"at": 1.7, "progress": 0.4, "outgoing": {"opacity": 1, "left": 0, "from": 0, "volume": 0.6}, "incoming": {"opacity": 0.4, "left": 0, "from": 0, "volume": 0.4}},
+        {"at": 1.9, "progress": 0.8, "outgoing": {"opacity": 1, "left": 0, "from": 0, "volume": 0.2}, "incoming": {"opacity": 0.8, "left": 0, "from": 0, "volume": 0.8}}
+    ]},
+    {"transition": "Fade through black", "moments": [
+        {"at": 1.55, "progress": 0.1, "outgoing": {"opacity": 0.4519, "left": 0, "from": 0, "volume": 0.9}, "incoming": {"opacity": 0.0043, "left": 0, "from": 0, "volume": 0.1}},
+        {"at": 1.7, "progress": 0.4, "outgoing": {"opacity": 0.0, "left": 0, "from": 0, "volume": 0.6}, "incoming": {"opacity": 0.2, "left": 0, "from": 0, "volume": 0.4}},
+        {"at": 1.9, "progress": 0.8, "outgoing": {"opacity": 0.0, "left": 0, "from": 0, "volume": 0.2}, "incoming": {"opacity": 0.8, "left": 0, "from": 0, "volume": 0.8}}
+    ]},
+    {"transition": "Wipe", "moments": [
+        {"at": 1.55, "progress": 0.1, "outgoing": {"opacity": 1, "left": 0, "from": 0, "volume": 0.9}, "incoming": {"opacity": 1, "left": 0, "from": 0.9, "volume": 0.1}},
+        {"at": 1.7, "progress": 0.4, "outgoing": {"opacity": 1, "left": 0, "from": 0, "volume": 0.6}, "incoming": {"opacity": 1, "left": 0, "from": 0.6, "volume": 0.4}},
+        {"at": 1.9, "progress": 0.8, "outgoing": {"opacity": 1, "left": 0, "from": 0, "volume": 0.2}, "incoming": {"opacity": 1, "left": 0, "from": 0.2, "volume": 0.8}}
+    ]},
+    {"transition": "Slide", "moments": [
+        {"at": 1.55, "progress": 0.1, "outgoing": {"opacity": 1, "left": -0.1, "from": 0, "volume": 0.9}, "incoming": {"opacity": 1, "left": 0.9, "from": 0, "volume": 0.1}},
+        {"at": 1.7, "progress": 0.4, "outgoing": {"opacity": 1, "left": -0.4, "from": 0, "volume": 0.6}, "incoming": {"opacity": 1, "left": 0.6, "from": 0, "volume": 0.4}},
+        {"at": 1.9, "progress": 0.8, "outgoing": {"opacity": 1, "left": -0.8, "from": 0, "volume": 0.2}, "incoming": {"opacity": 1, "left": 0.2, "from": 0, "volume": 0.8}}
+    ]}
+    ]
+  }
 }

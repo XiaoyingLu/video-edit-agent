@@ -181,7 +181,6 @@
 .library-open span { min-width: 0; overflow-wrap: anywhere; }
 .library-open small { display: block; margin-top: 4px; opacity: .7; }
 
-.export-transitions { margin: 0; padding: 13px 2px 0; border-top: 1px solid #30323a; color: var(--muted); font-size: 11px; }
 .dropzone.dropping { border-color: var(--accent); background: #263016; }
 .dropzone .secondary-button { margin-left: auto; }
 .dropzone small { display: block; }
@@ -203,7 +202,7 @@
 .tool-panel p { margin: 0 0 10px; color: var(--soft); font-size: 11px; line-height: 1.5; }
 .workspace .film-preview { --screen-height: clamp(220px, 100vh - 440px, 720px); }
 .workspace .preview-panel { display: flex; flex-direction: column; justify-content: space-between; }
-.preview-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 12px; color: var(--soft); font-size: 11px; }
+.preview-foot { display: flex; justify-content: flex-end; padding-top: 12px; }
 .preview-foot .primary-button { flex: none; }
 
 .clip-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }

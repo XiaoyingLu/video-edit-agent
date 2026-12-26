@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { Film as FilmIcon, Maximize2, Minimize2, Pause, Play, Volume2, VolumeX } from "lucide-react";
 import { formatTime } from "./edits";
-import { shapeRatio, type Film } from "./film";
+import { clipPlace, shapeRatio, type Film } from "./film";
 import { FilmPlayer, type PlayerState } from "./filmPlayer";
 
 type Props = {
@@ -15,7 +15,12 @@ type Props = {
   startOn?: number;
 };
 
-export type FilmPreviewHandle = { showClip: (id: number) => void };
+export type FilmPreviewHandle = {
+  /** Go to where a Clip is first alone on screen. */
+  showClip: (id: number) => void;
+  /** Go to the middle of the Transition into a Clip, unless the film is playing. */
+  showTransition: (id: number) => void;
+};
 
 /** The whole film, played live. */
 export const FilmPreview = forwardRef<FilmPreviewHandle, Props>(({ film, shape, urlOf, volume, onVolume, startOn }, ref) => {
@@ -26,10 +31,14 @@ export const FilmPreview = forwardRef<FilmPreviewHandle, Props>(({ film, shape, 
   const [state, setState] = useState<PlayerState>({ time: 0, playing: false, loading: false, problem: "" });
   const [fullScreen, setFullScreen] = useState(false);
   const showClip = (id: number) => {
-    const clip = film.stretches.flatMap(stretch => stretch.clips).find(item => item.id === id);
-    if (clip) player.current?.seek(clip.at);
+    const place = clipPlace(film, id);
+    if (place) player.current?.seek(place.alone);
   };
-  useImperativeHandle(ref, () => ({ showClip }));
+  const showTransition = (id: number) => {
+    const place = clipPlace(film, id);
+    if (place && !state.playing) player.current?.seek(place.middle);
+  };
+  useImperativeHandle(ref, () => ({ showClip, showTransition }));
 
   useEffect(() => {
     const created = new FilmPlayer([first.current!, second.current!], urlOf, setState);

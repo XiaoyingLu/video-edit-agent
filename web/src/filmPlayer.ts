@@ -1,4 +1,4 @@
-import { followEdit, momentAt, planFilm, visiblePart, type Film, type Stretch } from "./film.ts";
+import { ALONE, followEdit, momentAt, planFilm, transitionLook, visiblePart, type Film, type Look, type Stretch } from "./film.ts";
 
 export type PlayerState = { time: number; playing: boolean; loading: boolean; problem: string };
 
@@ -37,6 +37,12 @@ const STOP_BEFORE = 0.05;
 /** Safari sometimes never finishes a short seek. With the footage loaded, this is long enough to wait. */
 const SEEK_LIMIT = 500;
 
+type Footage = { stretch?: Stretch; from?: Stretch; second: number };
+
+/** Whether two moments show the same picture of the same video. */
+const sameFootage = (one: Footage | undefined, other: Footage) => one !== undefined
+  && (one.stretch ?? one.from)?.source === (other.stretch ?? other.from)?.source && Math.abs(one.second - other.second) < 0.001;
+
 /**
  * Plays a whole film live in two video elements. See docs/adr/0003.
  *
@@ -44,6 +50,9 @@ const SEEK_LIMIT = 500;
  * catch up. The other gets the next Clip going out of sight, from just before its start, because
  * Safari can take half a second to start a video. If it's late, the last picture stays, so a slow
  * browser waits instead of losing the start of a Clip.
+ *
+ * During a Transition both are on screen, and the film's time follows the incoming Clip. If that
+ * Clip is late, the outgoing one plays on to its end and the Transition starts from there.
  */
 export class FilmPlayer {
   private film: Film = planFilm([]);
@@ -52,6 +61,8 @@ export class FilmPlayer {
   /** The slot for the film's current time. It is on screen once its picture is ready. */
   private current: Slot;
   private onScreen: Slot | null = null;
+  /** The slot showing the outgoing Clip while a Transition into the current one is under way. */
+  private leaving: Slot | null = null;
   private index = 0;
   private time = 0;
   private playing = false;
@@ -100,8 +111,10 @@ export class FilmPlayer {
       this.pause();
       this.time = 0;
       this.onScreen = null;
+      this.leaving = null;
       for (const slot of this.slots) slot.video.style.opacity = "0";
-    } else if (before?.index === this.index && !this.problem && before.stretch.source === after.stretch.source && Math.abs(before.second - after.second) < 0.001) {
+    } else if (before?.index === this.index && !this.problem && sameFootage(before, after)
+      && Boolean(after.joining) === Boolean(this.leaving) && (!after.joining || sameFootage(before.joining, after.joining))) {
       // The picture is still right, so playback carries on. The indexes differ while waiting at a cut.
       this.index = after.index;
       this.time = time;
@@ -113,13 +126,14 @@ export class FilmPlayer {
 
   setShape(shape: string) {
     this.shape = shape;
-    for (const slot of this.slots) this.crop(slot);
+    if (this.onScreen === this.current) this.draw();
+    else if (this.onScreen) this.place(this.onScreen, ALONE);
   }
 
   /** How loud the person hears the preview. The film itself never changes. */
   setVolume(volume: number) {
     this.volume = volume;
-    if (this.onScreen === this.current) this.current.video.volume = volume;
+    if (this.onScreen === this.current) this.draw();
   }
 
   play() {
@@ -151,6 +165,11 @@ export class FilmPlayer {
     this.frame = requestAnimationFrame(this.tick);
   };
 
+  /** The part of the film before the current one, which a Transition comes from. */
+  private get outgoing() {
+    return this.film.stretches[this.index - 1];
+  }
+
   private get spare() {
     return this.slots.find(slot => slot !== this.current)!;
   }
@@ -167,56 +186,105 @@ export class FilmPlayer {
   private startedOutside() {
     const started = this.slots.filter(slot => slot.startedAt === null && !slot.video.paused);
     for (const { video } of started) video.pause();
-    return !this.playing && !document.hidden && started.includes(this.current);
+    return !this.playing && !document.hidden && started.some(slot => slot === this.current || slot === this.leaving);
   }
 
   private follow(stretch: Stretch) {
     const { video } = this.current;
-    if (video.error) {
+    if (video.error || this.leaving?.video.error) {
       this.problem = "This browser can't play this video. It will still be in the exported film.";
       if (this.playing) this.pause();
       return;
     }
-    if (!this.ready(this.current)) return;
-    if (this.onScreen !== this.current) this.show(this.current);
+    if (!this.ready(this.current) || !this.leavingReady(stretch)) return;
+
     const next = this.film.stretches[this.index + 1];
+    // The next Clip comes in here, before this one ends if a Transition joins them.
+    const leaveAt = stretch.end - (next?.overlap ?? 0);
+    const atLeave = video.ended || video.currentTime >= leaveAt - AT_END;
+    if (this.playing) this.time = stretch.at + (atLeave ? leaveAt - stretch.start : Math.max(0, video.currentTime - stretch.start));
+    if (this.leaving && this.time - stretch.at >= stretch.overlap - AT_END) {
+      this.halt(this.leaving);
+      this.leaving = null;
+    }
+    this.draw();
     // Until the new picture moves, the old one may still be needed behind it.
-    if (next && (!this.playing || this.current.moved)) this.prepare(next, stretch.end - video.currentTime);
+    if (next && !this.leaving && (!this.playing || this.current.moved)) this.prepare(next, leaveAt - video.currentTime);
     if (!this.playing) return;
 
-    const atEnd = video.ended || video.currentTime >= stretch.end - AT_END;
-    if (!atEnd) {
-      if (this.current.startedAt === null) this.start(this.current);
-      // Something outside the page paused it, such as a media key.
-      else if (video.paused) return this.pause();
-      this.time = stretch.at + Math.max(0, video.currentTime - stretch.start);
-      if (next) this.runUp(next, stretch.end - video.currentTime);
+    if (this.leaving) this.playUntil(this.leaving, this.outgoing.end);
+    // Something outside the page paused it, such as a media key.
+    if (!atLeave && this.current.startedAt !== null && video.paused) return this.pause();
+    this.playUntil(this.current, stretch.end);
+    if (!atLeave) {
+      if (next && !this.leaving) this.runUp(next, leaveAt - video.currentTime);
       return;
     }
 
-    this.time = stretch.at + stretch.end - stretch.start;
-    this.halt(this.current);
     if (!next) {
       this.pause();
       return;
     }
     this.prepare(next, 0);
-    // If the next Clip isn't ready, the last picture stays until it is.
+    // If the next Clip isn't ready, this one plays to its end, and its last picture stays.
     if (!this.spare.video.error && !this.arrived(next)) return;
+    this.leaving = next.overlap ? this.current : null;
     this.current = this.spare;
     this.index += 1;
+    if (!this.leaving) this.halt(this.spare);
     this.follow(next);
+  }
+
+  /** Keep a video playing, and stop it on the last picture of its footage. */
+  private playUntil(slot: Slot, end: number) {
+    if (slot.video.ended || slot.video.currentTime >= end - AT_END) this.halt(slot);
+    else if (slot.startedAt === null) this.start(slot);
+  }
+
+  /** Whether the outgoing picture of a Transition can be shown, or there is none. */
+  private leavingReady(stretch: Stretch) {
+    const slot = this.leaving;
+    if (!slot) return true;
+    if (slot.source !== this.outgoing.source) {
+      // Opening another video blanks this one, which was on screen until now.
+      this.draw();
+      this.positionLeaving(stretch);
+    }
+    return this.canShow(slot, this.outgoing.source);
+  }
+
+  /** Whether a slot has a picture of this video. Once it plays, a stall must not hold up the film. */
+  private canShow(slot: Slot, source: string) {
+    return slot.source === source && (this.ready(slot) || slot.startedAt !== null);
+  }
+
+  private positionLeaving(stretch: Stretch) {
+    const from = this.outgoing;
+    const second = from.end - stretch.overlap + this.time - stretch.at;
+    this.position(this.leaving!, from.source, Math.max(from.start, Math.min(second, from.end - 0.02)));
   }
 
   /** Move to a time in the film. The old picture stays until the new one is ready. */
   private goTo(time: number) {
-    const { index, stretch, second } = momentAt(this.film, time)!;
+    const { index, stretch, second, joining } = momentAt(this.film, time)!;
     this.problem = "";
     this.index = index;
     this.time = time;
     for (const slot of this.slots) this.halt(slot);
     const hidden = this.slots.find(slot => slot !== this.onScreen)!;
-    this.current = this.onScreen?.source === stretch.source ? this.onScreen : hidden;
+    const from = joining?.from.source;
+    const kept = from !== undefined && this.leaving?.source === from && this.current.source === stretch.source;
+    // The other video of a Transition may be about to change, so don't show it any more.
+    if (this.leaving && this.onScreen && !kept) this.place(this.onScreen, ALONE);
+    if (joining) {
+      // Two videos are needed. Keep one that already has its file, so that its picture stays.
+      if (!kept) this.current = this.onScreen?.source === stretch.source && from !== stretch.source ? this.onScreen : hidden;
+      this.leaving = this.spare;
+      if (this.leaving !== this.onScreen || this.leaving.source === from) this.positionLeaving(stretch);
+    } else {
+      this.leaving = null;
+      this.current = this.onScreen?.source === stretch.source ? this.onScreen : hidden;
+    }
     // The very end of a stretch would show the picture after it.
     this.position(this.current, stretch.source, Math.max(stretch.start, Math.min(second, stretch.end - 0.02)));
   }
@@ -327,26 +395,37 @@ export class FilmPlayer {
     slot.video.pause();
   }
 
-  private show(slot: Slot) {
-    this.crop(slot);
-    this.onScreen = slot;
-    for (const each of this.slots) {
-      const shown = each === slot;
-      each.video.style.zIndex = shown ? "1" : "0";
-      each.video.volume = shown ? this.volume : 0;
-      if (shown) each.video.style.opacity = "1";
+  /** Put the film's current picture on screen, with its sound. A Transition shows once both videos can. */
+  private draw() {
+    const { transition, overlap, at } = this.film.stretches[this.index];
+    this.onScreen = this.current;
+    if (this.leaving && this.canShow(this.leaving, this.outgoing.source)) {
+      const { outgoing, incoming } = transitionLook(transition, Math.max(0, Math.min(1, (this.time - at) / overlap)));
+      this.place(this.current, incoming);
+      this.place(this.leaving, outgoing);
+    } else {
+      this.place(this.current, ALONE);
+      this.spare.video.volume = 0;
     }
+    this.current.video.style.zIndex = "1";
+    this.spare.video.style.zIndex = "0";
   }
 
-  private crop({ video }: Slot) {
+  /** Crop a video as the export does, and draw it as a Transition needs. */
+  private place({ video }: Slot, look: Look) {
     if (!video.videoWidth || !video.videoHeight) return;
     const { left, top, width, height } = visiblePart(video.videoWidth, video.videoHeight, this.shape);
+    // Transforms and clip paths are measured on the whole video, including what is cropped off.
     Object.assign(video.style, {
       width: `${100 / width}%`,
       height: `${100 / height}%`,
       left: `${-100 * left / width}%`,
       top: `${-100 * top / height}%`,
+      opacity: String(look.opacity),
+      transform: look.left ? `translateX(${100 * look.left * width}%)` : "",
+      clipPath: look.from ? `inset(0 0 0 ${100 * (left + look.from * width)}%)` : "",
     });
+    video.volume = this.volume * look.volume;
   }
 
   /** Safari only lets a video play with sound later if it was first started by a click. */
@@ -360,7 +439,8 @@ export class FilmPlayer {
   }
 
   private report() {
-    const loading = !this.problem && this.film.stretches.length > 0 && (!this.ready(this.current)
+    const waiting = !this.ready(this.current) || (this.leaving !== null && this.leaving.startedAt === null && !this.ready(this.leaving));
+    const loading = !this.problem && this.film.stretches.length > 0 && (waiting
       || (this.playing && this.current.startedAt === null));
     const state = { time: this.time, playing: this.playing, loading, problem: this.problem };
     const summary = [Math.round(state.time * 20), state.playing, state.loading, state.problem].join();

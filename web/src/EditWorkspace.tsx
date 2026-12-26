@@ -23,8 +23,6 @@ type Props = {
   urlOf: (source: string) => string;
   volume: number;
   onVolume: (volume: number) => void;
-  /** What the preview doesn't show yet. */
-  note: string;
   active: number;
   onActive: (id: number) => void;
   onChange: (change: (shots: Shot[]) => Shot[]) => void;
@@ -33,7 +31,7 @@ type Props = {
 };
 
 /** One tool at a time beside a large preview, with the film's Clips in a strip below. */
-export function EditWorkspace({ tool, onTool, story, shots, scenes, film, shape, urlOf, volume, onVolume, note, active, onActive, onChange, onAnnounce, onExport }: Props) {
+export function EditWorkspace({ tool, onTool, story, shots, scenes, film, shape, urlOf, volume, onVolume, active, onActive, onChange, onAnnounce, onExport }: Props) {
   const preview = useRef<FilmPreviewHandle>(null);
   const panel = useRef<HTMLElement>(null);
   const inFilm = filmShots(shots);
@@ -54,6 +52,11 @@ export function EditWorkspace({ tool, onTool, story, shots, scenes, film, shape,
     preview.current?.showClip(id);
   };
   const changeOpen = (change: (shot: Shot) => Shot) => onChange(shots => shots.map(shot => shot.id === open?.id ? change(shot) : shot));
+  const changeTransition = (transition: string) => {
+    if (!open) return;
+    afterChange.current = () => preview.current?.showTransition(open.id);
+    changeOpen(shot => ({ ...shot, transition }));
+  };
   const moved = (shots: Shot[], id: number, delta: -1 | 1) => moveInFilm(shots, id, delta, story.story?.beats.length);
   const canMove = (delta: -1 | 1) => open !== undefined && moved(shots, open.id, delta) !== shots;
   const move = (delta: -1 | 1) => {
@@ -97,11 +100,11 @@ export function EditWorkspace({ tool, onTool, story, shots, scenes, film, shape,
       {tool === "Story" && <StoryTool {...story} panel={panel} shots={shots} open={open} onSelect={select} onPutBack={id => include(id, true, id)}/>}
       {tool === "Clips" && <ClipsTool panel={panel} shots={shots} scenes={scenes} open={open} onSelect={select} canMove={canMove} onMove={move} onSplit={split} onLeaveOut={leaveOut}
         onTrim={(start, end) => changeOpen(shot => trimShot(shot, start, end))}
-        onTransition={transition => changeOpen(shot => ({ ...shot, transition }))}
+        onTransition={changeTransition}
         onPutBack={id => include(id, true, id)}/>}
       <section className="preview-panel">
         <FilmPreview ref={preview} film={film} shape={shape} urlOf={urlOf} volume={volume} onVolume={onVolume} startOn={open?.id}/>
-        <div className="preview-foot"><span>{note}</span><button className="primary-button" onClick={onExport}>Preview film <ArrowRight size={16}/></button></div>
+        <div className="preview-foot"><button className="primary-button" onClick={onExport}>Preview film <ArrowRight size={16}/></button></div>
       </section>
     </div>
     <ClipStrip shots={shots} selected={open?.id} onSelect={select} canMove={canMove} onMove={move}/>
