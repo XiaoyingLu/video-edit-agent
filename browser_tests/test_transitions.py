@@ -8,7 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Page, Route, expect
 
 TRANSITIONS = ["Cross dissolve", "Fade through black", "Wipe", "Slide"]
 CLIP_SECONDS = 2
@@ -212,3 +212,41 @@ def test_transitions_play_with_both_clips_and_their_sound(
     assert joining[-1]["top"]["volume"] > joining[0]["top"]["volume"]
     # Outside it, only the Clip on screen is heard.
     assert all(moment["under"]["volume"] == 0 for moment in seen if 2.1 < moment["at"] < 3.3)
+
+
+@pytest.mark.parametrize(
+    ("start_at", "late"),
+    [(1.75, "3.mp4"), (0, "2.mp4")],
+    ids=["from another Transition", "from a Clip alone"],
+)
+def test_a_whole_picture_stays_while_a_transition_loads(
+    start_at: float,
+    late: str,
+    page: Page,
+    make_ramps: Callable[[int], list[Path]],
+    open_edit: Callable[..., None],
+) -> None:
+    held: list[Route] = []
+    page.route(f"**/media/source/{late}", held.append)
+    open_edit(*make_ramps(3))
+    _choose(page, 2, "Slide")
+    _choose(page, 3, "Slide")
+    position = page.get_by_role("slider", name="Position in the film")
+    position.fill(str(start_at))
+    page.wait_for_timeout(1000)
+
+    # One of the two videos for the second Transition doesn't load.
+    position.fill("3.25")
+    expect(page.get_by_text("Loading…")).to_be_visible()
+    page.wait_for_timeout(1000)
+    page.get_by_role("slider", name="Preview volume").fill("0.5")
+    page.wait_for_timeout(200)
+
+    screen = page.locator(".film-screen").screenshot()
+    picture = _pixels(["-f", "png_pipe", "-i", "-"], screen)
+    middle = picture[90 * SIZE[0] * 3 : 91 * SIZE[0] * 3]
+    colors = [middle[x * 3 : x * 3 + 3] for x in range(SIZE[0])]
+    assert all(max(color) > 50 for color in colors), "Part of the preview is black"
+    for route in held:
+        route.continue_()
+    _wait_for_picture(page)

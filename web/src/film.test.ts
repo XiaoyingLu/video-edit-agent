@@ -91,9 +91,9 @@ test("a transition separates footage that would otherwise play on", () => {
 
 test("a clip is shown from where its transition ends, and a transition halfway", () => {
   const film = planFilm([clip(1, 0, 4), clip(2, 10, 14, { transition: "Slide" }), clip(3, 14, 16)]);
-  assert.deepEqual(clipPlace(film, 1), { alone: 0, joining: 0 });
-  assert.deepEqual(clipPlace(film, 2), { alone: 4, joining: 3.75 });
-  assert.deepEqual(clipPlace(film, 3), { alone: 7.5, joining: 7.5 });
+  assert.deepEqual(clipPlace(film, 1), { alone: 0, middle: 0 });
+  assert.deepEqual(clipPlace(film, 2), { alone: 4, middle: 3.75 });
+  assert.deepEqual(clipPlace(film, 3), { alone: 7.5, middle: 7.5 });
   assert.equal(momentAt(film, clipPlace(film, 2)!.alone)!.joining, undefined);
   assert.equal(clipPlace(film, 9), undefined);
 });

@@ -76,7 +76,7 @@ export const clipPlace = (film: Film, id: number) => {
     const clip = clips.find(item => item.id === id);
     if (!clip) continue;
     const entering = clip === clips[0] ? overlap : 0;
-    return { alone: clip.at + entering, joining: clip.at + entering / 2 };
+    return { alone: clip.at + entering, middle: clip.at + entering / 2 };
   }
   return undefined;
 };
@@ -104,18 +104,18 @@ const smoothstep = (low: number, high: number, value: number) => {
 
 /** Both pictures at a point in a transition, from 0 to 1, as FFmpeg's xfade and acrossfade make them. */
 export const transitionLook = (transition: string, progress: number): { outgoing: Look; incoming: Look } => {
-  const left = 1 - progress;
-  const outgoing = { ...ALONE, volume: left };
+  const remaining = 1 - progress;
+  const outgoing = { ...ALONE, volume: remaining };
   const incoming = { ...ALONE, volume: progress };
   if (transition === "Cross dissolve") incoming.opacity = progress;
   if (transition === "Fade through black") {
-    incoming.opacity = progress * (1 - smoothstep(0.2, 1, left));
+    incoming.opacity = progress * (1 - smoothstep(0.2, 1, remaining));
     // The export adds the two pictures. Here the incoming one also dims what is behind it.
-    outgoing.opacity = progress < 1 ? left * smoothstep(0.8, 1, left) / (1 - incoming.opacity) : 0;
+    outgoing.opacity = progress < 1 ? remaining * smoothstep(0.8, 1, remaining) / (1 - incoming.opacity) : 0;
   }
-  if (transition === "Wipe") incoming.from = left;
+  if (transition === "Wipe") incoming.from = remaining;
   if (transition === "Slide") {
-    incoming.left = left;
+    incoming.left = remaining;
     outgoing.left = -progress;
   }
   return { outgoing, incoming };

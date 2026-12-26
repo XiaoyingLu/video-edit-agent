@@ -36,7 +36,7 @@ export const FilmPreview = forwardRef<FilmPreviewHandle, Props>(({ film, shape, 
   };
   const showTransition = (id: number) => {
     const place = clipPlace(film, id);
-    if (place && !state.playing) player.current?.seek(place.joining);
+    if (place && !state.playing) player.current?.seek(place.middle);
   };
   useImperativeHandle(ref, () => ({ showClip, showTransition }));
 

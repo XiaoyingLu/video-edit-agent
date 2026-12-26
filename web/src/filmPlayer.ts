@@ -165,6 +165,11 @@ export class FilmPlayer {
     this.frame = requestAnimationFrame(this.tick);
   };
 
+  /** The part of the film before the current one, which a Transition comes from. */
+  private get outgoing() {
+    return this.film.stretches[this.index - 1];
+  }
+
   private get spare() {
     return this.slots.find(slot => slot !== this.current)!;
   }
@@ -207,7 +212,7 @@ export class FilmPlayer {
     if (next && !this.leaving && (!this.playing || this.current.moved)) this.prepare(next, leaveAt - video.currentTime);
     if (!this.playing) return;
 
-    if (this.leaving) this.playUntil(this.leaving, this.film.stretches[this.index - 1].end);
+    if (this.leaving) this.playUntil(this.leaving, this.outgoing.end);
     // Something outside the page paused it, such as a media key.
     if (!atLeave && this.current.startedAt !== null && video.paused) return this.pause();
     this.playUntil(this.current, stretch.end);
@@ -240,18 +245,21 @@ export class FilmPlayer {
   private leavingReady(stretch: Stretch) {
     const slot = this.leaving;
     if (!slot) return true;
-    const { source } = this.film.stretches[this.index - 1];
-    if (slot.source !== source) {
+    if (slot.source !== this.outgoing.source) {
       // Opening another video blanks this one, which was on screen until now.
-      this.draw(ALONE);
+      this.draw();
       this.positionLeaving(stretch);
     }
-    // Once it plays, a stall must not hold up the film.
-    return this.ready(slot) || slot.startedAt !== null;
+    return this.canShow(slot, this.outgoing.source);
+  }
+
+  /** Whether a slot has a picture of this video. Once it plays, a stall must not hold up the film. */
+  private canShow(slot: Slot, source: string) {
+    return slot.source === source && (this.ready(slot) || slot.startedAt !== null);
   }
 
   private positionLeaving(stretch: Stretch) {
-    const from = this.film.stretches[this.index - 1];
+    const from = this.outgoing;
     const second = from.end - stretch.overlap + this.time - stretch.at;
     this.position(this.leaving!, from.source, Math.max(from.start, Math.min(second, from.end - 0.02)));
   }
@@ -264,16 +272,16 @@ export class FilmPlayer {
     this.time = time;
     for (const slot of this.slots) this.halt(slot);
     const hidden = this.slots.find(slot => slot !== this.onScreen)!;
+    const from = joining?.from.source;
+    const kept = from !== undefined && this.leaving?.source === from && this.current.source === stretch.source;
+    // The other video of a Transition may be about to change, so don't show it any more.
+    if (this.leaving && this.onScreen && !kept) this.place(this.onScreen, ALONE);
     if (joining) {
       // Two videos are needed. Keep one that already has its file, so that its picture stays.
-      const from = joining.from.source;
-      const kept = this.leaving?.source === from && this.current.source === stretch.source;
       if (!kept) this.current = this.onScreen?.source === stretch.source && from !== stretch.source ? this.onScreen : hidden;
       this.leaving = this.spare;
       if (this.leaving !== this.onScreen || this.leaving.source === from) this.positionLeaving(stretch);
     } else {
-      // The other video of a Transition may be about to change, so don't show it any more.
-      if (this.leaving && this.onScreen) this.place(this.onScreen, ALONE);
       this.leaving = null;
       this.current = this.onScreen?.source === stretch.source ? this.onScreen : hidden;
     }
@@ -387,16 +395,16 @@ export class FilmPlayer {
     slot.video.pause();
   }
 
-  /** Put the film's current picture on screen, with its sound. `alone` leaves out the Transition. */
-  private draw(alone?: Look) {
+  /** Put the film's current picture on screen, with its sound. A Transition shows once both videos can. */
+  private draw() {
     const { transition, overlap, at } = this.film.stretches[this.index];
     this.onScreen = this.current;
-    if (this.leaving && !alone) {
+    if (this.leaving && this.canShow(this.leaving, this.outgoing.source)) {
       const { outgoing, incoming } = transitionLook(transition, Math.max(0, Math.min(1, (this.time - at) / overlap)));
       this.place(this.current, incoming);
       this.place(this.leaving, outgoing);
     } else {
-      this.place(this.current, alone ?? ALONE);
+      this.place(this.current, ALONE);
       this.spare.video.volume = 0;
     }
     this.current.video.style.zIndex = "1";
