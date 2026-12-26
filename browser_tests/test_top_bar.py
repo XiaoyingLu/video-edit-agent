@@ -143,7 +143,9 @@ def test_new_project_is_not_replaced_by_one_still_opening(
 ) -> None:
     create_project()
     # An empty project says how to get footage, and its button does that.
-    page.get_by_role("main").get_by_role("button", name="Start a new project").click()
+    page.get_by_role("main").get_by_role("button", name="Add your footage").click()
+    expect(page.get_by_text("Browse files")).to_be_visible()
+    _top_bar(page).get_by_role("button", name="New project").click()
     name = page.get_by_role("textbox", name="PROJECT NAME")
     expect(name).to_have_value("")
 

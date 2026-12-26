@@ -193,3 +193,6 @@
 .library-open small { display: block; margin-top: 4px; opacity: .7; }
 
 .export-transitions { margin: 0; padding: 13px 2px 0; border-top: 1px solid #30323a; color: var(--muted); font-size: 11px; }
+.dropzone.dropping { border-color: var(--accent); background: #263016; }
+.dropzone .secondary-button { margin-left: auto; }
+.dropzone small { display: block; }

@@ -39,6 +39,32 @@ def test_a_project_can_be_renamed(client: TestClient) -> None:
     assert (saved["name"], saved["brief"]) == ("Oslo", "Two days in Oslo")
 
 
+def test_only_the_details_sent_are_changed(client: TestClient) -> None:
+    project = _create(client, brief="Two days in Oslo", target_duration="30–60 seconds")
+    address = f"/api/projects/{project['id']}"
+
+    client.patch(address, json={"target_duration": "2–3 minutes"})
+    response = client.patch(address, json={"brief": ""})
+
+    assert response.status_code == 200
+    saved = client.get(address).json()
+    assert response.json() == saved
+    assert (saved["name"], saved["brief"], saved["target_duration"]) == ("Trip", "", "2–3 minutes")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"brief": None}, {"brief": "x" * 5001}, {"target_duration": "x" * 41}, {"name": None}],
+)
+def test_details_that_do_not_fit_are_refused(client: TestClient, change: dict) -> None:
+    project = _create(client, brief="Two days in Oslo")
+    address = f"/api/projects/{project['id']}"
+
+    assert client.patch(address, json=change).status_code == 422
+
+    assert client.get(address).json() == project
+
+
 @pytest.mark.parametrize("name", ["", "   ", "x" * 101])
 def test_a_project_needs_a_name(client: TestClient, name: str) -> None:
     project = _create(client)

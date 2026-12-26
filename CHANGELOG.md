@@ -8,6 +8,11 @@ semantic-versioning history.
 
 ## Unreleased
 
+- Create shows the open project's name, description, target length and shape, and saves
+  changes by itself. A new description or length doesn't change the film, and the shape
+  is the same one as in Export. Going back to Create no longer makes a second project.
+- Videos can be dropped onto the Create page. If they can't be uploaded, they can be
+  sent again to the same project, and a project without footage can be given some.
 - The browser editor has a top bar instead of a sidebar, with "All projects", the open
   project's name, its save status and "New project". Projects can be renamed in "All
   projects".
