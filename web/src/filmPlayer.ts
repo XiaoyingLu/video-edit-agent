@@ -203,7 +203,8 @@ export class FilmPlayer {
   private canChangeFile() {
     const stretch = this.film.stretches[this.index];
     if (this.playing || !stretch) return false;
-    if (this.stuckOn) return !this.holds(this.current, stretch.source) || (this.leaving !== null && !this.holds(this.leaving, this.outgoing.source));
+    // Only another file for the video that can't be played helps. Opening the same one again doesn't.
+    if (this.stuckOn) return [this.current, this.leaving].some(slot => slot && cannotPlay(slot.video) && !this.holds(slot, slot.source));
     return !this.leaving && this.ready(this.current) && !this.holds(this.current, stretch.source);
   }
 

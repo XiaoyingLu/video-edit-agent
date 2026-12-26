@@ -6,6 +6,7 @@ import json
 import shutil
 import subprocess
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -15,15 +16,8 @@ from video_edit_agent import web_api
 from video_edit_agent.artifact_tracking import register_artifact
 
 
-def _shorten_a_clip(root: Path) -> None:
-    clips = {"first": {"source_end_seconds": 1}}
-    web_api.write_json_atomic(
-        root / ".video-agent" / "user-overrides.json", {"version": 1, "clips": clips}
-    )
-
-
-def _change_a_clip_the_browser_does_not_have(root: Path) -> None:
-    clips = {"command-line-shot": {"source_end_seconds": 1}}
+def _shorten_clip(clip_id: str, root: Path) -> None:
+    clips = {clip_id: {"source_end_seconds": 1}}
     web_api.write_json_atomic(
         root / ".video-agent" / "user-overrides.json", {"version": 1, "clips": clips}
     )
@@ -59,6 +53,10 @@ def _save_records_this_editor_cannot_read(root: Path) -> None:
 def _approve_another_film(root: Path) -> None:
     timeline = {"timeline_approved": True, "clips": [{"clip_id": "command-line-shot"}]}
     web_api.write_json_atomic(root / ".video-agent" / "optimized-timeline.json", timeline)
+
+
+def _plan_another_film(root: Path) -> None:
+    web_api.write_json_atomic(root / ".video-agent" / "video-project-plan.json", {"version": 1})
 
 
 @pytest.fixture
@@ -107,9 +105,15 @@ def _command_line_files(root: Path) -> dict[Path, bytes]:
         "optimized-timeline.json",
         "soundtrack-selection.json",
         "user-overrides.json",
+        "video-project-plan.json",
     )
     files = (root / ".video-agent" / name for name in names)
     return {file: file.read_bytes() for file in files if file.exists()}
+
+
+def _finished_renders(root: Path) -> set[str]:
+    """The films kept so that exporting the same one again is quick."""
+    return {film.name for film in (root / ".video-agent" / "render-cache").glob("*.mp4")}
 
 
 def _export(client: TestClient, url: str) -> bytes:
@@ -121,12 +125,13 @@ def _export(client: TestClient, url: str) -> bytes:
 @pytest.mark.parametrize(
     "use_command_line",
     [
-        _shorten_a_clip,
-        _change_a_clip_the_browser_does_not_have,
+        pytest.param(partial(_shorten_clip, "first"), id="shorten a Clip"),
+        pytest.param(partial(_shorten_clip, "command-line-shot"), id="shorten another film's"),
         _choose_a_soundtrack,
         _analyze_before_the_browser_does,
         _save_records_this_editor_cannot_read,
         _approve_another_film,
+        _plan_another_film,
     ],
 )
 def test_the_film_is_the_same_after_using_the_command_line(
@@ -134,9 +139,12 @@ def test_the_film_is_the_same_after_using_the_command_line(
 ) -> None:
     client, url, root = project
     film = _export(client, url)
+    renders = _finished_renders(root)
 
     use_command_line(root)
     before = _command_line_files(root)
 
     assert _export(client, url) == film
     assert _command_line_files(root) == before
+    assert len(renders) == 1
+    assert _finished_renders(root) == renders, "The same film was rendered again"
