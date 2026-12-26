@@ -109,6 +109,7 @@ def test_export_project_renders_included_clips_and_returns_mp4(tmp_path, monkeyp
         output_aspect_ratio,
         output_resolution,
         output_frame_rate,
+        use_command_line_choices,
     ):
         from video_edit_agent.editing.timeline_schemas import ProjectDraftTimeline
 
