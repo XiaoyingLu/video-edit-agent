@@ -6,7 +6,7 @@ import { filmShots, splitShot, trimShot, type Shot } from "./edits";
 import type { Film } from "./film";
 import { FilmPreview, type FilmPreviewHandle } from "./FilmPreview";
 import { moveInFilm } from "./story";
-import { StoryTool, type StoryWords } from "./StoryTool";
+import { StoryTool, type StoryDetails } from "./StoryTool";
 
 export type Tool = "Story" | "Clips";
 
@@ -15,7 +15,7 @@ const tools: { name: Tool; icon: typeof FilmIcon }[] = [{ name: "Story", icon: B
 type Props = {
   tool: Tool;
   onTool: (tool: Tool) => void;
-  words: StoryWords;
+  story: StoryDetails;
   shots: Shot[];
   scenes: any[];
   film: Film;
@@ -33,7 +33,7 @@ type Props = {
 };
 
 /** One tool at a time beside a large preview, with the film's Clips in a strip below. */
-export function EditWorkspace({ tool, onTool, words, shots, scenes, film, shape, urlOf, volume, onVolume, note, active, onActive, onChange, onAnnounce, onExport }: Props) {
+export function EditWorkspace({ tool, onTool, story, shots, scenes, film, shape, urlOf, volume, onVolume, note, active, onActive, onChange, onAnnounce, onExport }: Props) {
   const preview = useRef<FilmPreviewHandle>(null);
   const panel = useRef<HTMLElement>(null);
   const inFilm = filmShots(shots);
@@ -54,13 +54,20 @@ export function EditWorkspace({ tool, onTool, words, shots, scenes, film, shape,
     preview.current?.showClip(id);
   };
   const changeOpen = (change: (shot: Shot) => Shot) => onChange(shots => shots.map(shot => shot.id === open?.id ? change(shot) : shot));
+  const moved = (shots: Shot[], id: number, delta: -1 | 1) => moveInFilm(shots, id, delta, story.story?.beats.length);
+  const canMove = (delta: -1 | 1) => open !== undefined && moved(shots, open.id, delta) !== shots;
   const move = (delta: -1 | 1) => {
     if (!open) return;
+    // Joining a part without Clips doesn't change the film's order, so say what happened.
+    const result = moved(shots, open.id, delta);
+    const beat = result.find(shot => shot.id === open.id)?.beat;
+    const sameOrder = filmShots(result).every((shot, index) => shot.id === inFilm[index].id);
+    if (sameOrder && beat !== undefined) onAnnounce("Clip moved into “" + story.story?.beats[beat]?.name + "”.");
     onActive(open.id);
     // Moving a row on the page can take the focus from the button inside it.
     const focused = document.activeElement as HTMLElement | null;
     afterChange.current = () => focused?.focus({ preventScroll: true });
-    onChange(shots => moveInFilm(shots, open.id, delta));
+    onChange(shots => moved(shots, open.id, delta));
   };
   const split = () => {
     if (!open) return;
@@ -87,8 +94,8 @@ export function EditWorkspace({ tool, onTool, words, shots, scenes, film, shape,
   return <>
     <div className="workspace">
       <nav className="tool-rail" aria-label="Tools">{tools.map(({ name, icon: Icon }) => <button key={name} aria-current={tool === name} onClick={() => onTool(name)}><Icon size={19}/>{name}</button>)}</nav>
-      {tool === "Story" && <StoryTool {...words} panel={panel} shots={shots} open={open} onSelect={select} onPutBack={id => include(id, true, id)}/>}
-      {tool === "Clips" && <ClipsTool panel={panel} shots={shots} scenes={scenes} open={open} onSelect={select} onMove={move} onSplit={split} onLeaveOut={leaveOut}
+      {tool === "Story" && <StoryTool {...story} panel={panel} shots={shots} open={open} onSelect={select} onPutBack={id => include(id, true, id)}/>}
+      {tool === "Clips" && <ClipsTool panel={panel} shots={shots} scenes={scenes} open={open} onSelect={select} canMove={canMove} onMove={move} onSplit={split} onLeaveOut={leaveOut}
         onTrim={(start, end) => changeOpen(shot => trimShot(shot, start, end))}
         onTransition={transition => changeOpen(shot => ({ ...shot, transition }))}
         onPutBack={id => include(id, true, id)}/>}
@@ -97,6 +104,6 @@ export function EditWorkspace({ tool, onTool, words, shots, scenes, film, shape,
         <div className="preview-foot"><span>{note}</span><button className="primary-button" onClick={onExport}>Preview film <ArrowRight size={16}/></button></div>
       </section>
     </div>
-    <ClipStrip shots={shots} selected={open?.id} onSelect={select} onMove={move}/>
+    <ClipStrip shots={shots} selected={open?.id} onSelect={select} canMove={canMove} onMove={move}/>
   </>;
 }

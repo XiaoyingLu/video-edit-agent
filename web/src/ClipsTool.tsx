@@ -14,6 +14,7 @@ type Props = {
   onSelect: (id: number) => void;
   onTrim: (start: number, end: number) => void;
   onTransition: (transition: string) => void;
+  canMove: (delta: -1 | 1) => boolean;
   onMove: (delta: -1 | 1) => void;
   onSplit: () => void;
   onLeaveOut: () => void;
@@ -21,7 +22,7 @@ type Props = {
 };
 
 /** Every Clip in the film, with the selected one open to change, and those left out below. */
-export function ClipsTool({ panel, shots, scenes, open, onSelect, onTrim, onTransition, onMove, onSplit, onLeaveOut, onPutBack }: Props) {
+export function ClipsTool({ panel, shots, scenes, open, onSelect, onTrim, onTransition, canMove, onMove, onSplit, onLeaveOut, onPutBack }: Props) {
   const inFilm = filmShots(shots);
   const index = inFilm.findIndex(shot => shot.id === open?.id);
   const openRow = useOpenRow<HTMLLIElement>(panel, open?.id, index);
@@ -35,7 +36,7 @@ export function ClipsTool({ panel, shots, scenes, open, onSelect, onTrim, onTran
       </label>
       {first && <p>The first Clip always enters with a Cut.{shot.transition !== "Cut" && ` “${shot.transition}” is kept in case you move it.`}</p>}
       <div className="clip-actions">
-        <MoveButtons index={index} count={inFilm.length} onMove={onMove}/>
+        <MoveButtons canMove={canMove} onMove={onMove}/>
         <button className="secondary-button" onClick={onSplit}><Scissors size={14}/> Split at midpoint</button>
         <button className="secondary-button" onClick={onLeaveOut}><Trash2 size={14}/> Leave out</button>
       </div>

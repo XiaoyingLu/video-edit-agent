@@ -13,7 +13,7 @@ export function LeftOutClips({ shots, onPutBack }: { shots: Shot[]; onPutBack: (
     <p>These aren't in the film. Putting one back keeps its trim, Transition and place.</p>
     <ul className="clip-list" aria-label="Left out">{leftOut.map(shot => <li key={shot.id}>
       <div className="clip-row">
-        <ClipPicture shot={shot}/><span><small>{shot.duration.toFixed(1)} sec</small><b>{shot.title}</b></span>
+        <ClipPicture shot={shot}/><span><small>{shot.duration.toFixed(1)} sec</small><b>{shot.title}</b>{shot.note && <small>{shot.note}</small>}</span>
         <button className="secondary-button" aria-label={"Put back " + shot.title} onClick={() => onPutBack(shot.id)}><Undo2 size={14}/> Put back</button>
       </div>
     </li>)}</ul>

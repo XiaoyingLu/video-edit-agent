@@ -144,6 +144,40 @@ def test_parts_of_a_story_keep_their_clips_and_words(
     _strip(page).get_by_role("button", name="Move earlier").click()
     expect_parts([], ["2.0", "3.0"], ["5.0", "4.0"])
 
+    # A part without Clips can get one again.
+    _strip(page).get_by_role("button", name=re.compile(r"^1\. ")).click()
+    _strip(page).get_by_role("button", name="Move earlier").click()
+    expect_parts(["2.0"], ["3.0"], ["5.0", "4.0"])
+    expect(page.get_by_text("Clip moved into “Part 2”")).to_be_visible()
+
+
+def test_new_stories_stay_open_when_the_tool_changes(
+    page: Page,
+    ollama: FakeOllama,
+    make_footage: Callable[..., Path],
+    open_edit: Callable[..., None],
+) -> None:
+    open_edit(*[make_footage(f"{seconds}.mp4", ["red"], seconds) for seconds in (2, 3, 4)])
+    beats = [{"clips": [n], "line": f"Line {n}.", "name": f"Part {n}"} for n in (2, 1, 3)]
+    ollama.answer = json.dumps({"idea": "Naps.", "beats": beats, "title": "Nap", "moment": "Hm."})
+    _tool(page, "Story").click()
+    page.get_by_role("button", name="Find a story").click()
+    page.get_by_role("button", name="Try another story").click(timeout=30_000)
+    _tool(page, "Clips").click()
+    _tool(page, "Story").click()
+    expect(page.get_by_text("STORY 2 OF 3")).to_be_visible()
+    page.get_by_role("button", name="Not now").click()
+    _tool(page, "Clips").click()
+    # Without any Clip in the film, Story still offers a way to put one back.
+    for _ in range(3):
+        page.get_by_role("button", name="Leave out").click()
+    _tool(page, "Story").click()
+    expect(page.get_by_role("button", name="See the stories")).to_be_visible()
+    left_out = _story(page).get_by_role("list", name="Left out")
+    expect(left_out.get_by_role("listitem").first).to_contain_text("establishing · serene")
+    left_out.get_by_role("button", name="Put back").first.click()
+    expect(page.locator(".strip-clip")).to_have_count(1)
+
 
 def test_a_failed_first_analysis_can_be_retried_in_edit(
     page: Page,

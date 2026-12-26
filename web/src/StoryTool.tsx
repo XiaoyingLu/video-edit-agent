@@ -6,7 +6,7 @@ import { filmParts, type AcceptedStory } from "./story";
 import { BeatHeading } from "./StoryPanel";
 
 /** What the Story tool shows besides the Clips. */
-export type StoryWords = {
+export type StoryDetails = {
   description: string;
   onChangeDescription: () => void;
   /** The AI's stories to choose from. */
@@ -17,7 +17,7 @@ export type StoryWords = {
   onSave: (story: AcceptedStory) => void;
 };
 
-type Props = StoryWords & {
+type Props = StoryDetails & {
   panel: RefObject<HTMLElement>;
   shots: Shot[];
   /** The Clip that is open. It is always in the film. */
@@ -50,6 +50,6 @@ export function StoryTool({ panel, shots, open, onSelect, onPutBack, description
         </button>;
       })}
     </li>)}</ol>
-    {story && <LeftOutClips shots={shots} onPutBack={onPutBack}/>}
+    {(story || inFilm.length === 0) && <LeftOutClips shots={shots} onPutBack={onPutBack}/>}
   </section>;
 }

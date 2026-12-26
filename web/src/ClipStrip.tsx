@@ -2,10 +2,10 @@ import { useEffect, useRef } from "react";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { filmPlaces, filmSeconds, formatMoment, type Shot } from "./edits";
 
-/** Buttons that move the selected Clip. At the film's edges they do nothing, but keep the keyboard focus. */
-export function MoveButtons({ index, count, onMove }: { /** The Clip's place in the film, from 0. */ index: number; count: number; onMove: (delta: -1 | 1) => void }) {
+/** Buttons that move the selected Clip. When it can't move further they do nothing, but keep the keyboard focus. */
+export function MoveButtons({ canMove, onMove }: { canMove: (delta: -1 | 1) => boolean; onMove: (delta: -1 | 1) => void }) {
   const button = (delta: -1 | 1, name: string, Icon: typeof ArrowLeft) => {
-    const possible = index >= 0 && index + delta >= 0 && index + delta < count;
+    const possible = canMove(delta);
     return <button className="secondary-button" aria-label={name} title={name} aria-disabled={!possible} onClick={() => possible && onMove(delta)}><Icon size={15}/></button>;
   };
   return <div className="move-buttons">{button(-1, "Move earlier", ArrowLeft)}{button(1, "Move later", ArrowRight)}</div>;
@@ -15,11 +15,12 @@ type Props = {
   shots: Shot[];
   selected?: number;
   onSelect: (id: number) => void;
+  canMove: (delta: -1 | 1) => boolean;
   onMove: (delta: -1 | 1) => void;
 };
 
 /** The film's Clips in order. Above each is the time it starts in the exported film. */
-export function ClipStrip({ shots, selected, onSelect, onMove }: Props) {
+export function ClipStrip({ shots, selected, onSelect, canMove, onMove }: Props) {
   const places = filmPlaces(shots);
   const seconds = filmSeconds(shots);
   const index = places.findIndex(({ shot }) => shot.id === selected);
@@ -28,7 +29,7 @@ export function ClipStrip({ shots, selected, onSelect, onMove }: Props) {
 
   return <section className="clip-strip" role="group" aria-label="Clips in your film">
     <div className="strip-header">
-      <MoveButtons index={index} count={places.length} onMove={onMove}/>
+      <MoveButtons canMove={canMove} onMove={onMove}/>
       <span>{places.length} {places.length === 1 ? "Clip" : "Clips"}</span>
       <span className="strip-length">Film length <time>{formatMoment(seconds)}</time></span>
     </div>

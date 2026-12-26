@@ -10,6 +10,9 @@ type Stories = {
   accepted: AcceptedStory | null;
 };
 
+/** Which of the drafts is shown. Until the person chooses, drafts are open only when no story is in use. */
+export type Browsing = { shown: number; open?: boolean };
+
 const POLL_MS = 2000;
 const voices: Record<string, string> = { thoughtful: "Thoughtful", tender: "Tender", funny: "Funny" };
 
@@ -26,9 +29,13 @@ const request = async (url: string, options?: RequestInit): Promise<Stories> => 
 export function useStories(projectId: string | null, /** Whether the page shows a film. */ open: boolean, analyzed: boolean, /** Changes each time the film is loaded again. */ film: unknown, onError: (message: string) => void) {
   const [stories, setStories] = useState<Stories | null>(null);
   const url = "/api/projects/" + projectId + "/stories";
+  // Kept here, so that it stays the same when another tool is open.
+  const [browsing, setBrowsing] = useState<Browsing>({ shown: 0 });
   const running = stories?.status === "running";
 
   useEffect(() => setStories(null), [projectId, open, film]);
+  useEffect(() => setBrowsing({ shown: 0 }), [projectId]);
+  useEffect(() => { if (running) setBrowsing({ shown: 0, open: true }); }, [running]);
 
   useEffect(() => {
     if (!projectId || !open) return;
@@ -52,7 +59,7 @@ export function useStories(projectId: string | null, /** Whether the page shows 
   }, [url, running]);
 
   return {
-    stories,
+    stories, browsing, browse: setBrowsing,
     write: () => request(url, { method: "POST" }).then(setStories, error => onError(error.message)),
     /** Show the accepted story at once, and save it. */
     accept: (accepted: AcceptedStory | null) => {
@@ -66,6 +73,8 @@ export function useStories(projectId: string | null, /** Whether the page shows 
 
 type Props = {
   stories: Stories;
+  browsing: Browsing;
+  onBrowse: (browsing: Browsing) => void;
   story: AcceptedStory | null;
   pictureOf: (sceneId: string) => string;
   /** Missing when the last analysis has not finished, because writing needs it. */
@@ -78,15 +87,11 @@ type Props = {
   tooShort?: string;
 };
 
-export function StoryPanel({ stories, story, pictureOf, onWrite, onUse, onEdit, onSave, onUndo, tooShort }: Props) {
+export function StoryPanel({ stories, browsing, onBrowse, story, pictureOf, onWrite, onUse, onEdit, onSave, onUndo, tooShort }: Props) {
   const { status, progress, error, drafts } = stories;
-  const [shown, setShown] = useState(0);
-  const [browsing, setBrowsing] = useState(!story);
-  useEffect(() => {
-    if (status === "running") { setShown(0); setBrowsing(true); }
-  }, [status]);
-  const draft = browsing && status !== "running" ? drafts[shown % Math.max(1, drafts.length)] : undefined;
-  const another = () => { setShown((shown + 1) % drafts.length); setBrowsing(true); };
+  const { shown, open = !story } = browsing;
+  const draft = open && status !== "running" ? drafts[shown % Math.max(1, drafts.length)] : undefined;
+  const another = () => onBrowse({ shown: (shown + 1) % drafts.length, open: true });
 
   return <div className="story-panel">
     {status === "running" && <div className="story-writing" role="status">
@@ -106,10 +111,10 @@ export function StoryPanel({ stories, story, pictureOf, onWrite, onUse, onEdit, 
         <div><b>{beat.name}</b><p>{beat.line}</p></div>
       </li>)}</ol>
       <div className="story-actions">
-        <button className="primary-button" onClick={() => { onUse(draft); setBrowsing(false); }}>Use this story</button>
+        <button className="primary-button" onClick={() => { onUse(draft); onBrowse({ shown, open: false }); }}>Use this story</button>
         {drafts.length > 1 && <button className="secondary-button" onClick={another}>Try another story</button>}
         <button className="secondary-button" disabled={!onWrite} onClick={onWrite}><RefreshCw size={14}/> Write new ones</button>
-        <button className="story-quiet" onClick={() => setBrowsing(false)}>{story ? "Keep my story" : "Not now"}</button>
+        <button className="story-quiet" onClick={() => onBrowse({ shown, open: false })}>{story ? "Keep my story" : "Not now"}</button>
       </div>
       <small>Using a story puts your clips in its order, and shortens long ones if the film would run over. The words stay here for now and don't appear in the film.</small>
     </div>}
@@ -120,7 +125,7 @@ export function StoryPanel({ stories, story, pictureOf, onWrite, onUse, onEdit, 
       {tooShort && <p>{tooShort}</p>}
     </div>}
     {!draft && status !== "running" && (story || drafts.length > 0) && <div className="story-actions">
-      {drafts.length > 0 ? <button className="secondary-button" onClick={story ? another : () => setBrowsing(true)}>{story ? "Try another story" : "See the stories"}</button>
+      {drafts.length > 0 ? <button className="secondary-button" onClick={story ? another : () => onBrowse({ shown, open: true })}>{story ? "Try another story" : "See the stories"}</button>
         : <button className="secondary-button" disabled={!onWrite} onClick={onWrite}><Sparkles size={14}/> Write new stories</button>}
       {onUndo && <button className="secondary-button" onClick={onUndo}><Undo2 size={14}/> Go back to my order</button>}
     </div>}

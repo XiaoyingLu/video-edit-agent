@@ -63,7 +63,7 @@ test("trimming or splitting a clip across scenes describes what is left", () => 
   const [shot] = build([{ clip_id: "1", scene_id: "s0", source_video_path: "source/a.mp4", start_seconds: 2, end_seconds: 14 }]);
   assert.equal(shot.title, "city");
   const [trimmed] = describeShots("p", scenes, [trimShot(shot, 9, 14)]);
-  assert.deepEqual([trimmed.title, trimmed.sceneId, trimmed.duration, trimmed.place], ["lake", "s1", 5, "00:09 – 00:14"]);
+  assert.deepEqual([trimmed.title, trimmed.sceneId, trimmed.duration], ["lake", "s1", 5]);
   const halves = describeShots("p", scenes, splitShot([trimShot(shot, 4, 18)], 1));
   assert.deepEqual(halves.map(half => half.title), ["city", "lake"]);
 });

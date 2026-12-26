@@ -63,6 +63,24 @@ test("moving a clip in the film passes the next clip that is in it", () => {
   assert.deepEqual(outlineOf(moveInFilm(story, 4, -1)), [[1, 0], [4, 0], [2, 0], [3, 0], [5, 1]]);
 });
 
+test("a clip can move into a part of the story that has no clips in the film", () => {
+  const list = (...clips: [number, number | undefined, boolean?][]) => clips.map(([id, beat, selected = true]) => ({ id, beat, selected }) as Shot);
+  const outlineOf = (shots: Shot[]) => shots.map(shot => [shot.id, shot.beat]);
+  // Clip 2 is left out, so the middle part is empty. It is entered from both sides.
+  const shots = list([1, 0], [2, 1, false], [3, 2]);
+  assert.deepEqual(outlineOf(moveInFilm(shots, 1, 1, 3)), [[1, 1], [2, 1], [3, 2]]);
+  assert.deepEqual(outlineOf(moveInFilm(shots, 3, -1, 3)), [[1, 0], [2, 1], [3, 1]]);
+  // At the film's edges too. A move that empties a part can be taken back.
+  const passed = moveInFilm(list([1, 0], [2, 1]), 1, 1, 2);
+  assert.deepEqual(outlineOf(passed), [[2, 1], [1, 1]]);
+  const back = moveInFilm(moveInFilm(passed, 1, -1, 2), 1, -1, 2);
+  assert.deepEqual(outlineOf(back), [[1, 0], [2, 1]]);
+  assert.equal(moveInFilm(back, 1, -1, 2), back);
+  assert.deepEqual(outlineOf(moveInFilm(list([1, 0], [2, 0]), 2, 1, 2)), [[1, 0], [2, 1]]);
+  // A clip outside every part goes back into the nearest one.
+  assert.deepEqual(outlineOf(moveInFilm(list([1, 0], [2, undefined]), 2, -1, 2)), [[1, 0], [2, 1]]);
+});
+
 test("the target length is read from the project's label", () => {
   assert.deepEqual(targetSeconds("60–90 seconds"), { min: 60, max: 90 });
   assert.deepEqual(targetSeconds("2–3 minutes"), { min: 120, max: 180 });

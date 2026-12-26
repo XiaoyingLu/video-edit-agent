@@ -1,4 +1,4 @@
-export type Shot = { id: number; title: string; place: string; duration: number; start: number; end: number; image: string; note: string; transition: string; selected: boolean; sceneId?: string; sourceVideoPath?: string; /** Which part of the accepted story it belongs to, from 0. */ beat?: number };
+export type Shot = { id: number; title: string; duration: number; start: number; end: number; image: string; note: string; transition: string; selected: boolean; sceneId?: string; sourceVideoPath?: string; /** Which part of the accepted story it belongs to, from 0. */ beat?: number };
 
 export const formatTime = (seconds: number) => `${Math.floor(seconds / 60).toString().padStart(2, "0")}:${Math.floor(seconds % 60).toString().padStart(2, "0")}`;
 
@@ -44,7 +44,7 @@ export const filmSeconds = (shots: Shot[]) => {
 };
 
 const timesOf = (start: number, end: number) => ({
-  start, end, duration: Math.max(0.1, end - start), place: formatTime(start) + " – " + formatTime(end),
+  start, end, duration: Math.max(0.1, end - start),
 });
 
 export const trimShot = (shot: Shot, start: number, end: number): Shot => ({ ...shot, ...timesOf(start, end) });
