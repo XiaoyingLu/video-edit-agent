@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -105,12 +106,14 @@ def _preview_color(page: Page, picture: Path, across: float = 0.5) -> str:
 
 
 def test_make_a_film_from_uploaded_footage(
-    page: Page, browser: Browser, footage: Path, tmp_path: Path
+    page: Page,
+    browser: Browser,
+    footage: Path,
+    tmp_path: Path,
+    create_project: Callable[..., None],
 ) -> None:
     # Create a project and upload footage. Analysis starts by itself.
-    page.get_by_role("textbox").first.fill("Tiny film")
-    page.locator("input[type=file]").set_input_files(footage)
-    page.get_by_role("button", name="Create project").click()
+    create_project(footage)
 
     # The first draft has a Clip from each Scene, described by the model.
     clips = page.get_by_role("article")

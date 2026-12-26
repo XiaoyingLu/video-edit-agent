@@ -8,6 +8,14 @@ semantic-versioning history.
 
 ## Unreleased
 
+- The browser editor has a top bar instead of a sidebar, with "All projects", the open
+  project's name, its save status and "New project". Projects can be renamed in "All
+  projects".
+- Controls that did nothing and made-up information are gone from the browser editor,
+  including the sample Clips, confidence scores and stock suggestions. The sample name
+  and description are only examples now, and are never submitted. Older projects that
+  still have the sample description are treated as having none.
+- The browser editor contacts no other website. Its fonts come with the app.
 - Adding footage to a project keeps its analysis and its saved film, and only the new
   videos are analyzed. Videos finished before an analysis stopped aren't analyzed again
   when others are added.

@@ -1,4 +1,4 @@
-export type Shot = { id: number; title: string; place: string; duration: number; start: number; end: number; image: string; note: string; transition: string; selected: boolean; confidence?: number; sceneId?: string; sourceVideoPath?: string; /** Which part of the accepted story it belongs to, from 0. */ beat?: number };
+export type Shot = { id: number; title: string; place: string; duration: number; start: number; end: number; image: string; note: string; transition: string; selected: boolean; sceneId?: string; sourceVideoPath?: string; /** Which part of the accepted story it belongs to, from 0. */ beat?: number };
 
 export const formatTime = (seconds: number) => `${Math.floor(seconds / 60).toString().padStart(2, "0")}:${Math.floor(seconds % 60).toString().padStart(2, "0")}`;
 
@@ -58,7 +58,6 @@ export const describeShots = (projectId: string, scenes: any[], shots: Shot[]): 
     image: firstFrame
       ? "/api/projects/" + projectId + "/frames/" + firstFrame.split("/").map(encodeURIComponent).join("/")
       : "",
-    confidence: scene.observations?.[0]?.confidence,
     sceneId: scene.scene_id,
     note: [scene.story_function, scene.dominant_mood].filter(Boolean).join(" · "),
   };

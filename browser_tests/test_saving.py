@@ -16,7 +16,7 @@ from tests.fake_ollama import FakeOllama
 def _open_project(page: Page) -> None:
     page.goto("/")
     page.get_by_role("button", name="All projects").click()
-    page.locator("button", has_text="A weekend in the mountains").last.click()
+    page.locator("button", has_text="Tiny film").last.click()
 
 
 def _open_edit(page: Page) -> None:
@@ -99,7 +99,7 @@ def test_a_failed_save_keeps_the_changes_and_can_be_tried_again(film: Page) -> N
     expect(try_again).to_be_visible()
     # Changes that aren't saved would be lost by opening another project.
     film.get_by_role("button", name="All projects").click()
-    film.locator("button", has_text="A weekend in the mountains").last.click()
+    film.locator("button", has_text="Tiny film").last.click()
     expect(film.get_by_role("alert")).to_contain_text("Could not leave this film")
     film.get_by_role("button", name="Close project library").click()
     _expect_end(film, "2.5")
@@ -135,11 +135,13 @@ def test_a_save_whose_answer_was_lost_is_not_mistaken_for_another_tab(
 
 
 def test_a_finished_analysis_keeps_changes_that_could_not_be_saved(
-    page: Page, ollama: FakeOllama, make_footage: Callable[..., Path]
+    page: Page,
+    ollama: FakeOllama,
+    make_footage: Callable[..., Path],
+    create_project: Callable[..., None],
 ) -> None:
     ollama.delay_seconds = 1.5  # Leave time to change the shape during the analysis.
-    page.locator("input[type=file]").set_input_files(make_footage("a.mp4", ["red"], seconds=4))
-    page.get_by_role("button", name="Create project").click()
+    create_project(make_footage("a.mp4", ["red"], seconds=4))
     expect(page.get_by_text("ANALYSIS IN PROGRESS")).to_be_visible()
     page.route(
         "**/api/projects/*/edit",
