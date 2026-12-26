@@ -1,13 +1,21 @@
 import { useEffect, useRef } from "react";
-import { ArrowRight, Film as FilmIcon } from "lucide-react";
+import { ArrowRight, BookOpen, Film as FilmIcon } from "lucide-react";
 import { ClipsTool } from "./ClipsTool";
 import { ClipStrip } from "./ClipStrip";
 import { filmShots, splitShot, trimShot, type Shot } from "./edits";
 import type { Film } from "./film";
 import { FilmPreview, type FilmPreviewHandle } from "./FilmPreview";
 import { moveInFilm } from "./story";
+import { StoryTool, type StoryWords } from "./StoryTool";
+
+export type Tool = "Story" | "Clips";
+
+const tools: { name: Tool; icon: typeof FilmIcon }[] = [{ name: "Story", icon: BookOpen }, { name: "Clips", icon: FilmIcon }];
 
 type Props = {
+  tool: Tool;
+  onTool: (tool: Tool) => void;
+  words: StoryWords;
   shots: Shot[];
   scenes: any[];
   film: Film;
@@ -25,7 +33,7 @@ type Props = {
 };
 
 /** One tool at a time beside a large preview, with the film's Clips in a strip below. */
-export function EditWorkspace({ shots, scenes, film, shape, urlOf, volume, onVolume, note, active, onActive, onChange, onAnnounce, onExport }: Props) {
+export function EditWorkspace({ tool, onTool, words, shots, scenes, film, shape, urlOf, volume, onVolume, note, active, onActive, onChange, onAnnounce, onExport }: Props) {
   const preview = useRef<FilmPreviewHandle>(null);
   const panel = useRef<HTMLElement>(null);
   const inFilm = filmShots(shots);
@@ -37,6 +45,9 @@ export function EditWorkspace({ shots, scenes, film, shape, urlOf, volume, onVol
     afterChange.current?.();
     afterChange.current = null;
   });
+
+  // A story can change which Clip is open too, so the preview follows the open Clip.
+  useEffect(() => { if (open) preview.current?.showClip(open.id); }, [open?.id]);
 
   const select = (id: number) => {
     onActive(id);
@@ -61,7 +72,6 @@ export function EditWorkspace({ shots, scenes, film, shape, urlOf, volume, onVol
   /** Put a Clip in the film or leave it out, then continue with the Clip called `next`. */
   const include = (id: number, selected: boolean, next?: number) => {
     afterChange.current = () => {
-      if (next !== undefined) preview.current?.showClip(next);
       const target = next === undefined ? ".clip-row button" : `[data-clip="${next}"]`;
       panel.current?.querySelector<HTMLElement>(target)?.focus({ preventScroll: true });
     };
@@ -76,11 +86,12 @@ export function EditWorkspace({ shots, scenes, film, shape, urlOf, volume, onVol
 
   return <>
     <div className="workspace">
-      <nav className="tool-rail" aria-label="Tools"><button aria-current="true"><FilmIcon size={19}/>Clips</button></nav>
-      <ClipsTool panel={panel} shots={shots} scenes={scenes} open={open} onSelect={select} onMove={move} onSplit={split} onLeaveOut={leaveOut}
+      <nav className="tool-rail" aria-label="Tools">{tools.map(({ name, icon: Icon }) => <button key={name} aria-current={tool === name} onClick={() => onTool(name)}><Icon size={19}/>{name}</button>)}</nav>
+      {tool === "Story" && <StoryTool {...words} panel={panel} shots={shots} open={open} onSelect={select} onPutBack={id => include(id, true, id)}/>}
+      {tool === "Clips" && <ClipsTool panel={panel} shots={shots} scenes={scenes} open={open} onSelect={select} onMove={move} onSplit={split} onLeaveOut={leaveOut}
         onTrim={(start, end) => changeOpen(shot => trimShot(shot, start, end))}
         onTransition={transition => changeOpen(shot => ({ ...shot, transition }))}
-        onPutBack={id => include(id, true, id)}/>
+        onPutBack={id => include(id, true, id)}/>}
       <section className="preview-panel">
         <FilmPreview ref={preview} film={film} shape={shape} urlOf={urlOf} volume={volume} onVolume={onVolume} startOn={open?.id}/>
         <div className="preview-foot"><span>{note}</span><button className="primary-button" onClick={onExport}>Preview film <ArrowRight size={16}/></button></div>

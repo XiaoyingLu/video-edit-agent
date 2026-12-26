@@ -88,7 +88,7 @@ export function StoryPanel({ stories, story, pictureOf, onWrite, onUse, onEdit, 
   const draft = browsing && status !== "running" ? drafts[shown % Math.max(1, drafts.length)] : undefined;
   const another = () => { setShown((shown + 1) % drafts.length); setBrowsing(true); };
 
-  return <section className="story-panel panel" aria-label="Story">
+  return <div className="story-panel">
     {status === "running" && <div className="story-writing" role="status">
       <div className="analysis-spinner"/>
       <div><h2>{progress && progress.scene < progress.total ? "Looking for what's special in your clips" : progress ? "Writing three stories" : "Getting ready"}</h2>
@@ -124,13 +124,13 @@ export function StoryPanel({ stories, story, pictureOf, onWrite, onUse, onEdit, 
         : <button className="secondary-button" disabled={!onWrite} onClick={onWrite}><Sparkles size={14}/> Write new stories</button>}
       {onUndo && <button className="secondary-button" onClick={onUndo}><Undo2 size={14}/> Go back to my order</button>}
     </div>}
-  </section>;
+  </div>;
 }
 
-/** The name and line of a story part, above its clips. */
+/** The name and line of a Story beat, above its Clips. */
 export function BeatHeading({ story, beat, onEdit, onSave }: { story: AcceptedStory; beat?: number; onEdit: (story: AcceptedStory) => void; onSave: (story: AcceptedStory) => void }) {
   const words = beat === undefined ? undefined : story.beats[beat];
-  if (!words) return <div className="beat-heading"><b>Not in this story</b><p>Tick a clip to add it to the end of the film, or move it into a part with its arrows.</p></div>;
+  if (!words) return <div className="beat-heading"><b>Not in a part</b><p>Move these Clips into a part with the arrows below the preview.</p></div>;
   const change = (patch: Partial<typeof words>) => onEdit({ ...story, beats: story.beats.map((item, index) => index === beat ? { ...item, ...patch } : item) });
   return <div className="beat-heading">
     <input aria-label="Part name" maxLength={120} value={words.name} onChange={event => change({ name: event.target.value })} onBlur={() => onSave(story)}/>

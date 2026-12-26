@@ -107,7 +107,7 @@ export const splitShot = (shots: Shot[], id: number): Shot[] => {
   });
 };
 
-/** Convert the storyboard into the Edit's Clips, in play order. */
+/** Convert the page's Clips into the Edit's, in play order. */
 export const toEditClips = (shots: Shot[]) => shots.filter(shot => shot.sceneId && shot.sourceVideoPath).map(shot => ({
   clip_id: String(shot.id),
   scene_id: shot.sceneId,
@@ -157,7 +157,7 @@ const selectScenesForBrief = (scenes: any[], briefText: string, durationLabel: s
 };
 
 /**
- * Build the storyboard from detected scenes and the Clips of the saved Edit.
+ * Build the film from detected scenes and the Clips of the saved Edit.
  * Saved clips keep their exact footage, even if analyzing it again has moved the scenes.
  * Only a project without any gets a first draft, chosen from the brief.
  */

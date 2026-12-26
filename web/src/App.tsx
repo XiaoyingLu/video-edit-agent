@@ -1,19 +1,17 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import {
-  AlertCircle, ArrowLeft, ArrowRight, Check, Clapperboard, Clock3, Download, Film, FolderOpen,
-  Grid2X2, Scissors, Sparkles, WandSparkles, X,
-} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AlertCircle, Check, Clapperboard, Download, Film, FolderOpen, Scissors, Sparkles, X } from "lucide-react";
+import { AnalysisStatus } from "./AnalysisStatus";
 import { notResponding, problemIn, sendToSave } from "./autoSaver";
 import { CreatePage } from "./CreatePage";
 import { detailsOf, DetailsSaver, emptyDetails, type Details } from "./detailsSaver";
 import { buildShots, describeShots, filmSeconds, toEditClips, type Shot } from "./edits";
 import { EditSaver, loadEdit, shapes, type Shape } from "./editSaver";
 import { planFilm } from "./film";
-import { EditWorkspace } from "./EditWorkspace";
+import { EditWorkspace, type Tool } from "./EditWorkspace";
 import { FilmPreview } from "./FilmPreview";
-import { clipsForStory, findTrims, fitClips, moveShot, targetSeconds, undoTrims, type Trims, type AcceptedStory, type StoryDraft } from "./story";
+import { clipsForStory, findTrims, fitClips, targetSeconds, undoTrims, type Trims, type AcceptedStory, type StoryDraft } from "./story";
 import { ProjectLibrary } from "./ProjectLibrary";
-import { BeatHeading, StoryPanel, useStories } from "./StoryPanel";
+import { StoryPanel, useStories } from "./StoryPanel";
 import { TopBar } from "./TopBar";
 
 type LoadedFilm = { scenes: any[]; shots: Shot[]; saver: EditSaver };
@@ -22,27 +20,15 @@ type LoadedFilm = { scenes: any[]; shots: Shot[]; saver: EditSaver };
 const loadScenes = async (projectId: string): Promise<any[] | null> => {
   const response = await fetch("/api/projects/" + projectId + "/analysis");
   if (response.status === 404) return null;
-  if (!response.ok) throw new Error("Could not load the storyboard");
+  if (!response.ok) throw new Error("Could not load the analysis");
   return (await response.json()).scenes ?? [];
 };
 
-type Stage = "Create" | "Storyboard" | "Edit" | "Export";
-
-const analysisPhase = (event: string) => {
-  if (event === "queued" || event === "starting") return { title: "Getting analysis ready", detail: "Preparing your footage and vision model.", stage: 0 };
-  if (event.startsWith("scene_detection")) return { title: "Finding scene boundaries", detail: "Scanning the video for meaningful cuts and changes. This step can take a while on long footage.", stage: 0 };
-  if (event === "frame_workload_ready" || event === "scene_started") return { title: "Extracting key frames", detail: "Selecting representative moments from each detected scene.", stage: 1 };
-  if (event === "frame_extraction_completed") return { title: "Key frames extracted", detail: "Representative frames are ready for the vision model to describe.", stage: 2 };
-  if (event.startsWith("frame_")) return { title: "Understanding what happens", detail: "The vision model is describing each representative frame.", stage: 2 };
-  if (event.startsWith("temporal_analysis")) return { title: "Understanding scene movement", detail: "Comparing frames to understand motion and continuity.", stage: 3 };
-  if (event === "scene_completed") return { title: "Scene analysis completed", detail: "This scene is finished. Moving on to the next one.", stage: 3 };
-  if (event === "completed") return { title: "Storyboard ready", detail: "Your footage has been analyzed.", stage: 4 };
-  if (event === "failed") return { title: "Analysis needs attention", detail: "The analysis stopped before it could finish.", stage: 0 };
-  return { title: "Analyzing footage", detail: "Working through your video.", stage: 0 };
-};
+type Stage = "Create" | "Edit" | "Export";
 
 export default function App() {
   const [stage, setStage] = useState<Stage>("Create");
+  const [tool, setTool] = useState<Tool>("Story");
   const [shots, setShots] = useState<Shot[]>([]);
   const [scenes, setScenes] = useState<any[]>([]);
   const storyTrims = useRef<Trims>(new Map());
@@ -78,33 +64,15 @@ export default function App() {
   const visit = useRef(0);
   const shownProject = useRef(projectId);
   shownProject.current = projectId;
-  const current = shots.find(s => s.id === active) ?? shots[0] as Shot | undefined;
   const exportShots = shots.filter(shot => shot.selected && shot.sourceVideoPath);
   const film = useMemo(() => planFilm(shots), [shots]);
   const mediaUrl = (source: string) => "/api/projects/" + projectId + "/media/" + source.split("/").map(encodeURIComponent).join("/");
-  const selectedCount = shots.filter(s => s.selected).length;
-  const progressEvent = String(analysisProgress.event ?? "starting");
-  const progressPhase = analysisPhase(progressEvent);
-  const completedFrames = typeof analysisProgress.completed_frames === "number" ? analysisProgress.completed_frames : 0;
-  const totalFrames = typeof analysisProgress.total_frames === "number" ? analysisProgress.total_frames : 0;
-  const scanningFrames = typeof analysisProgress.frames_processed === "number" ? analysisProgress.frames_processed : 0;
-  const scanningTotalFrames = typeof analysisProgress.total_frames === "number" ? analysisProgress.total_frames : 0;
-  const isSceneScanning = progressEvent === "scene_detection_progress";
-  const progressPercent = isSceneScanning && scanningTotalFrames > 0
-    ? Math.min(100, Math.round(scanningFrames / scanningTotalFrames * 100))
-    : totalFrames > 0 ? Math.min(100, Math.round(completedFrames / totalFrames * 100)) : null;
-  const progressLabel = isSceneScanning
-    ? scanningFrames.toLocaleString() + " of " + scanningTotalFrames.toLocaleString() + " frames scanned"
-    : progressPercent === null ? "Preparing workload…" : completedFrames + " of " + totalFrames + " frames analyzed";
-  const progressSteps = ["Detect scene boundaries", "Extract representative frames", "Describe frames with AI", "Understand movement and continuity", "Build your storyboard"];
   // Whole seconds, so every page shows the same length.
   const total = useMemo(() => Math.round(filmSeconds(shots)), [shots]);
   // The preview joins every clip with a cut, so transitions make the exported film shorter.
   const transitionNote = "Transitions appear in the exported video" + (film.seconds - filmSeconds(shots) > 0.5 ? ", which will be about " + total + " seconds long." : ".");
-  const update = (id: number, patch: Partial<Shot>) => setShots(prev => prev.map(s => s.id === id ? { ...s, ...patch } : s));
   /** Change which footage clips show, and describe them by the scenes they show now. */
   const recut = (change: (shots: Shot[]) => Shot[]) => setShots(prev => describeShots(projectId ?? "", scenes, change(prev)));
-  const move = (id: number, delta: -1 | 1) => setShots(prev => moveShot(prev, id, delta));
   const announce = (message: string, isError = /could not|failed|error|missing|invalid|unavailable|not found/i.test(message)) => {
     setNotice(message);
     setNoticeIsError(isError);
@@ -144,7 +112,7 @@ export default function App() {
     const saved = await loadEdit(id);
     // Saved Clips open with the last analysis that finished, even if a later one failed or is still running.
     const found = analyzed || saved.clips.length ? await loadScenes(id) : null;
-    if (analyzed && !found) throw new Error("Could not load the storyboard");
+    if (analyzed && !found) throw new Error("Could not load the analysis");
     const scenes = found ?? [];
     const shots = found ? buildShots(id, scenes, saved.clips, brief, target_duration) : [];
     const opened = { shape: saved.shape, clips: shots.length ? toEditClips(shots) : saved.clips };
@@ -161,6 +129,7 @@ export default function App() {
   };
   /** Show a project's details, and save each change to them. */
   const showDetails = (id: string, opened: Details) => {
+    if (id !== projectId) setTool("Story");
     setProjectId(id);
     setDetails(opened);
     setDetailsSaver(new DetailsSaver(id, opened, async () => { await shownSaver.current?.keepDraft(); }));
@@ -225,7 +194,7 @@ export default function App() {
       } else {
         announce("Project created.");
       }
-      setStage("Storyboard");
+      setStage("Edit");
     } catch (error) {
       const problem = error instanceof Error ? error.message : "Could not connect to the local project service.";
       announce(created ? "The project was created, but its videos could not be added. " + problem : problem, true);
@@ -239,14 +208,14 @@ export default function App() {
     try {
       const started = await uploadFootage(projectId);
       announce("Footage added. " + analysisNotice(started));
-      setStage("Storyboard");
+      setStage("Edit");
     } catch (error) {
       announce("The videos could not be added. " + (error as Error).message, true);
     } finally {
       setBusy(false);
     }
   };
-  const openProject = async (id: string, openStage: Stage = "Storyboard") => {
+  const openProject = async (id: string, openStage: Stage = "Edit") => {
     const asked = ++visit.current;
     try {
       const { project, opened, film } = await replaceWith(leaveProject, async () => {
@@ -263,7 +232,7 @@ export default function App() {
       setHasMedia((project.media ?? []).length > 0);
       setAnalysisStatus(project.analysis_status ?? "not_started");
       setAnalysisProgress(project.analysis_progress ?? {});
-      setStage(openStage === "Edit" && !film.shots.length ? "Storyboard" : openStage);
+      setStage(openStage);
       setShowProjectLibrary(false);
       announce("Project reopened.");
     } catch (error) {
@@ -363,7 +332,7 @@ export default function App() {
         if (project.analysis_status === "completed" && shots.length) {
           // The film on the page stays, with everything the person is doing. Only its descriptions change.
           newScenes = await loadScenes(projectId);
-          if (!newScenes) throw new Error("Could not load the storyboard");
+          if (!newScenes) throw new Error("Could not load the analysis");
         } else if (project.analysis_status === "completed") {
           await saver?.finish().catch(() => undefined);
           // Keep changes that can't be saved on the page. The save status says what to do.
@@ -380,7 +349,7 @@ export default function App() {
           announce("Analysis complete. Your film stays as it was.", false);
         } else if (loaded) {
           showFilm(loaded);
-          announce("Analysis complete. " + loaded.shots.length + " clips are ready in your storyboard.");
+          announce("Analysis complete. Your first draft is ready.");
         } else if (unsaved) {
           announce("Analysis is complete, but your latest changes aren't saved, so the film stays as it is.", true);
         } else if (project.analysis_status === "failed") {
@@ -441,8 +410,11 @@ export default function App() {
     saver?.change({ shape, clips: shots.length ? toEditClips(shots) : saver.opened.clips });
   }, [saver, shape, shots]);
 
+  const tooShort = total < (targetSeconds(details.target_duration)?.min ?? 0) ? "This makes a film of about " + total + " seconds. You asked for " + details.target_duration + "." : undefined;
+  const storyDrafts = stories && <StoryPanel key={projectId} stories={stories} story={story} pictureOf={scenePicture} onWrite={analysisStatus === "completed" ? writeStories : undefined} onUse={applyStory} onEdit={editStory} onSave={acceptStory} onUndo={beforeStory ? undoStory : undefined} tooShort={tooShort}/>;
+
   const stages: { name: Stage; label: string; icon: typeof Film }[] = [
-    { name: "Create", label: "Project", icon: FolderOpen }, { name: "Storyboard", label: "Storyboard", icon: Grid2X2 },
+    { name: "Create", label: "Project", icon: FolderOpen },
     { name: "Edit", label: "Edit", icon: Scissors }, { name: "Export", label: "Export", icon: Clapperboard },
   ];
 
@@ -451,46 +423,15 @@ export default function App() {
 
     <main>
       <div className="page-wrap">
-        {stage !== "Edit" && <div className="page-heading"><div><div className="eyebrow"><Sparkles size={13}/> YOUR STORY, BEAUTIFULLY EDITED</div><h1>{stage === "Create" ? "Start with an idea." : stage === "Storyboard" ? "Shape your story." : "Ready for the world."}</h1><p>{stage === "Create" ? "Tell us what you want to remember. We'll help bring it to life." : stage === "Storyboard" ? "Your footage, thoughtfully arranged into a story. Make it yours." : "One last look before your film is ready to share."}</p></div></div>}
-        <nav className="stepper">{stages.map((s, i) => <button key={s.name} disabled={busy || s.name !== "Create" && !projectId || s.name === "Edit" && !shots.length} className={`step ${stage === s.name ? "current" : ""} ${stages.findIndex(x=>x.name===stage)>i ? "complete" : ""}`} onClick={() => setStage(s.name)}><span className="step-icon">{stages.findIndex(x=>x.name===stage)>i ? <Check size={15}/> : <s.icon size={15}/>}</span><span className="step-copy"><b>{s.name}</b><small>{s.label === "Project" ? "Add your footage" : s.label === "Storyboard" ? "Review the story" : s.label === "Edit" ? "Polish your film" : "Preview & export"}</small></span></button>)}</nav>
+        {stage !== "Edit" && <div className="page-heading"><div><div className="eyebrow"><Sparkles size={13}/> YOUR STORY, BEAUTIFULLY EDITED</div><h1>{stage === "Create" ? "Start with an idea." : "Ready for the world."}</h1><p>{stage === "Create" ? "Tell us what you want to remember. We'll help bring it to life." : "One last look before your film is ready to share."}</p></div></div>}
+        <nav className="stepper" aria-label="Steps">{stages.map((s, i) => <button key={s.name} aria-current={stage === s.name ? "step" : undefined} disabled={busy || s.name !== "Create" && !projectId} className={`step ${stage === s.name ? "current" : ""} ${stages.findIndex(x=>x.name===stage)>i ? "complete" : ""}`} onClick={() => setStage(s.name)}><span className="step-icon">{stages.findIndex(x=>x.name===stage)>i ? <Check size={15}/> : <s.icon size={15}/>}</span><span className="step-copy"><b>{s.name}</b><small>{s.label === "Project" ? "Add your footage" : s.label === "Edit" ? "Polish your film" : "Preview & export"}</small></span></button>)}</nav>
 
-        {stage === "Create" && <CreatePage details={details} onChange={changeDetails} shape={shape} onShape={setShape} open={projectId !== null} hasMedia={hasMedia} files={selectedFiles} onFiles={setSelectedFiles} onProblem={message => announce(message, true)} busy={busy} onCreate={createProject} onAddFootage={addFootage} onContinue={() => setStage(shots.length ? "Edit" : "Storyboard")}/>}
+        {stage === "Create" && <CreatePage details={details} onChange={changeDetails} shape={shape} onShape={setShape} open={projectId !== null} hasMedia={hasMedia} files={selectedFiles} onFiles={setSelectedFiles} onProblem={message => announce(message, true)} busy={busy} onCreate={createProject} onAddFootage={addFootage} onContinue={() => setStage("Edit")}/>}
 
-        {stage === "Storyboard" && <><div className="story-toolbar"><div><div className="section-title">Your story <span className="count-pill">{selectedCount} of {shots.length} clips</span></div><p className="section-subtitle">{shots.length ? "Review the clips chosen from your footage." : "Upload your footage and let the editor find the scenes."}</p></div><div className="toolbar-actions">{analysisStatus === "failed" && <button className="secondary-button" disabled={!hasMedia || startingAnalysis} onClick={startAnalysis}><WandSparkles size={15}/>{startingAnalysis ? "Starting..." : "Retry analysis"}</button>}<button className="primary-button" disabled={!shots.length} onClick={()=>setStage("Edit")}>Continue to edit <ArrowRight size={16}/></button></div></div>
-          {(analysisStatus === "queued" || analysisStatus === "running") && <section className="analysis-card panel" aria-live="polite">
-            <div className="analysis-card-heading"><div className="analysis-spinner" /><div><span className="analysis-kicker">{analysisStatus === "queued" ? "QUEUED" : "ANALYSIS IN PROGRESS"}</span><h2>{progressPhase.title}</h2><p>{progressPhase.detail}</p></div></div>
-            <div className="analysis-meter">
-              {progressPercent === null ? <div className="analysis-meter-indeterminate"><i /></div> : <div className="analysis-meter-track"><i style={{ width: progressPercent + "%" }} /></div>}
-              <div className="analysis-meter-label"><span>{progressLabel}</span>{progressPercent !== null ? <b>{progressPercent}%</b> : <b>In progress</b>}</div>
-            </div>
-            <div className="analysis-steps">{progressSteps.map((label, index) => {
-              const done = index < progressPhase.stage;
-              const activeStep = !done && index === progressPhase.stage;
-              return <div key={label} className={"analysis-step " + (done ? "done" : activeStep ? "active" : "")}><span className="analysis-step-icon">{done ? <Check size={12}/> : activeStep ? <span className="analysis-step-dot" /> : index + 1}</span><span>{label}</span></div>;
-            })}</div>
-            {Boolean(analysisProgress.video_path || analysisProgress.scene_index || analysisProgress.frame_index) && <div className="analysis-current">
-              {typeof analysisProgress.video_path === "string" && <span><b>Video</b> {analysisProgress.video_path}</span>}
-              {typeof analysisProgress.scene_index === "number" && <span><b>Scene</b> {analysisProgress.scene_index}{typeof analysisProgress.scene_count === "number" ? " of " + analysisProgress.scene_count : ""}</span>}
-              {typeof analysisProgress.frame_index === "number" && <span><b>Frame</b> {analysisProgress.frame_index}{typeof analysisProgress.frame_count === "number" ? " of " + analysisProgress.frame_count : ""}</span>}
-            </div>}
-            {typeof analysisProgress.estimated_remaining_seconds === "number" && analysisProgress.estimated_remaining_seconds > 0 && <p className="analysis-eta">Estimated time remaining: about {Math.max(1, Math.ceil(analysisProgress.estimated_remaining_seconds / 60))} min</p>}
-            <p className="analysis-reassurance">You can leave this page open. Progress is saved as each frame is analyzed, so completed work can be reused if analysis is interrupted.</p>
-          </section>}
-          {analysisStatus === "failed" && shots.length > 0 && <section className="analysis-card panel">
-            <div className="analysis-card-heading"><AlertCircle size={20}/><div><h2>Analysis needs another try</h2><p>The last analysis did not finish. Your film is safe, and you can keep working on it. Check that the vision model is available, then retry.</p></div></div>
-          </section>}
-          {shots.length > 0 && stories && <StoryPanel key={projectId} stories={stories} story={story} pictureOf={scenePicture} onWrite={analysisStatus === "completed" ? writeStories : undefined} onUse={applyStory} onEdit={editStory} onSave={acceptStory} onUndo={beforeStory ? undoStory : undefined} tooShort={total < (targetSeconds(details.target_duration)?.min ?? 0) ? "This makes a film of about " + total + " seconds. You asked for " + details.target_duration + "." : undefined}/>}
-          {!current ? <section className="empty-story panel">
-            <div className="upload-icon"><Film size={21}/></div>
-            <h2>{analysisStatus === "running" || analysisStatus === "queued" ? "Finding the scenes in your footage" : analysisStatus === "failed" ? "Analysis needs another try" : hasMedia ? "Your footage is ready to analyze" : "This project has no footage"}</h2>
-            <p>{analysisStatus === "running" || analysisStatus === "queued" ? "The editor is detecting scene boundaries, extracting frames and describing what happens." : analysisStatus === "failed" ? "The analysis did not finish. Check that the vision model is available, then retry." : hasMedia ? "Analyze your videos to turn them into a real, visual storyboard." : "Add your videos in Create. Your original files stay untouched."}</p>
-            {!hasMedia ? <button className="primary-button" onClick={() => setStage("Create")}>Add your footage <ArrowRight size={16}/></button> : null}
-          </section> : <div className="story-layout"><div className="shot-grid">{shots.map((shot, i)=><Fragment key={shot.id}>{story && (i === 0 || shots[i-1].beat !== shot.beat) && <BeatHeading story={story} beat={shot.beat} onEdit={editStory} onSave={acceptStory}/>}<article className={`shot-card ${active===shot.id?"focused":""} ${!shot.selected?"dimmed":""}`} onClick={()=>setActive(shot.id)}><div className="shot-image" style={{backgroundImage:`url(${shot.image})`}}><span className="shot-number">{String(i+1).padStart(2,"0")}</span><button className={`select-shot ${shot.selected?"checked":""}`} onClick={e=>{e.stopPropagation();update(shot.id,{selected:!shot.selected})}} aria-label="Include clip"><Check size={13}/></button><span className="shot-duration">{shot.duration.toFixed(1)}s</span></div><div className="shot-info"><b>{shot.title}</b><span>{shot.place}</span><p>{shot.note}</p><div className="shot-card-bottom"><button className="tiny-action" onClick={e=>{e.stopPropagation();move(shot.id,-1)}} aria-label="Move clip earlier"><ArrowLeft size={13}/></button><button className="tiny-action" onClick={e=>{e.stopPropagation();move(shot.id,1)}} aria-label="Move clip later"><ArrowRight size={13}/></button></div></div></article></Fragment>)}
-          </div><aside className="story-inspector"><div className="inspector-heading"><span>CLIP DETAILS</span></div><div className="inspector-preview" style={{backgroundImage:`url(${current.image})`}}><span className="preview-tag">CLIP {String(shots.findIndex(s=>s.id===current.id)+1).padStart(2,"0")}</span></div><h3>{current.title}</h3><p className="inspector-location">{current.place}</p><div className="inspector-divider"/><div className="detail-row"><span>Clip length</span><b>{current.duration.toFixed(1)} sec</b></div><div className="detail-row"><span>In your story</span><b>{current.selected?"Included":"Not included"}</b></div><div className="inspector-divider"/>{current.note && <div className="ai-reason"><span><Sparkles size={13}/> WHAT THE AI SAW</span><p>{current.note}</p></div>}<button className="full-secondary" onClick={()=>update(current.id,{selected:!current.selected})}>{current.selected?"Remove from story":"Add to story"}</button></aside></div>}
-          {shots.length > 0 ? <div className="bottom-summary"><div><span className="summary-icon"><Clock3 size={16}/></span><span><b>Your film so far</b><small>{selectedCount} selected clips · About {total} seconds</small></span></div><span className="summary-right">Your original footage is always safe <Check size={14}/></span></div> : null}
+        {stage === "Edit" && <>
+          <AnalysisStatus status={analysisStatus} progress={analysisProgress} hasFilm={shots.length > 0} hasMedia={hasMedia} starting={startingAnalysis} onRetry={startAnalysis} onAddFootage={() => setStage("Create")}/>
+          {shots.length > 0 && <EditWorkspace key={projectId} tool={tool} onTool={setTool} words={{ description: details.brief, onChangeDescription: () => setStage("Create"), drafts: storyDrafts, story, onEdit: editStory, onSave: acceptStory }} shots={shots} scenes={scenes} film={film} shape={shape} urlOf={mediaUrl} volume={previewVolume} onVolume={setPreviewVolume} note={transitionNote} active={active} onActive={setActive} onChange={recut} onAnnounce={announce} onExport={() => setStage("Export")}/>}
         </>}
-
-        {stage === "Edit" && current && <EditWorkspace key={projectId} shots={shots} scenes={scenes} film={film} shape={shape} urlOf={mediaUrl} volume={previewVolume} onVolume={setPreviewVolume} note={transitionNote} active={active} onActive={setActive} onChange={recut} onAnnounce={announce} onExport={() => setStage("Export")}/>}
 
         {stage === "Export" && <div className="export-layout"><section className="export-preview"><FilmPreview key={projectId} film={film} shape={shape} urlOf={mediaUrl} volume={previewVolume} onVolume={setPreviewVolume}/><div className="export-meta"><div><h2>{openName}</h2><p>{exportShots.length ? "Play your whole film before you export it." : "Your film preview will appear here once clips are ready."}</p></div><span className="pill"><Film size={12}/> {exportShots.length ? "Live preview" : "No preview"}</span></div>{exportShots.length > 0 && <p className="export-transitions">{transitionNote}</p>}</section><section className="export-settings"><span className="field-label">EXPORT SETTINGS</span><h2>Make it yours to keep.</h2><p>Choose how you'd like to share your film.</p><label className="field-label">VIDEO SIZE</label><select className="text-input" value={exportResolution} onChange={event=>setExportResolution(event.target.value)}><option value="1080p">1080p · Full HD</option><option value="4k">4K · Ultra HD</option><option value="720p">720p · HD</option></select><label className="field-label" htmlFor="export-shape">SHAPE</label><select
   id="export-shape"

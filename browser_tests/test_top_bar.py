@@ -31,7 +31,7 @@ def test_the_examples_are_never_submitted(
     name.fill("   ")
     expect(create).to_be_disabled()
     # Without a project there is nothing to show in the other steps.
-    for step in ("Storyboard", "Edit", "Export"):
+    for step in ("Edit", "Export"):
         expect(page.get_by_role("button", name=re.compile(f"^{step} "))).to_be_disabled()
 
     create_project()
@@ -134,7 +134,8 @@ def test_the_steps_show_nothing_made_up(
     assert left < 60
     page.get_by_role("button", name="Preview film").click()
     expect_nothing_made_up()
-    page.get_by_role("button", name="Storyboard Review the story").click()
+    page.get_by_role("button", name="Edit Polish your film").click()
+    page.get_by_role("button", name="Story", exact=True).click()
     expect_nothing_made_up()
 
 
