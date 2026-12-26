@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, Check, Clapperboard, Download, Film, FolderOpen, Scissors, Sparkles, X } from "lucide-react";
+import { AlertCircle, Check, Clapperboard, Film, FolderOpen, Scissors, Sparkles, X } from "lucide-react";
 import { AnalysisStatus } from "./AnalysisStatus";
 import { notResponding, problemIn, sendToSave } from "./autoSaver";
 import { CreatePage } from "./CreatePage";
 import { detailsOf, DetailsSaver, emptyDetails, type Details } from "./detailsSaver";
 import { buildShots, describeShots, filmSeconds, toEditClips, type Shot } from "./edits";
-import { EditSaver, loadEdit, shapes, type Shape } from "./editSaver";
+import { EditSaver, loadEdit, type Shape } from "./editSaver";
 import { planFilm } from "./film";
 import { EditWorkspace, type Tool } from "./EditWorkspace";
+import { ExportPage, type ExportSettings, type FilmPart } from "./ExportPage";
 import { FilmPreview } from "./FilmPreview";
 import { clipsForStory, findTrims, fitClips, targetSeconds, undoTrims, type Trims, type AcceptedStory, type StoryDraft } from "./story";
 import { usePreviewCopies } from "./previewCopies";
@@ -56,8 +57,7 @@ export default function App() {
   const [analysisProgress, setAnalysisProgress] = useState<Record<string, unknown>>({});
   const [startingAnalysis, setStartingAnalysis] = useState(false);
   const [previewVolume, setPreviewVolume] = useState(1);
-  const [exportResolution, setExportResolution] = useState("1080p");
-  const [exportFrameRate, setExportFrameRate] = useState(24);
+  const [exportSettings, setExportSettings] = useState<ExportSettings>({ resolution: "1080p", frameRate: 24 });
   const [exporting, setExporting] = useState(false);
   const [projects, setProjects] = useState<any[] | null>(null);
   const [showProjectLibrary, setShowProjectLibrary] = useState(false);
@@ -65,7 +65,6 @@ export default function App() {
   const visit = useRef(0);
   const shownProject = useRef(projectId);
   shownProject.current = projectId;
-  const exportShots = shots.filter(shot => shot.selected && shot.sourceVideoPath);
   const film = useMemo(() => planFilm(shots), [shots]);
   const { urlOf: mediaUrl, copies } = usePreviewCopies(projectId, film);
   // Whole seconds, so every page shows the same length.
@@ -369,7 +368,7 @@ export default function App() {
   }, [projectId, analysisStatus, saver]);
 
   const exportVideo = async () => {
-    if (!projectId || !saver || !exportShots.length || exporting) return;
+    if (!projectId || !saver || !film.stretches.length || exporting) return;
     setExporting(true);
     try {
       // The export uses the saved film, so save the one on the page first.
@@ -379,15 +378,12 @@ export default function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           revision: saver.revision,
-          resolution: exportResolution,
-          frame_rate: exportFrameRate,
+          resolution: exportSettings.resolution,
+          frame_rate: exportSettings.frameRate,
         }),
-      });
-      if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.detail ?? "Video export failed");
-      }
-      const blob = await response.blob();
+      }).catch(() => { throw new Error(notResponding); });
+      if (!response.ok) throw new Error(await problemIn(response, "Something went wrong."));
+      const blob = await response.blob().catch(() => { throw new Error(notResponding); });
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
@@ -398,7 +394,7 @@ export default function App() {
       window.URL.revokeObjectURL(url);
       announce("Your video has been rendered and downloaded.");
     } catch (error) {
-      announce(error instanceof Error ? error.message : "Video export failed.", true);
+      announce("Nothing was exported, and your film is as you left it. " + (error as Error).message, true);
     } finally {
       setExporting(false);
     }
@@ -408,6 +404,21 @@ export default function App() {
     // Without Clips on the page, such as during analysis, keep the ones the project opened with.
     saver?.change({ shape, clips: shots.length ? toEditClips(shots) : saver.opened.clips });
   }, [saver, shape, shots]);
+
+  // Where to put the focus after a link in Export has opened another step.
+  const focusOn = useRef<string[]>([]);
+  useEffect(() => {
+    const target = focusOn.current.map(selector => document.querySelector<HTMLElement>(selector)).find(Boolean);
+    focusOn.current = [];
+    target?.focus();
+  }, [stage]);
+  const changePart = (part: FilmPart) => {
+    const openClip = ".tool-panel [aria-expanded=true]";
+    const leftOut = ".tool-panel [aria-label='Left out'] button";
+    focusOn.current = part === "shape" ? ["#project-shape"] : part === "left out" ? [leftOut, openClip] : [openClip, leftOut];
+    if (part !== "shape") setTool("Clips");
+    setStage(part === "shape" ? "Create" : "Edit");
+  };
 
   const tooShort = total < (targetSeconds(details.target_duration)?.min ?? 0) ? "This makes a film of about " + total + " seconds. You asked for " + details.target_duration + "." : undefined;
   const storyDrafts = stories && <StoryPanel stories={stories} browsing={browsing} onBrowse={browse} story={story} pictureOf={scenePicture} onWrite={analysisStatus === "completed" ? writeStories : undefined} onUse={applyStory} onEdit={editStory} onSave={acceptStory} onUndo={beforeStory ? undoStory : undefined} tooShort={tooShort}/>;
@@ -433,22 +444,8 @@ export default function App() {
           {shots.length > 0 && <EditWorkspace key={projectId} tool={tool} onTool={setTool} story={{ description: details.brief, onChangeDescription: () => setStage("Create"), drafts: storyDrafts, story, onEdit: editStory, onSave: acceptStory }} shots={shots} scenes={scenes} film={film} shape={shape} urlOf={mediaUrl} copies={copies} volume={previewVolume} onVolume={setPreviewVolume} active={active} onActive={setActive} onChange={recut} onAnnounce={message => announce(message, false)} onExport={() => setStage("Export")}/>}
         </>}
 
-        {stage === "Export" && <div className="export-layout"><section className="export-preview"><FilmPreview key={projectId} film={film} shape={shape} urlOf={mediaUrl} copies={copies} volume={previewVolume} onVolume={setPreviewVolume}/><div className="export-meta"><div><h2>{openName}</h2><p>{exportShots.length ? "Play your whole film before you export it." : "Your film preview will appear here once clips are ready."}</p></div><span className="pill"><Film size={12}/> {exportShots.length ? "Live preview" : "No preview"}</span></div></section><section className="export-settings"><span className="field-label">EXPORT SETTINGS</span><h2>Make it yours to keep.</h2><p>Choose how you'd like to share your film.</p><label className="field-label">VIDEO SIZE</label><select className="text-input" value={exportResolution} onChange={event=>setExportResolution(event.target.value)}><option value="1080p">1080p · Full HD</option><option value="4k">4K · Ultra HD</option><option value="720p">720p · HD</option></select><label className="field-label" htmlFor="export-shape">SHAPE</label><select
-  id="export-shape"
-  className="text-input"
-  value={shape}
-  onChange={event => setShape(event.target.value as Shape)}
->
-  {shapes.map(name => <option key={name}>{name}</option>)}
-</select><label className="field-label">FRAME RATE</label><select
-  className="text-input"
-  value={exportFrameRate}
-  onChange={event => setExportFrameRate(Number(event.target.value))}
->
-  <option value={24}>24 fps · Cinematic</option>
-  <option value={30}>30 fps · Standard</option>
-  <option value={60}>60 fps · Smooth</option>
-</select><button className="primary-button export-button" disabled={!projectId || !exportShots.length || exporting} onClick={exportVideo}><Download size={16}/> {exporting ? "Rendering video…" : "Render & download MP4"}</button><small className="export-note">{exporting ? "Rendering and validating your selected clips. This may take a few minutes." : "Your selected clips will be rendered into a downloadable MP4."}</small></section></div>}
+        {stage === "Export" && <ExportPage name={openName} film={film} shots={shots} shape={shape} onShape={setShape} onChangePart={changePart} settings={exportSettings} onSettings={setExportSettings} exporting={exporting} onExport={exportVideo}
+          preview={<FilmPreview key={projectId} film={film} shape={shape} urlOf={mediaUrl} copies={copies} volume={previewVolume} onVolume={setPreviewVolume}/>}/>}
         <footer className="page-footer"><span>Made for the moments that matter.</span><span>FRAME <span className="footer-dot">●</span> AI VIDEO EDITOR</span></footer>
       </div>
     </main>

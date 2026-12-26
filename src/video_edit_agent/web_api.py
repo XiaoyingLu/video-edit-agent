@@ -33,7 +33,6 @@ from pydantic import (
     model_validator,
 )
 
-from .artifact_tracking import register_artifact
 from .atomic_io import write_json_atomic
 from .config import get_setting
 from .editing.ollama_client import ModelClientError, OllamaClient
@@ -715,8 +714,11 @@ def _check_clips(path: Path, clips: list[EditClip]) -> list[dict]:
         clips_end[video] = max(clips_end.get(video, 0), clip.end_seconds)
     for video, end in clips_end.items():
         source = (path / video).resolve()
-        if not source.is_relative_to((path / "source").resolve()) or not source.is_file():
+        if not source.is_relative_to((path / "source").resolve()):
             raise HTTPException(status_code=400, detail="Edit references an invalid source video")
+        if not source.is_file():
+            problem = f"{source.name} is missing from the project's source folder. Put it back."
+            raise HTTPException(status_code=400, detail=problem)
         # Scenes are inside their video, so it is only measured for a Clip that ends after them.
         known = (scene["end_seconds"] for scene in scenes if scene["source_video_path"] == video)
         if end > max(known, default=0) and end > _video_seconds(source) + VIDEO_END_TOLERANCE:
@@ -805,10 +807,6 @@ def export_project(project_id: str, request: ExportRequest) -> FileResponse:
     )
     timeline_path = path / ".video-agent" / "web-export-timeline.json"
     write_json_atomic(timeline_path, timeline)
-    # The Edit isn't a dependency: the person can keep changing it while this version renders.
-    register_artifact(
-        path, timeline_path, dependencies=[path / ".video-agent" / "understanding.json"]
-    )
 
     export_dir = path / "exports"
     export_dir.mkdir(parents=True, exist_ok=True)
@@ -822,6 +820,7 @@ def export_project(project_id: str, request: ExportRequest) -> FileResponse:
                 output_aspect_ratio=edit.shape,
                 output_resolution=request.resolution,
                 output_frame_rate=request.frame_rate,
+                use_command_line_choices=False,
             )
     except (FileNotFoundError, FileExistsError, ValueError, RenderError) as exc:
         output_path.unlink(missing_ok=True)
