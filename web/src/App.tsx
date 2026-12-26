@@ -10,6 +10,7 @@ import { planFilm } from "./film";
 import { EditWorkspace, type Tool } from "./EditWorkspace";
 import { FilmPreview } from "./FilmPreview";
 import { clipsForStory, findTrims, fitClips, targetSeconds, undoTrims, type Trims, type AcceptedStory, type StoryDraft } from "./story";
+import { usePreviewCopies } from "./previewCopies";
 import { ProjectLibrary } from "./ProjectLibrary";
 import { StoryPanel, useStories } from "./StoryPanel";
 import { TopBar } from "./TopBar";
@@ -66,7 +67,7 @@ export default function App() {
   shownProject.current = projectId;
   const exportShots = shots.filter(shot => shot.selected && shot.sourceVideoPath);
   const film = useMemo(() => planFilm(shots), [shots]);
-  const mediaUrl = (source: string) => "/api/projects/" + projectId + "/media/" + source.split("/").map(encodeURIComponent).join("/");
+  const { urlOf: mediaUrl, copies } = usePreviewCopies(projectId, film);
   // Whole seconds, so every page shows the same length.
   const total = useMemo(() => Math.round(filmSeconds(shots)), [shots]);
   /** Change which footage clips show, and describe them by the scenes they show now. */
@@ -429,10 +430,10 @@ export default function App() {
 
         {stage === "Edit" && <>
           <AnalysisStatus status={analysisStatus} progress={analysisProgress} hasFilm={shots.length > 0} hasMedia={hasMedia} starting={startingAnalysis} onRetry={startAnalysis} onAddFootage={() => setStage("Create")}/>
-          {shots.length > 0 && <EditWorkspace key={projectId} tool={tool} onTool={setTool} story={{ description: details.brief, onChangeDescription: () => setStage("Create"), drafts: storyDrafts, story, onEdit: editStory, onSave: acceptStory }} shots={shots} scenes={scenes} film={film} shape={shape} urlOf={mediaUrl} volume={previewVolume} onVolume={setPreviewVolume} active={active} onActive={setActive} onChange={recut} onAnnounce={message => announce(message, false)} onExport={() => setStage("Export")}/>}
+          {shots.length > 0 && <EditWorkspace key={projectId} tool={tool} onTool={setTool} story={{ description: details.brief, onChangeDescription: () => setStage("Create"), drafts: storyDrafts, story, onEdit: editStory, onSave: acceptStory }} shots={shots} scenes={scenes} film={film} shape={shape} urlOf={mediaUrl} copies={copies} volume={previewVolume} onVolume={setPreviewVolume} active={active} onActive={setActive} onChange={recut} onAnnounce={message => announce(message, false)} onExport={() => setStage("Export")}/>}
         </>}
 
-        {stage === "Export" && <div className="export-layout"><section className="export-preview"><FilmPreview key={projectId} film={film} shape={shape} urlOf={mediaUrl} volume={previewVolume} onVolume={setPreviewVolume}/><div className="export-meta"><div><h2>{openName}</h2><p>{exportShots.length ? "Play your whole film before you export it." : "Your film preview will appear here once clips are ready."}</p></div><span className="pill"><Film size={12}/> {exportShots.length ? "Live preview" : "No preview"}</span></div></section><section className="export-settings"><span className="field-label">EXPORT SETTINGS</span><h2>Make it yours to keep.</h2><p>Choose how you'd like to share your film.</p><label className="field-label">VIDEO SIZE</label><select className="text-input" value={exportResolution} onChange={event=>setExportResolution(event.target.value)}><option value="1080p">1080p · Full HD</option><option value="4k">4K · Ultra HD</option><option value="720p">720p · HD</option></select><label className="field-label" htmlFor="export-shape">SHAPE</label><select
+        {stage === "Export" && <div className="export-layout"><section className="export-preview"><FilmPreview key={projectId} film={film} shape={shape} urlOf={mediaUrl} copies={copies} volume={previewVolume} onVolume={setPreviewVolume}/><div className="export-meta"><div><h2>{openName}</h2><p>{exportShots.length ? "Play your whole film before you export it." : "Your film preview will appear here once clips are ready."}</p></div><span className="pill"><Film size={12}/> {exportShots.length ? "Live preview" : "No preview"}</span></div></section><section className="export-settings"><span className="field-label">EXPORT SETTINGS</span><h2>Make it yours to keep.</h2><p>Choose how you'd like to share your film.</p><label className="field-label">VIDEO SIZE</label><select className="text-input" value={exportResolution} onChange={event=>setExportResolution(event.target.value)}><option value="1080p">1080p · Full HD</option><option value="4k">4K · Ultra HD</option><option value="720p">720p · HD</option></select><label className="field-label" htmlFor="export-shape">SHAPE</label><select
   id="export-shape"
   className="text-input"
   value={shape}

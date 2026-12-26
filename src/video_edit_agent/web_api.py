@@ -42,6 +42,7 @@ from .editing.web_transitions import plan_transitions
 from .film_story import FilmStoryError, choose_models, write_film_stories
 from .media import discover_videos, probe_video
 from .media_runner import MediaError
+from .preview_copies import CopyMaker, copy_path
 from .rendering.shot_renderer import RenderError, render_approved_shot_timeline
 from .runtime_capabilities import probe_runtime_capabilities
 from .storage_cleanup import remove_unused_frames
@@ -75,12 +76,14 @@ OLD_SAMPLE_BRIEF = (
 # Hold the lock only for short project.json updates, never during uploads or analysis.
 _project_lock = threading.RLock()
 _active_uploads: Counter[str] = Counter()
+_copies = CopyMaker()
 
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     _recover_interrupted_analyses()
     yield
+    _copies.close()
 
 
 app = FastAPI(title="Video Edit Agent API", version="0.1.0", lifespan=_lifespan)
@@ -169,6 +172,11 @@ class ProjectCreate(BaseModel):
     target_duration: TargetDuration = "60–90 seconds"
     # The film's first shape. Once the Edit is saved, its shape is the one that counts.
     format: str = Field(default="16:9", max_length=40)
+
+
+class CopyRequest(BaseModel):
+    # Paths such as "source/clip.mov", those needed first at the start.
+    videos: list[str] = Field(max_length=2000)
 
 
 class ProjectChange(BaseModel):
@@ -445,6 +453,7 @@ def _analysis_to_extend(path: Path) -> VideoUnderstanding | None:
     return finished if videos - known else None
 
 
+@_copies.paused()
 def _run_project_analysis(project_id: str) -> None:
     """Run the existing resumable understanding pipeline as a background task."""
     path = _project_path(project_id)
@@ -805,14 +814,15 @@ def export_project(project_id: str, request: ExportRequest) -> FileResponse:
     export_dir.mkdir(parents=True, exist_ok=True)
     output_path = export_dir / f"video-{uuid.uuid4().hex[:12]}.mp4"
     try:
-        render_approved_shot_timeline(
-            path,
-            timeline_path=timeline_path,
-            output_path=output_path,
-            output_aspect_ratio=edit.shape,
-            output_resolution=request.resolution,
-            output_frame_rate=request.frame_rate,
-        )
+        with _copies.paused():
+            render_approved_shot_timeline(
+                path,
+                timeline_path=timeline_path,
+                output_path=output_path,
+                output_aspect_ratio=edit.shape,
+                output_resolution=request.resolution,
+                output_frame_rate=request.frame_rate,
+            )
     except (FileNotFoundError, FileExistsError, ValueError, RenderError) as exc:
         output_path.unlink(missing_ok=True)
         raise HTTPException(status_code=422, detail=f"Video export failed: {exc}") from exc
@@ -847,16 +857,45 @@ def get_project_frame(project_id: str, frame_path: str) -> FileResponse:
     return FileResponse(frame, media_type="image/jpeg")
 
 
-@app.get("/api/projects/{project_id}/media/{media_path:path}")
-def get_project_media(project_id: str, media_path: str) -> FileResponse:
-    """Serve an uploaded source video so the browser can play and seek it."""
-    path = _project_path(project_id)
-    source_root = (path / "source").resolve()
-    media = (path / media_path).resolve()
+def _source_video(path: Path, video: str) -> Path:
+    media = (path / video).resolve()
     if (
-        not media.is_relative_to(source_root)
+        not media.is_relative_to((path / "source").resolve())
         or media.suffix.lower() not in VIDEO_EXTENSIONS
         or not media.is_file()
     ):
         raise HTTPException(status_code=404, detail="Source video not found")
-    return FileResponse(media)
+    return media
+
+
+@app.get("/api/projects/{project_id}/media/{media_path:path}")
+def get_project_media(project_id: str, media_path: str) -> FileResponse:
+    """Serve an uploaded source video so the browser can play and seek it."""
+    return FileResponse(_source_video(_project_path(project_id), media_path))
+
+
+@app.post("/api/projects/{project_id}/copies", status_code=202)
+def ask_for_copies(project_id: str, request: CopyRequest) -> dict:
+    """Have small copies made for the preview, and say how each one is doing.
+
+    The page asks again until they are ready, which also starts one again after a restart.
+    """
+    path = _project_path(project_id)
+    _read_project(path)  # Check that the project exists.
+    videos, missing = {}, {}
+    for video in request.videos:
+        try:
+            videos[video] = _source_video(path, video)
+        except HTTPException:
+            missing[video] = "failed"  # One missing video must not hold up the others.
+    return {"copies": {**_copies.ask(path, videos), **missing}}
+
+
+@app.get("/api/projects/{project_id}/copies/{media_path:path}")
+def get_copy(project_id: str, media_path: str) -> FileResponse:
+    """Serve the small copy of a source video."""
+    path = _project_path(project_id)
+    copy = copy_path(path, _source_video(path, media_path))
+    if not copy.is_file():
+        raise HTTPException(status_code=404, detail="This video has no copy yet")
+    return FileResponse(copy, media_type="video/mp4")

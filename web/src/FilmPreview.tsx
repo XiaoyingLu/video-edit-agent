@@ -3,12 +3,16 @@ import { Film as FilmIcon, Maximize2, Minimize2, Pause, Play, Volume2, VolumeX }
 import { formatTime } from "./edits";
 import { clipPlace, shapeRatio, type Film } from "./film";
 import { FilmPlayer, type PlayerState } from "./filmPlayer";
+import type { CopyState, PreviewCopies } from "./previewCopies";
 
 type Props = {
   film: Film;
   /** The film's shape, such as "16:9". */
   shape: string;
+  /** The file to play for a video. The preview changes to another one without losing its place. */
   urlOf: (source: string) => string;
+  /** Without it, videos that this browser can't play stay that way. */
+  copies?: PreviewCopies;
   volume: number;
   onVolume: (volume: number) => void;
   /** The Clip to start on. Without one, the film starts at its beginning. */
@@ -22,13 +26,19 @@ export type FilmPreviewHandle = {
   showTransition: (id: number) => void;
 };
 
+/** What to say in place of a video that can't be played. */
+const stuckMessage = (copy: CopyState | undefined) => "This browser can't play this video. " + (
+  copy === "making" ? "The editor is making a copy that it can play."
+  : copy === "waiting" ? "The editor will make a copy that it can play as soon as its other work is done."
+  : "It will still be in the exported film.");
+
 /** The whole film, played live. */
-export const FilmPreview = forwardRef<FilmPreviewHandle, Props>(({ film, shape, urlOf, volume, onVolume, startOn }, ref) => {
+export const FilmPreview = forwardRef<FilmPreviewHandle, Props>(({ film, shape, urlOf, copies, volume, onVolume, startOn }, ref) => {
   const box = useRef<HTMLDivElement>(null);
   const first = useRef<HTMLVideoElement>(null);
   const second = useRef<HTMLVideoElement>(null);
   const player = useRef<FilmPlayer | null>(null);
-  const [state, setState] = useState<PlayerState>({ time: 0, playing: false, loading: false, problem: "" });
+  const [state, setState] = useState<PlayerState>({ time: 0, playing: false, loading: false, stuckOn: "" });
   const [fullScreen, setFullScreen] = useState(false);
   const showClip = (id: number) => {
     const place = clipPlace(film, id);
@@ -40,8 +50,10 @@ export const FilmPreview = forwardRef<FilmPreviewHandle, Props>(({ film, shape, 
   };
   useImperativeHandle(ref, () => ({ showClip, showTransition }));
 
+  const latestUrlOf = useRef(urlOf);
+  latestUrlOf.current = urlOf;
   useEffect(() => {
-    const created = new FilmPlayer([first.current!, second.current!], urlOf, setState);
+    const created = new FilmPlayer([first.current!, second.current!], source => latestUrlOf.current(source), setState);
     player.current = created;
     const followFullScreen = () => setFullScreen(document.fullscreenElement === box.current);
     document.addEventListener("fullscreenchange", followFullScreen);
@@ -53,8 +65,10 @@ export const FilmPreview = forwardRef<FilmPreviewHandle, Props>(({ film, shape, 
   useEffect(() => player.current?.setFilm(film), [film]);
   useEffect(() => player.current?.setShape(shape), [shape]);
   useEffect(() => player.current?.setVolume(volume), [volume]);
+  useEffect(() => { if (state.stuckOn) copies?.check(state.stuckOn); }, [state.stuckOn]);
   useEffect(() => { if (startOn !== undefined) showClip(startOn); }, []);
 
+  const awaited = copies?.awaited.length ?? 0;
   const empty = film.stretches.length === 0;
   const toggleFullScreen = () => {
     const change = fullScreen ? document.exitFullscreen() : box.current?.requestFullscreen();
@@ -64,7 +78,7 @@ export const FilmPreview = forwardRef<FilmPreviewHandle, Props>(({ film, shape, 
     <div className="film-screen" style={{ "--shape": shapeRatio(shape) } as React.CSSProperties}>
       <video ref={first}/><video ref={second}/>
       {empty ? <div className="film-message"><FilmIcon size={28}/><b>No Clips to play yet</b><span>Analyze your footage and keep at least one Clip in the film to preview it.</span></div>
-        : state.problem ? <div className="film-message" role="alert">{state.problem}</div>
+        : state.stuckOn ? <div className="film-message" role="alert">{stuckMessage(copies?.stateOf(state.stuckOn))}</div>
         : state.loading && <span className="film-loading" role="status">Loading…</span>}
     </div>
     <div className="player-controls">
@@ -76,5 +90,6 @@ export const FilmPreview = forwardRef<FilmPreviewHandle, Props>(({ film, shape, 
       <input className="player-volume" type="range" aria-label="Preview volume" title="Changes only what you hear, not the film" min={0} max={1} step={0.05} value={volume} onChange={event => onVolume(Number(event.target.value))}/>
       <button aria-label={fullScreen ? "Close full screen" : "Full screen"} onClick={toggleFullScreen}>{fullScreen ? <Minimize2 size={16}/> : <Maximize2 size={16}/>}</button>
     </div>
+    {awaited > 0 && !state.stuckOn && <p className="film-note" role="status">This browser can't play {awaited === 1 ? "one of the videos" : awaited + " of the videos"} in this film. The editor is making {awaited === 1 ? "a copy" : "copies"} that it can play.</p>}
   </div>;
 });
