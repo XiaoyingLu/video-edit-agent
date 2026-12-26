@@ -1,10 +1,13 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle, ArrowLeft, ArrowRight, Check, Clapperboard, Clock3, Download, Film, FolderOpen,
-  Grid2X2, Plus, Scissors, Sparkles, Star, Trash2, WandSparkles, X,
+  Grid2X2, Scissors, Sparkles, Trash2, WandSparkles, X,
 } from "lucide-react";
+import { notResponding, problemIn, sendToSave } from "./autoSaver";
+import { CreatePage } from "./CreatePage";
+import { detailsOf, DetailsSaver, emptyDetails, type Details } from "./detailsSaver";
 import { buildShots, describeShots, filmSeconds, isFirstInFilm, splitShot, toEditClips, transitions, trimLimits, trimShot, type Shot } from "./edits";
-import { EditSaver, loadEdit, type Shape } from "./editSaver";
+import { EditSaver, loadEdit, shapes, type Shape } from "./editSaver";
 import { planFilm } from "./film";
 import { FilmPreview, type FilmPreviewHandle } from "./FilmPreview";
 import { clipsForStory, findTrims, fitClips, moveShot, targetSeconds, undoTrims, type Trims, type AcceptedStory, type StoryDraft } from "./story";
@@ -12,9 +15,6 @@ import { ProjectLibrary } from "./ProjectLibrary";
 import { BeatHeading, StoryPanel, useStories } from "./StoryPanel";
 import { TopBar } from "./TopBar";
 import { TrimFields } from "./TrimFields";
-
-/** A project's format is a shape followed by where it is used, such as "9:16 · Reels / TikTok". */
-const shapeOf = (format: string): Shape => format.startsWith("9:16") ? "9:16" : format.startsWith("1:1") ? "1:1" : "16:9";
 
 type LoadedFilm = { scenes: any[]; shots: Shot[]; saver: EditSaver };
 
@@ -27,9 +27,6 @@ const loadScenes = async (projectId: string): Promise<any[] | null> => {
 };
 
 type Stage = "Create" | "Storyboard" | "Edit" | "Export";
-
-const defaultDuration = "60–90 seconds";
-const defaultFormat = "16:9 · YouTube";
 
 const analysisPhase = (event: string) => {
   if (event === "queued" || event === "starting") return { title: "Getting analysis ready", detail: "Preparing your footage and vision model.", stage: 0 };
@@ -52,20 +49,21 @@ export default function App() {
   // The order before a story was used, until the project is left.
   const [beforeStory, setBeforeStory] = useState<{ shots: Shot[]; story: AcceptedStory | null } | null>(null);
   const [active, setActive] = useState(1);
-  const [brief, setBrief] = useState("");
-  // The name typed in Create. The open project's own name is openName.
-  const [projectName, setProjectName] = useState("");
-  const [duration, setDuration] = useState(defaultDuration);
-  const [format, setFormat] = useState(defaultFormat);
+  // The open project's details, or those typed for the next project.
+  const [details, setDetails] = useState<Details>(emptyDetails);
+  const [detailsSaver, setDetailsSaver] = useState<DetailsSaver | null>(null);
   const [notice, setNotice] = useState("");
   const [noticeIsError, setNoticeIsError] = useState(false);
-  // The film's shape. The format above is for the next project.
+  // The open film's shape, or the one chosen for the next project.
   const [shape, setShape] = useState<Shape>("16:9");
   const [saver, setSaver] = useState<EditSaver | null>(null);
+  const shownSaver = useRef(saver);
+  shownSaver.current = saver;
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
-  const [creatingProject, setCreatingProject] = useState(false);
+  // A project is being made, or its footage is being added.
+  const [busy, setBusy] = useState(false);
   const [projectId, setProjectId] = useState<string | null>(null);
-  const [openName, setOpenName] = useState("");
+  const openName = projectId ? details.name.trim() || (detailsSaver?.savedName ?? "") : "";
   const [hasMedia, setHasMedia] = useState(false);
   const [analysisStatus, setAnalysisStatus] = useState("not_started");
   const [analysisProgress, setAnalysisProgress] = useState<Record<string, unknown>>({});
@@ -80,7 +78,6 @@ export default function App() {
   const visit = useRef(0);
   const shownProject = useRef(projectId);
   shownProject.current = projectId;
-  const fileInput = useRef<HTMLInputElement>(null);
   const preview = useRef<FilmPreviewHandle>(null);
   const current = shots.find(s => s.id === active) ?? shots[0] as Shot | undefined;
   const exportShots = shots.filter(shot => shot.selected && shot.sourceVideoPath);
@@ -126,9 +123,9 @@ export default function App() {
     if (!projectId) return;
     setBeforeStory({ shots, story });
     const clips = clipsForStory(undoTrims(toEditClips(shots), storyTrims.current), scenes, draft);
-    const fitted = fitClips(clips, targetSeconds(duration)?.max ?? Infinity);
+    const fitted = fitClips(clips, targetSeconds(details.target_duration)?.max ?? Infinity);
     storyTrims.current = findTrims(clips, fitted);
-    const ordered = buildShots(projectId, scenes, fitted, brief, duration);
+    const ordered = buildShots(projectId, scenes, fitted, details.brief, details.target_duration);
     setShots(ordered);
     setActive(ordered[0]?.id ?? 0);
     acceptStory({ title: draft.title, idea: draft.idea, beats: draft.beats.map(({ name, line }) => ({ name, line })) });
@@ -139,16 +136,21 @@ export default function App() {
     acceptStory(beforeStory.story);
     setBeforeStory(null);
   };
+  const changeDetails = (changes: Partial<Details>) => {
+    const changed = { ...details, ...changes };
+    setDetails(changed);
+    detailsSaver?.change(changed);
+  };
   /** Load a project's saved film, or its first draft. The page stays as it is until showFilm. */
-  const loadFilm = async (id: string, analyzed: boolean, briefText: string, durationLabel: string): Promise<LoadedFilm> => {
+  const loadFilm = async (id: string, analyzed: boolean, { brief, target_duration }: Details): Promise<LoadedFilm> => {
     const saved = await loadEdit(id);
     // Saved Clips open with the last analysis that finished, even if a later one failed or is still running.
     const found = analyzed || saved.clips.length ? await loadScenes(id) : null;
     if (analyzed && !found) throw new Error("Could not load the storyboard");
     const scenes = found ?? [];
-    const shots = found ? buildShots(id, scenes, saved.clips, briefText, durationLabel) : [];
+    const shots = found ? buildShots(id, scenes, saved.clips, brief, target_duration) : [];
     const opened = { shape: saved.shape, clips: shots.length ? toEditClips(shots) : saved.clips };
-    return { scenes, shots, saver: new EditSaver(id, saved.revision, opened) };
+    return { scenes, shots, saver: new EditSaver(id, saved.revision, opened, saved.clips.length > 0) };
   };
   const showFilm = ({ scenes, shots, saver }: LoadedFilm) => {
     setScenes(scenes);
@@ -159,97 +161,111 @@ export default function App() {
     setBeforeStory(null);
     storyTrims.current = new Map();
   };
+  /** Show a project's details, and save each change to them. */
+  const showDetails = (id: string, opened: Details) => {
+    setProjectId(id);
+    setDetails(opened);
+    setDetailsSaver(new DetailsSaver(id, opened, async () => { await shownSaver.current?.keepDraft(); }));
+  };
   /** Save what is still waiting before another project replaces it on the page. */
-  const leaveFilm = async () => {
+  const leaveProject = async () => {
     try {
       await saver?.finish();
+      await detailsSaver?.finish();
     } catch (error) {
       throw new Error("Could not leave this film, because its changes aren't saved. " + (error as Error).message);
     }
   };
-  /** Load a film to show, starting again if the one on the page is changed meanwhile. */
-  const replaceFilm = async (...film: Parameters<typeof loadFilm>) => {
+  /** Save what is waiting, then load what replaces it. Starts again if something on the page is changed meanwhile. */
+  const replaceWith = async <Loaded,>(saveWaiting: () => Promise<void> | undefined, load: () => Promise<Loaded>) => {
     for (;;) {
-      await leaveFilm();
-      const before = saver?.latest;
-      const loaded = await loadFilm(...film);
-      if (saver?.latest === before) return loaded;
+      await saveWaiting();
+      const film = saver?.latest;
+      const typed = detailsSaver?.latest;
+      const loaded = await load();
+      if (saver?.latest === film && detailsSaver?.latest === typed) return loaded;
     }
   };
+  /** Add the chosen videos to a project without any. Returns whether analyzing them has started. */
+  const uploadFootage = async (id: string) => {
+    const form = new FormData();
+    selectedFiles.forEach(file => form.append("files", file));
+    const upload = await fetch("/api/projects/" + id + "/media", { method: "POST", body: form }).catch(() => null);
+    if (!upload?.ok) {
+      // Only the answer may have been lost. Sending the videos again would add them twice.
+      const project = await fetch("/api/projects/" + id).then(response => response.json()).catch(() => null);
+      if (!project?.media?.length) throw new Error(upload ? await problemIn(upload, "Something went wrong.") : notResponding);
+    }
+    setHasMedia(true);
+    setSelectedFiles([]);
+    const analysis = await fetch("/api/projects/" + id + "/analyze", { method: "POST" }).catch(() => null);
+    const project = analysis?.ok ? await analysis.json().catch(() => null) : null;
+    setAnalysisStatus(project?.analysis_status ?? "failed");
+    setAnalysisProgress(project?.analysis_progress ?? {});
+    return project !== null;
+  };
+  const analysisNotice = (started: boolean) => started ? "Analysis has started automatically." : "Analysis could not start. You can retry it here.";
   const createProject = async () => {
     visit.current++;
-    setCreatingProject(true);
+    setBusy(true);
+    let created = false;
     try {
-      await leaveFilm();
       const response = await fetch("/api/projects", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: projectName, brief, target_duration: duration, format }),
+        body: JSON.stringify({ ...details, format: shape }),
       });
-      if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.detail ?? "Could not create project");
-      }
+      if (!response.ok) throw new Error(await problemIn(response, "Could not create project"));
       const project = await response.json();
-      let uploadedMediaCount = 0;
-      let initialAnalysisStatus = "not_started";
-      let initialAnalysisProgress: Record<string, unknown> = {};
-      if (selectedFiles.length > 0) {
-        const form = new FormData();
-        selectedFiles.forEach(file => form.append("files", file));
-        const upload = await fetch("/api/projects/" + project.id + "/media", { method: "POST", body: form });
-        if (!upload.ok) {
-          const error = await upload.json();
-          throw new Error(error.detail ?? "Video upload failed");
-        }
-        const uploadedProject = await upload.json();
-        uploadedMediaCount = uploadedProject.media?.length ?? selectedFiles.length;
-
-        // Start scene analysis as soon as the upload has completed.
-        const analysis = await fetch("/api/projects/" + project.id + "/analyze", { method: "POST" });
-        if (analysis.ok) {
-          const analysisProject = await analysis.json();
-          initialAnalysisStatus = analysisProject.analysis_status;
-          initialAnalysisProgress = analysisProject.analysis_progress ?? {};
-        } else {
-          initialAnalysisStatus = "failed";
-        }
+      created = true;
+      // Open it before the upload, so that a failed upload can be tried again without making another project.
+      showDetails(project.id, detailsOf(project));
+      showFilm({ scenes: [], shots: [], saver: new EditSaver(project.id, 0, { shape, clips: [] }, false) });
+      if (selectedFiles.length) {
+        const started = await uploadFootage(project.id);
+        announce("Project created with " + selectedFiles.length + " video file(s). " + analysisNotice(started));
+      } else {
+        announce("Project created.");
       }
-      await leaveFilm();  // The film could be changed during the upload.
-      setProjectId(project.id);
-      showFilm({ scenes: [], shots: [], saver: new EditSaver(project.id, 0, { shape: shapeOf(format), clips: [] }) });
-      setHasMedia(uploadedMediaCount > 0);
-      setAnalysisStatus(initialAnalysisStatus);
-      setAnalysisProgress(initialAnalysisProgress);
-      setOpenName(project.name);
-      setProjectName(project.name);
-      announce("Project created" + (uploadedMediaCount ? " with " + uploadedMediaCount + " video file(s). Analysis has started automatically." : "."));
       setStage("Storyboard");
     } catch (error) {
-      announce(error instanceof Error ? error.message : "Could not connect to the local project service.", true);
+      const problem = error instanceof Error ? error.message : "Could not connect to the local project service.";
+      announce(created ? "The project was created, but its videos could not be added. " + problem : problem, true);
     } finally {
-      setCreatingProject(false);
+      setBusy(false);
+    }
+  };
+  const addFootage = async () => {
+    if (!projectId) return;
+    setBusy(true);
+    try {
+      const started = await uploadFootage(projectId);
+      announce("Footage added. " + analysisNotice(started));
+      setStage("Storyboard");
+    } catch (error) {
+      announce("The videos could not be added. " + (error as Error).message, true);
+    } finally {
+      setBusy(false);
     }
   };
   const openProject = async (id: string, openStage: Stage = "Storyboard") => {
     const asked = ++visit.current;
     try {
-      const response = await fetch("/api/projects/" + id);
-      if (!response.ok) throw new Error("Could not open this project");
-      const project = await response.json();
-      const loaded = await replaceFilm(id, project.analysis_status === "completed", project.brief ?? "", project.target_duration ?? defaultDuration);
+      const { project, opened, film } = await replaceWith(leaveProject, async () => {
+        const response = await fetch("/api/projects/" + id);
+        if (!response.ok) throw new Error("Could not open this project");
+        const project = await response.json();
+        const opened = detailsOf(project);
+        return { project, opened, film: await loadFilm(id, project.analysis_status === "completed", opened) };
+      });
       if (asked !== visit.current) return;
-      setProjectId(project.id);
-      showFilm(loaded);
-      setOpenName(project.name);
-      setProjectName(project.name);
-      setBrief(project.brief ?? "");
-      setDuration(project.target_duration ?? defaultDuration);
-      setFormat(project.format ?? defaultFormat);
+      showDetails(id, opened);
+      showFilm(film);
+      setSelectedFiles([]);
       setHasMedia((project.media ?? []).length > 0);
       setAnalysisStatus(project.analysis_status ?? "not_started");
       setAnalysisProgress(project.analysis_progress ?? {});
-      setStage(openStage === "Edit" && !loaded.shots.length ? "Storyboard" : openStage);
+      setStage(openStage === "Edit" && !film.shots.length ? "Storyboard" : openStage);
       setShowProjectLibrary(false);
       announce("Project reopened.");
     } catch (error) {
@@ -260,15 +276,15 @@ export default function App() {
   const newProject = async () => {
     const asked = ++visit.current;
     try {
-      await leaveFilm();
+      await replaceWith(leaveProject, async () => undefined);
     } catch (error) {
       announce((error as Error).message, true);
       return;
     }
     if (asked !== visit.current) return;
     setProjectId(null);
-    setOpenName("");
     setSaver(null);
+    setDetailsSaver(null);
     setScenes([]);
     setShots([]);
     setBeforeStory(null);
@@ -276,12 +292,9 @@ export default function App() {
     setHasMedia(false);
     setAnalysisStatus("not_started");
     setAnalysisProgress({});
-    setProjectName("");
-    setBrief("");
-    setDuration(defaultDuration);
-    setFormat(defaultFormat);
+    setDetails(emptyDetails);
+    setShape("16:9");
     setSelectedFiles([]);
-    if (fileInput.current) fileInput.current.value = "";  // So the same videos can be chosen again.
     setNotice("");
     setStage("Create");
   };
@@ -289,6 +302,7 @@ export default function App() {
     setProjects(null);
     setShowProjectLibrary(true);
     try {
+      await detailsSaver?.finish().catch(() => undefined);  // So the list has the latest name.
       const response = await fetch("/api/projects");
       if (!response.ok) throw new Error("Could not load projects");
       setProjects(await response.json());
@@ -299,18 +313,14 @@ export default function App() {
   };
   const renameProject = async (id: string, name: string) => {
     try {
-      const response = await fetch("/api/projects/" + id, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name }),
-      });
-      if (!response.ok) throw new Error("Could not rename the project");
-      const project = await response.json();
-      setProjects(previous => previous && previous.map(item => item.id === id ? project : item));
-      if (id === projectId) {
-        setOpenName(project.name);
-        setProjectName(typed => typed === openName ? project.name : typed);
+      if (id === projectId && detailsSaver) {
+        // The same name can be waiting to be saved in Create.
+        changeDetails({ name });
+        await detailsSaver.finish();
+      } else {
+        await sendToSave("/api/projects/" + id, "PATCH", { name });
       }
+      setProjects(previous => previous && previous.map(item => item.id === id ? { ...item, name } : item));
       return true;
     } catch {
       announce("Could not rename the project. Check that the editor is still running, then try again.", true);
@@ -360,7 +370,7 @@ export default function App() {
           await saver?.finish().catch(() => undefined);
           // Keep changes that can't be saved on the page. The save status says what to do.
           unsaved = ["failed", "outdated"].includes(saver?.getStatus().state ?? "");
-          if (!unsaved) loaded = await replaceFilm(projectId, true, brief, duration);
+          if (!unsaved) loaded = await replaceWith(() => saver?.finish(), () => loadFilm(projectId, true, detailsSaver?.latest ?? details));
         }
         if (cancelled) return;
         setAnalysisStatus(project.analysis_status);
@@ -397,12 +407,12 @@ export default function App() {
     setExporting(true);
     try {
       // The export uses the saved film, so save the one on the page first.
-      const revision = await saver.save().catch(error => { throw new Error("Could not save the film before exporting it. " + error.message); });
+      await saver.save().catch(error => { throw new Error("Could not save the film before exporting it. " + error.message); });
       const response = await fetch("/api/projects/" + projectId + "/export", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          revision,
+          revision: saver.revision,
           resolution: exportResolution,
           frame_rate: exportFrameRate,
         }),
@@ -454,31 +464,14 @@ export default function App() {
   ];
 
   return <div className="app-shell">
-    <TopBar project={projectId && saver ? { name: openName, saver } : null} busy={creatingProject} onShowProjects={showProjects} onNewProject={newProject} onReload={() => projectId && openProject(projectId, stage)}/>
+    <TopBar project={projectId && saver && detailsSaver ? { name: openName, film: saver, details: detailsSaver } : null} busy={busy} onShowProjects={showProjects} onNewProject={newProject} onReload={() => projectId && openProject(projectId, stage)}/>
 
     <main>
       <div className="page-wrap">
         <div className="page-heading"><div><div className="eyebrow"><Sparkles size={13}/> YOUR STORY, BEAUTIFULLY EDITED</div><h1>{stage === "Create" ? "Start with an idea." : stage === "Storyboard" ? "Shape your story." : stage === "Edit" ? "Make it yours." : "Ready for the world."}</h1><p>{stage === "Create" ? "Tell us what you want to remember. We'll help bring it to life." : stage === "Storyboard" ? "Your footage, thoughtfully arranged into a story. Make it yours." : stage === "Edit" ? "Fine-tune the moments, pacing and transitions." : "One last look before your film is ready to share."}</p></div></div>
-        <nav className="stepper">{stages.map((s, i) => <button key={s.name} disabled={s.name !== "Create" && !projectId || s.name === "Edit" && !shots.length} className={`step ${stage === s.name ? "current" : ""} ${stages.findIndex(x=>x.name===stage)>i ? "complete" : ""}`} onClick={() => setStage(s.name)}><span className="step-icon">{stages.findIndex(x=>x.name===stage)>i ? <Check size={15}/> : <s.icon size={15}/>}</span><span className="step-copy"><b>{s.name}</b><small>{s.label === "Project" ? "Add your footage" : s.label === "Storyboard" ? "Review the story" : s.label === "Edit" ? "Polish your film" : "Preview & export"}</small></span></button>)}</nav>
+        <nav className="stepper">{stages.map((s, i) => <button key={s.name} disabled={busy || s.name !== "Create" && !projectId || s.name === "Edit" && !shots.length} className={`step ${stage === s.name ? "current" : ""} ${stages.findIndex(x=>x.name===stage)>i ? "complete" : ""}`} onClick={() => setStage(s.name)}><span className="step-icon">{stages.findIndex(x=>x.name===stage)>i ? <Check size={15}/> : <s.icon size={15}/>}</span><span className="step-copy"><b>{s.name}</b><small>{s.label === "Project" ? "Add your footage" : s.label === "Storyboard" ? "Review the story" : s.label === "Edit" ? "Polish your film" : "Preview & export"}</small></span></button>)}</nav>
 
-        {stage === "Create" && <section className="create-layout">
-          <div className="panel create-panel"><div className="panel-heading"><div><h2>Let's make something memorable</h2><p>A few details help the AI understand your vision.</p></div></div>
-            <label className="field-label" htmlFor="project-name">PROJECT NAME</label><input id="project-name" className="text-input" placeholder="A weekend in the mountains" maxLength={100} value={projectName} onChange={e=>setProjectName(e.target.value)}/>
-            <label className="field-label" htmlFor="project-brief">WHAT'S THE STORY? (OPTIONAL)</label><textarea id="project-brief" className="brief-input" placeholder="A relaxed, cinematic travel film with a sense of discovery. Let the landscapes breathe, with a few energetic moments." maxLength={5000} value={brief} onChange={e=>setBrief(e.target.value)}/>
-            <div className="two-fields"><div><label className="field-label">TARGET LENGTH</label><select className="text-input" value={duration} onChange={e=>setDuration(e.target.value)}><option>30–60 seconds</option><option>60–90 seconds</option><option>2–3 minutes</option><option>5+ minutes</option></select></div><div><label className="field-label">VIDEO FORMAT</label><select
-  className="text-input"
-  value={format}
-  onChange={e => setFormat(e.target.value)}
->
-  <option value="16:9 · YouTube">16:9</option>
-  <option value="9:16 · Reels / TikTok">9:16</option>
-  <option value="1:1 · Square">1:1</option>
-</select></div></div>
-            <div className="dropzone"><div className="upload-icon"><Plus size={20}/></div><div><b>{selectedFiles.length ? selectedFiles.length + " video file(s) selected" : "Add your footage"}</b><p><button type="button" onClick={()=>fileInput.current?.click()}>Browse files</button> on your computer</p><small>MP4, MOV, M4V, MKV, AVI, WEBM · Up to 20 GB per file</small>{selectedFiles.length > 0 && <small>{selectedFiles.map(file=>file.name).join(", ")}</small>}</div><input ref={fileInput} type="file" accept="video/*,.m4v,.mkv" multiple hidden onChange={event=>setSelectedFiles(Array.from(event.target.files ?? []))}/></div>
-            <div className="panel-footer"><span className="muted"><Clock3 size={14}/> You can rename it later</span><button className="primary-button" disabled={creatingProject || !projectName.trim()} onClick={createProject}>{creatingProject ? "Creating..." : "Create project"} <ArrowRight size={16}/></button></div>
-          </div>
-          <aside className="inspiration-card"><div className="inspiration-content"><span className="pill"><WandSparkles size={12}/> YOUR CREATIVE ASSISTANT</span><h3>Good stories start with a feeling.</h3><p>Describe the atmosphere, not every detail. The AI will find the moments that fit.</p><div className="tip"><Star size={15}/><span><b>A little tip</b> Mention a mood, a place, or a moment you don't want to miss.</span></div></div></aside>
-        </section>}
+        {stage === "Create" && <CreatePage details={details} onChange={changeDetails} shape={shape} onShape={setShape} open={projectId !== null} hasMedia={hasMedia} files={selectedFiles} onFiles={setSelectedFiles} onProblem={message => announce(message, true)} busy={busy} onCreate={createProject} onAddFootage={addFootage} onContinue={() => setStage(shots.length ? "Edit" : "Storyboard")}/>}
 
         {stage === "Storyboard" && <><div className="story-toolbar"><div><div className="section-title">Your story <span className="count-pill">{selectedCount} of {shots.length} clips</span></div><p className="section-subtitle">{shots.length ? "Review the clips chosen from your footage." : "Upload your footage and let the editor find the scenes."}</p></div><div className="toolbar-actions">{analysisStatus === "failed" && <button className="secondary-button" disabled={!hasMedia || startingAnalysis} onClick={startAnalysis}><WandSparkles size={15}/>{startingAnalysis ? "Starting..." : "Retry analysis"}</button>}<button className="primary-button" disabled={!shots.length} onClick={()=>setStage("Edit")}>Continue to edit <ArrowRight size={16}/></button></div></div>
           {(analysisStatus === "queued" || analysisStatus === "running") && <section className="analysis-card panel" aria-live="polite">
@@ -503,12 +496,12 @@ export default function App() {
           {analysisStatus === "failed" && shots.length > 0 && <section className="analysis-card panel">
             <div className="analysis-card-heading"><AlertCircle size={20}/><div><h2>Analysis needs another try</h2><p>The last analysis did not finish. Your film is safe, and you can keep working on it. Check that the vision model is available, then retry.</p></div></div>
           </section>}
-          {shots.length > 0 && stories && <StoryPanel key={projectId} stories={stories} story={story} pictureOf={scenePicture} onWrite={analysisStatus === "completed" ? writeStories : undefined} onUse={applyStory} onEdit={editStory} onSave={acceptStory} onUndo={beforeStory ? undoStory : undefined} tooShort={total < (targetSeconds(duration)?.min ?? 0) ? "This makes a film of about " + total + " seconds. You asked for " + duration + "." : undefined}/>}
+          {shots.length > 0 && stories && <StoryPanel key={projectId} stories={stories} story={story} pictureOf={scenePicture} onWrite={analysisStatus === "completed" ? writeStories : undefined} onUse={applyStory} onEdit={editStory} onSave={acceptStory} onUndo={beforeStory ? undoStory : undefined} tooShort={total < (targetSeconds(details.target_duration)?.min ?? 0) ? "This makes a film of about " + total + " seconds. You asked for " + details.target_duration + "." : undefined}/>}
           {!current ? <section className="empty-story panel">
             <div className="upload-icon"><Film size={21}/></div>
             <h2>{analysisStatus === "running" || analysisStatus === "queued" ? "Finding the scenes in your footage" : analysisStatus === "failed" ? "Analysis needs another try" : hasMedia ? "Your footage is ready to analyze" : "This project has no footage"}</h2>
-            <p>{analysisStatus === "running" || analysisStatus === "queued" ? "The editor is detecting scene boundaries, extracting frames and describing what happens." : analysisStatus === "failed" ? "The analysis did not finish. Check that the vision model is available, then retry." : hasMedia ? "Analyze your videos to turn them into a real, visual storyboard." : "Videos are added when a project is created. Start a new project and choose them there. Your original files stay untouched."}</p>
-            {!hasMedia ? <button className="primary-button" onClick={newProject}>Start a new project <ArrowRight size={16}/></button> : null}
+            <p>{analysisStatus === "running" || analysisStatus === "queued" ? "The editor is detecting scene boundaries, extracting frames and describing what happens." : analysisStatus === "failed" ? "The analysis did not finish. Check that the vision model is available, then retry." : hasMedia ? "Analyze your videos to turn them into a real, visual storyboard." : "Add your videos in Create. Your original files stay untouched."}</p>
+            {!hasMedia ? <button className="primary-button" onClick={() => setStage("Create")}>Add your footage <ArrowRight size={16}/></button> : null}
           </section> : <div className="story-layout"><div className="shot-grid">{shots.map((shot, i)=><Fragment key={shot.id}>{story && (i === 0 || shots[i-1].beat !== shot.beat) && <BeatHeading story={story} beat={shot.beat} onEdit={editStory} onSave={acceptStory}/>}<article className={`shot-card ${active===shot.id?"focused":""} ${!shot.selected?"dimmed":""}`} onClick={()=>setActive(shot.id)}><div className="shot-image" style={{backgroundImage:`url(${shot.image})`}}><span className="shot-number">{String(i+1).padStart(2,"0")}</span><button className={`select-shot ${shot.selected?"checked":""}`} onClick={e=>{e.stopPropagation();update(shot.id,{selected:!shot.selected})}} aria-label="Include clip"><Check size={13}/></button><span className="shot-duration">{shot.duration.toFixed(1)}s</span></div><div className="shot-info"><b>{shot.title}</b><span>{shot.place}</span><p>{shot.note}</p><div className="shot-card-bottom"><button className="tiny-action" onClick={e=>{e.stopPropagation();move(shot.id,-1)}} aria-label="Move clip earlier"><ArrowLeft size={13}/></button><button className="tiny-action" onClick={e=>{e.stopPropagation();move(shot.id,1)}} aria-label="Move clip later"><ArrowRight size={13}/></button></div></div></article></Fragment>)}
           </div><aside className="story-inspector"><div className="inspector-heading"><span>CLIP DETAILS</span></div><div className="inspector-preview" style={{backgroundImage:`url(${current.image})`}}><span className="preview-tag">CLIP {String(shots.findIndex(s=>s.id===current.id)+1).padStart(2,"0")}</span></div><h3>{current.title}</h3><p className="inspector-location">{current.place}</p><div className="inspector-divider"/><div className="detail-row"><span>Clip length</span><b>{current.duration.toFixed(1)} sec</b></div><div className="detail-row"><span>In your story</span><b>{current.selected?"Included":"Not included"}</b></div><div className="inspector-divider"/>{current.note && <div className="ai-reason"><span><Sparkles size={13}/> WHAT THE AI SAW</span><p>{current.note}</p></div>}<button className="full-secondary" onClick={()=>update(current.id,{selected:!current.selected})}>{current.selected?"Remove from story":"Add to story"}</button></aside></div>}
           {shots.length > 0 ? <div className="bottom-summary"><div><span className="summary-icon"><Clock3 size={16}/></span><span><b>Your film so far</b><small>{selectedCount} selected clips · About {total} seconds</small></span></div><span className="summary-right">Your original footage is always safe <Check size={14}/></span></div> : null}
@@ -516,14 +509,13 @@ export default function App() {
 
         {stage === "Edit" && current && <><div className="edit-toolbar"><div><div className="section-title">Your edit</div><p className="section-subtitle">Select a clip below to adjust its timing and transition.</p></div><button className="primary-button" onClick={()=>setStage("Export")}>Preview film <ArrowRight size={16}/></button></div><div className="editor-layout"><section className="preview-panel"><div className="preview-top"><span><span className="live-dot"/> PREVIEW</span></div><FilmPreview key={projectId} ref={preview} film={film} shape={shape} urlOf={mediaUrl} volume={previewVolume} onVolume={setPreviewVolume} startOn={current.id}/><div className="preview-foot"><span><Film size={14}/> {openName}</span><span>{transitionNote}</span></div></section><section className="edit-inspector"><div className="inspector-heading"><span>CLIP SETTINGS</span><span className="count-pill">#{shots.findIndex(s=>s.id===current.id)+1}</span></div><h3>{current.title}</h3><p className="inspector-location">{current.place}</p><div className="inspector-divider"/><label className="field-label">TRIM CLIP</label><TrimFields key={current.id} shot={current} limits={trimLimits(scenes, current)} onTrim={(start, end) => recut(shots => shots.map(shot => shot.id === current.id ? trimShot(shot, start, end) : shot))}/><label className="field-label">TRANSITION INTO THIS CLIP</label><select className="text-input" aria-label="Transition into this clip" disabled={currentIsFirst} value={currentIsFirst ? "Cut" : current.transition} onChange={e=>update(current.id,{transition:e.target.value})}>{transitions.map(name=><option key={name}>{name}</option>)}</select>{currentIsFirst && <div className="ai-suggestion"><Film size={14}/><span><b>First clip</b> {"The first clip always starts with a cut." + (current.transition === "Cut" ? "" : " “" + current.transition + "” is kept in case you move it.")}</span></div>}<button className="full-secondary" onClick={()=>splitClip(current)}><Scissors size={15}/> Split at midpoint</button><button className="full-secondary" onClick={()=>removeClip(current)}><Trash2 size={15}/> Remove clip</button></section></div><div className="timeline-panel"><div className="timeline-header"><div><b>Clips in your film</b><span>{selectedCount} clips · {total} sec</span></div></div><div className="timeline-clips">{shots.filter(s=>s.selected).map((s,i)=><button key={s.id} className={`timeline-clip ${active===s.id?"active":""}`} style={{backgroundImage:`linear-gradient(0deg,rgba(0,0,0,.55),transparent),url(${s.image})`,flexGrow:s.duration}} onClick={()=>{setActive(s.id);preview.current?.showClip(s.id);}}><span>{i+1}. {s.title}</span><small>{s.duration.toFixed(1)}s</small></button>)}</div></div></>}
 
-        {stage === "Export" && <div className="export-layout"><section className="export-preview"><FilmPreview key={projectId} film={film} shape={shape} urlOf={mediaUrl} volume={previewVolume} onVolume={setPreviewVolume}/><div className="export-meta"><div><h2>{openName}</h2><p>{exportShots.length ? "Play your whole film before you export it." : "Your film preview will appear here once clips are ready."}</p></div><span className="pill"><Film size={12}/> {exportShots.length ? "Live preview" : "No preview"}</span></div>{exportShots.length > 0 && <p className="export-transitions">{transitionNote}</p>}</section><section className="export-settings"><span className="field-label">EXPORT SETTINGS</span><h2>Make it yours to keep.</h2><p>Choose how you'd like to share your film.</p><label className="field-label">VIDEO SIZE</label><select className="text-input" value={exportResolution} onChange={event=>setExportResolution(event.target.value)}><option value="1080p">1080p · Full HD</option><option value="4k">4K · Ultra HD</option><option value="720p">720p · HD</option></select><label className="field-label">ASPECT RATIO</label><select
+        {stage === "Export" && <div className="export-layout"><section className="export-preview"><FilmPreview key={projectId} film={film} shape={shape} urlOf={mediaUrl} volume={previewVolume} onVolume={setPreviewVolume}/><div className="export-meta"><div><h2>{openName}</h2><p>{exportShots.length ? "Play your whole film before you export it." : "Your film preview will appear here once clips are ready."}</p></div><span className="pill"><Film size={12}/> {exportShots.length ? "Live preview" : "No preview"}</span></div>{exportShots.length > 0 && <p className="export-transitions">{transitionNote}</p>}</section><section className="export-settings"><span className="field-label">EXPORT SETTINGS</span><h2>Make it yours to keep.</h2><p>Choose how you'd like to share your film.</p><label className="field-label">VIDEO SIZE</label><select className="text-input" value={exportResolution} onChange={event=>setExportResolution(event.target.value)}><option value="1080p">1080p · Full HD</option><option value="4k">4K · Ultra HD</option><option value="720p">720p · HD</option></select><label className="field-label" htmlFor="export-shape">SHAPE</label><select
+  id="export-shape"
   className="text-input"
   value={shape}
   onChange={event => setShape(event.target.value as Shape)}
 >
-  <option>16:9</option>
-  <option>9:16</option>
-  <option>1:1</option>
+  {shapes.map(name => <option key={name}>{name}</option>)}
 </select><label className="field-label">FRAME RATE</label><select
   className="text-input"
   value={exportFrameRate}

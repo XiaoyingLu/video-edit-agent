@@ -159,15 +159,24 @@ class ExportRequest(BaseModel):
 ProjectName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
 
+Brief = Annotated[str, StringConstraints(max_length=5000)]
+TargetDuration = Annotated[str, StringConstraints(max_length=40)]
+
+
 class ProjectCreate(BaseModel):
     name: ProjectName
-    brief: str = Field(default="", max_length=5000)
-    target_duration: str = Field(default="60–90 seconds", max_length=40)
-    format: str = Field(default="16:9 · YouTube", max_length=40)
+    brief: Brief = ""
+    target_duration: TargetDuration = "60–90 seconds"
+    # The film's first shape. Once the Edit is saved, its shape is the one that counts.
+    format: str = Field(default="16:9", max_length=40)
 
 
 class ProjectChange(BaseModel):
-    name: ProjectName
+    """The details to change. Those left out stay as they are, so the defaults are never used."""
+
+    name: ProjectName = ""
+    brief: Brief = ""
+    target_duration: TargetDuration = ""
 
 
 def _project_path(project_id: str) -> Path:
@@ -413,9 +422,8 @@ def get_project(project_id: str) -> dict:
 
 @app.patch("/api/projects/{project_id}")
 def change_project(project_id: str, request: ProjectChange) -> dict:
-    return _update_project(
-        _project_path(project_id), lambda project: project.update(name=request.name)
-    )
+    changes = request.model_dump(exclude_unset=True)
+    return _update_project(_project_path(project_id), lambda project: project.update(changes))
 
 
 def _analysis_to_extend(path: Path) -> VideoUnderstanding | None:
@@ -631,7 +639,7 @@ def _edit_before_first_save(path: Path) -> dict:
         clips = json.loads((path / OLD_EDIT).read_text(encoding="utf-8"))["clips"]
     except FileNotFoundError:
         clips = []
-    # A project's format is a shape followed by where it is used, such as "9:16 · Reels / TikTok".
+    # An older project's format also says where it is used, such as "9:16 · Reels / TikTok".
     shape = (_read_project(path).get("format") or "").split(" ")[0]
     return {
         "format_version": EDIT_FORMAT_VERSION,
