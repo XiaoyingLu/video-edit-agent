@@ -2,6 +2,7 @@ import json
 import shutil
 import subprocess
 from fractions import Fraction
+from itertools import accumulate
 from pathlib import Path
 
 import pytest
@@ -24,6 +25,12 @@ def test_transition_timing_matches_the_web_editor(example) -> None:
     assert all((name == "cut") == (overlap == 0) for name, overlap in planned)
     film = sum(duration for duration, _ in example["clips"]) - sum(example["overlaps"])
     assert film == pytest.approx(example["film_seconds"])
+    ends = accumulate(
+        duration - overlap
+        for (duration, _), overlap in zip(example["clips"], example["overlaps"], strict=True)
+    )
+    starts = [end - duration for end, (duration, _) in zip(ends, example["clips"], strict=True)]
+    assert starts == pytest.approx(example["starts"])
 
 
 def _project(tmp_path: Path, monkeypatch) -> tuple[TestClient, str, Path]:

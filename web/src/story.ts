@@ -95,3 +95,24 @@ export const moveShot = (shots: Shot[], id: number, delta: -1 | 1): Shot[] => {
   }
   return list;
 };
+
+/**
+ * Move a clip past the next one that is in the film, joining its part of the story.
+ * Clips left out in between keep their place, so that they can be put back there.
+ */
+export const moveInFilm = (shots: Shot[], id: number, delta: -1 | 1): Shot[] => {
+  const from = shots.findIndex(shot => shot.id === id);
+  let to = from + delta;
+  while (shots[to] && !shots[to].selected) to += delta;
+  if (from < 0 || !shots[to]) return shots;
+  const [moved, passed] = [shots[from], shots[to]];
+  const list = [...shots];
+  if (moved.beat === passed.beat) {
+    [list[from], list[to]] = [passed, moved];
+  } else {
+    // A swap would put the passed clip among left-out clips of another part.
+    list.splice(from, 1);
+    list.splice(to, 0, { ...moved, beat: passed.beat });
+  }
+  return list;
+};

@@ -4,11 +4,14 @@ export const formatTime = (seconds: number) => `${Math.floor(seconds / 60).toStr
 
 export const transitions = ["Cut", "Cross dissolve", "Fade through black", "Wipe", "Slide"];
 
-/** Clips that will be in the film, in play order. */
-const filmShots = (shots: Shot[]) => shots.filter(shot => shot.selected);
+/** A moment in the film, to a tenth of a second. */
+export const formatMoment = (seconds: number) => {
+  const tenths = Math.round(seconds * 10);
+  return `${Math.floor(tenths / 600)}:${(tenths % 600 / 10).toFixed(1).padStart(4, "0")}`;
+};
 
-/** The first clip in the film has nothing before it, so it always enters with a cut. */
-export const isFirstInFilm = (shots: Shot[], id: number) => filmShots(shots)[0]?.id === id;
+/** Clips that will be in the film, in play order. */
+export const filmShots = (shots: Shot[]) => shots.filter(shot => shot.selected);
 
 /**
  * How long each clip overlaps the one before it, given durations and transitions in play order.
@@ -22,11 +25,22 @@ export const transitionOverlaps = (clips: { duration: number; transition: string
   return Math.floor(Math.min(0.5, shorter * 0.25) * 1000 + 1e-6) / 1000;
 });
 
-/** Length of the exported film, with transition overlaps taken off. */
-export const filmSeconds = (shots: Shot[]) => {
+/** The clips in the exported film, and when each one starts to appear, with transition overlaps taken off. */
+export const filmPlaces = (shots: Shot[]): { shot: Shot; at: number }[] => {
   const clips = filmShots(shots);
   const overlaps = transitionOverlaps(clips);
-  return clips.reduce((total, clip, index) => total + clip.duration - overlaps[index], 0);
+  let end = 0;
+  return clips.map((shot, index) => {
+    const at = end - overlaps[index];
+    end = at + shot.duration;
+    return { shot, at };
+  });
+};
+
+/** Length of the exported film. */
+export const filmSeconds = (shots: Shot[]) => {
+  const last = filmPlaces(shots).at(-1);
+  return last ? last.at + last.shot.duration : 0;
 };
 
 const timesOf = (start: number, end: number) => ({
@@ -70,6 +84,17 @@ export const trimLimits = (scenes: any[], shot: Shot): { start: number; end: num
     start: Math.min(shot.start, ...touched.map(scene => scene.start_seconds)),
     end: Math.max(shot.end, ...touched.map(scene => scene.end_seconds)),
   };
+};
+
+/** One step of the trim bar, and the shortest clip it can make. */
+export const TRIM_STEP = 0.1;
+
+/** A clip's times after one of its trim handles moves to a second of the footage. */
+export const dragTrim = ({ start, end }: { start: number; end: number }, reach: { start: number; end: number }, side: "start" | "end", second: number) => {
+  // The bar's last step can stop just short of the footage's end.
+  const wanted = second > reach.end - TRIM_STEP + 1e-6 ? reach.end : second;
+  const round = (seconds: number) => Math.max(reach.start, Math.min(reach.end, Math.round(seconds * 1000) / 1000));
+  return side === "start" ? { start: round(Math.min(wanted, end - TRIM_STEP)), end } : { start, end: round(Math.max(wanted, start + TRIM_STEP)) };
 };
 
 /** Split a clip in two at its midpoint. The footage is continuous, so the second half starts with a cut. */

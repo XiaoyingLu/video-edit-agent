@@ -1,0 +1,91 @@
+import { useEffect, useRef } from "react";
+import { ArrowRight, Film as FilmIcon } from "lucide-react";
+import { ClipsTool } from "./ClipsTool";
+import { ClipStrip } from "./ClipStrip";
+import { filmShots, splitShot, trimShot, type Shot } from "./edits";
+import type { Film } from "./film";
+import { FilmPreview, type FilmPreviewHandle } from "./FilmPreview";
+import { moveInFilm } from "./story";
+
+type Props = {
+  shots: Shot[];
+  scenes: any[];
+  film: Film;
+  shape: string;
+  urlOf: (source: string) => string;
+  volume: number;
+  onVolume: (volume: number) => void;
+  /** What the preview doesn't show yet. */
+  note: string;
+  active: number;
+  onActive: (id: number) => void;
+  onChange: (change: (shots: Shot[]) => Shot[]) => void;
+  onAnnounce: (message: string) => void;
+  onExport: () => void;
+};
+
+/** One tool at a time beside a large preview, with the film's Clips in a strip below. */
+export function EditWorkspace({ shots, scenes, film, shape, urlOf, volume, onVolume, note, active, onActive, onChange, onAnnounce, onExport }: Props) {
+  const preview = useRef<FilmPreviewHandle>(null);
+  const panel = useRef<HTMLElement>(null);
+  const inFilm = filmShots(shots);
+  const open = inFilm.find(shot => shot.id === active) ?? inFilm[0] as Shot | undefined;
+
+  // What to do once the page and the preview show the changed film.
+  const afterChange = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    afterChange.current?.();
+    afterChange.current = null;
+  });
+
+  const select = (id: number) => {
+    onActive(id);
+    preview.current?.showClip(id);
+  };
+  const changeOpen = (change: (shot: Shot) => Shot) => onChange(shots => shots.map(shot => shot.id === open?.id ? change(shot) : shot));
+  const move = (delta: -1 | 1) => {
+    if (!open) return;
+    onActive(open.id);
+    // Moving a row on the page can take the focus from the button inside it.
+    const focused = document.activeElement as HTMLElement | null;
+    afterChange.current = () => focused?.focus({ preventScroll: true });
+    onChange(shots => moveInFilm(shots, open.id, delta));
+  };
+  const split = () => {
+    if (!open) return;
+    if (open.duration < 1) return onAnnounce("This Clip is too short to split.");
+    onActive(open.id);
+    onChange(shots => splitShot(shots, open.id));
+    onAnnounce("Clip split in two.");
+  };
+  /** Put a Clip in the film or leave it out, then continue with the Clip called `next`. */
+  const include = (id: number, selected: boolean, next?: number) => {
+    afterChange.current = () => {
+      if (next !== undefined) preview.current?.showClip(next);
+      const target = next === undefined ? ".clip-row button" : `[data-clip="${next}"]`;
+      panel.current?.querySelector<HTMLElement>(target)?.focus({ preventScroll: true });
+    };
+    if (next !== undefined) onActive(next);
+    onChange(shots => shots.map(shot => shot.id === id ? { ...shot, selected } : shot));
+  };
+  const leaveOut = () => {
+    if (!open) return;
+    const index = inFilm.indexOf(open);
+    include(open.id, false, (inFilm[index + 1] ?? inFilm[index - 1])?.id);
+  };
+
+  return <>
+    <div className="workspace">
+      <nav className="tool-rail" aria-label="Tools"><button aria-current="true"><FilmIcon size={19}/>Clips</button></nav>
+      <ClipsTool panel={panel} shots={shots} scenes={scenes} open={open} onSelect={select} onMove={move} onSplit={split} onLeaveOut={leaveOut}
+        onTrim={(start, end) => changeOpen(shot => trimShot(shot, start, end))}
+        onTransition={transition => changeOpen(shot => ({ ...shot, transition }))}
+        onPutBack={id => include(id, true, id)}/>
+      <section className="preview-panel">
+        <FilmPreview ref={preview} film={film} shape={shape} urlOf={urlOf} volume={volume} onVolume={onVolume} startOn={open?.id}/>
+        <div className="preview-foot"><span>{note}</span><button className="primary-button" onClick={onExport}>Preview film <ArrowRight size={16}/></button></div>
+      </section>
+    </div>
+    <ClipStrip shots={shots} selected={open?.id} onSelect={select} onMove={move}/>
+  </>;
+}

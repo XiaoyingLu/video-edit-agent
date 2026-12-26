@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildShots, toEditClips, type Shot } from "./edits.ts";
-import { clipsForStory, findTrims, fitClips, moveShot, targetSeconds, undoTrims, type StoryDraft } from "./story.ts";
+import { clipsForStory, findTrims, fitClips, moveInFilm, moveShot, targetSeconds, undoTrims, type StoryDraft } from "./story.ts";
 
 const scenes = [0, 1, 2, 3].map(index => ({ scene_id: "s" + index, source_video_path: "source/a.mp4", start_seconds: index * 20, end_seconds: index * 20 + 20 }));
 const clip = (id: number, scene: number, included = true) => ({ clip_id: String(id), scene_id: "s" + scene, source_video_path: "source/a.mp4", start_seconds: scene * 20, end_seconds: scene * 20 + 5, included, transition: "Cut" });
@@ -44,6 +44,22 @@ test("moving a clip swaps it inside a part, and joins the next part at the edge"
   const joined = moveShot(shots, 4, -1);
   assert.deepEqual([joined[3].beat, joined[3].selected], [1, true]);
   assert.equal(moveShot(shots, 1, -1), shots);
+});
+
+test("moving a clip in the film passes the next clip that is in it", () => {
+  const list = (...clips: [number, number | undefined, boolean?][]) => clips.map(([id, beat, selected = true]) => ({ id, beat, selected }) as Shot);
+  const outlineOf = (shots: Shot[]) => shots.map(shot => [shot.id, shot.beat]);
+  // Clip 2 is left out. It keeps its place, and moving back restores the order.
+  const shots = list([1, undefined], [2, undefined, false], [3, undefined]);
+  const moved = moveInFilm(shots, 1, 1);
+  assert.deepEqual(outlineOf(moved), [[3, undefined], [2, undefined], [1, undefined]]);
+  assert.deepEqual(moveInFilm(moved, 1, -1), shots);
+  assert.equal(moveInFilm(shots, 3, 1), shots);
+  assert.equal(moveInFilm(shots, 1, -1), shots);
+  // Passing a clip of another story part joins that part, and every part stays together.
+  const story = list([1, 0], [2, 0], [3, 0, false], [4, 1], [5, 1]);
+  assert.deepEqual(outlineOf(moveInFilm(story, 2, 1)), [[1, 0], [3, 0], [4, 1], [2, 1], [5, 1]]);
+  assert.deepEqual(outlineOf(moveInFilm(story, 4, -1)), [[1, 0], [4, 0], [2, 0], [3, 0], [5, 1]]);
 });
 
 test("the target length is read from the project's label", () => {

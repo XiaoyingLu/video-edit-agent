@@ -200,7 +200,7 @@ def test_the_film_stays_the_same_when_its_scenes_move(
     page.get_by_role("button", name="Continue to edit").click()
     second_clip.click()
     trim_in.fill("1")
-    expect(page.locator(".edit-inspector h3")).to_have_text("Early")
+    expect(page.get_by_role("button", expanded=True)).to_contain_text("Early")
     trim_out.fill("9")
     trim_out.blur()
     expect(trim_out).to_have_value("6")

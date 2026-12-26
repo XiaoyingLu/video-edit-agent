@@ -1,20 +1,20 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle, ArrowLeft, ArrowRight, Check, Clapperboard, Clock3, Download, Film, FolderOpen,
-  Grid2X2, Scissors, Sparkles, Trash2, WandSparkles, X,
+  Grid2X2, Scissors, Sparkles, WandSparkles, X,
 } from "lucide-react";
 import { notResponding, problemIn, sendToSave } from "./autoSaver";
 import { CreatePage } from "./CreatePage";
 import { detailsOf, DetailsSaver, emptyDetails, type Details } from "./detailsSaver";
-import { buildShots, describeShots, filmSeconds, isFirstInFilm, splitShot, toEditClips, transitions, trimLimits, trimShot, type Shot } from "./edits";
+import { buildShots, describeShots, filmSeconds, toEditClips, type Shot } from "./edits";
 import { EditSaver, loadEdit, shapes, type Shape } from "./editSaver";
 import { planFilm } from "./film";
-import { FilmPreview, type FilmPreviewHandle } from "./FilmPreview";
+import { EditWorkspace } from "./EditWorkspace";
+import { FilmPreview } from "./FilmPreview";
 import { clipsForStory, findTrims, fitClips, moveShot, targetSeconds, undoTrims, type Trims, type AcceptedStory, type StoryDraft } from "./story";
 import { ProjectLibrary } from "./ProjectLibrary";
 import { BeatHeading, StoryPanel, useStories } from "./StoryPanel";
 import { TopBar } from "./TopBar";
-import { TrimFields } from "./TrimFields";
 
 type LoadedFilm = { scenes: any[]; shots: Shot[]; saver: EditSaver };
 
@@ -78,7 +78,6 @@ export default function App() {
   const visit = useRef(0);
   const shownProject = useRef(projectId);
   shownProject.current = projectId;
-  const preview = useRef<FilmPreviewHandle>(null);
   const current = shots.find(s => s.id === active) ?? shots[0] as Shot | undefined;
   const exportShots = shots.filter(shot => shot.selected && shot.sourceVideoPath);
   const film = useMemo(() => planFilm(shots), [shots]);
@@ -102,7 +101,6 @@ export default function App() {
   const total = useMemo(() => Math.round(filmSeconds(shots)), [shots]);
   // The preview joins every clip with a cut, so transitions make the exported film shorter.
   const transitionNote = "Transitions appear in the exported video" + (film.seconds - filmSeconds(shots) > 0.5 ? ", which will be about " + total + " seconds long." : ".");
-  const currentIsFirst = current !== undefined && isFirstInFilm(shots, current.id);
   const update = (id: number, patch: Partial<Shot>) => setShots(prev => prev.map(s => s.id === id ? { ...s, ...patch } : s));
   /** Change which footage clips show, and describe them by the scenes they show now. */
   const recut = (change: (shots: Shot[]) => Shot[]) => setShots(prev => describeShots(projectId ?? "", scenes, change(prev)));
@@ -443,32 +441,17 @@ export default function App() {
     saver?.change({ shape, clips: shots.length ? toEditClips(shots) : saver.opened.clips });
   }, [saver, shape, shots]);
 
-  const removeClip = (clip: Shot) => {
-    update(clip.id, { selected: false });
-    const next = shots.find(shot => shot.id !== clip.id && shot.selected);
-    if (next) setActive(next.id);
-    announce("Clip left out of the film.");
-  };
-  const splitClip = (clip: Shot) => {
-    if (clip.end - clip.start < 1) {
-      announce("This clip is too short to split.");
-      return;
-    }
-    recut(shots => splitShot(shots, clip.id));
-    announce("Clip split in two.");
-  };
-
   const stages: { name: Stage; label: string; icon: typeof Film }[] = [
     { name: "Create", label: "Project", icon: FolderOpen }, { name: "Storyboard", label: "Storyboard", icon: Grid2X2 },
     { name: "Edit", label: "Edit", icon: Scissors }, { name: "Export", label: "Export", icon: Clapperboard },
   ];
 
-  return <div className="app-shell">
+  return <div className={"app-shell" + (stage === "Edit" ? " editing" : "")}>
     <TopBar project={projectId && saver && detailsSaver ? { name: openName, film: saver, details: detailsSaver } : null} busy={busy} onShowProjects={showProjects} onNewProject={newProject} onReload={() => projectId && openProject(projectId, stage)}/>
 
     <main>
       <div className="page-wrap">
-        <div className="page-heading"><div><div className="eyebrow"><Sparkles size={13}/> YOUR STORY, BEAUTIFULLY EDITED</div><h1>{stage === "Create" ? "Start with an idea." : stage === "Storyboard" ? "Shape your story." : stage === "Edit" ? "Make it yours." : "Ready for the world."}</h1><p>{stage === "Create" ? "Tell us what you want to remember. We'll help bring it to life." : stage === "Storyboard" ? "Your footage, thoughtfully arranged into a story. Make it yours." : stage === "Edit" ? "Fine-tune the moments, pacing and transitions." : "One last look before your film is ready to share."}</p></div></div>
+        {stage !== "Edit" && <div className="page-heading"><div><div className="eyebrow"><Sparkles size={13}/> YOUR STORY, BEAUTIFULLY EDITED</div><h1>{stage === "Create" ? "Start with an idea." : stage === "Storyboard" ? "Shape your story." : "Ready for the world."}</h1><p>{stage === "Create" ? "Tell us what you want to remember. We'll help bring it to life." : stage === "Storyboard" ? "Your footage, thoughtfully arranged into a story. Make it yours." : "One last look before your film is ready to share."}</p></div></div>}
         <nav className="stepper">{stages.map((s, i) => <button key={s.name} disabled={busy || s.name !== "Create" && !projectId || s.name === "Edit" && !shots.length} className={`step ${stage === s.name ? "current" : ""} ${stages.findIndex(x=>x.name===stage)>i ? "complete" : ""}`} onClick={() => setStage(s.name)}><span className="step-icon">{stages.findIndex(x=>x.name===stage)>i ? <Check size={15}/> : <s.icon size={15}/>}</span><span className="step-copy"><b>{s.name}</b><small>{s.label === "Project" ? "Add your footage" : s.label === "Storyboard" ? "Review the story" : s.label === "Edit" ? "Polish your film" : "Preview & export"}</small></span></button>)}</nav>
 
         {stage === "Create" && <CreatePage details={details} onChange={changeDetails} shape={shape} onShape={setShape} open={projectId !== null} hasMedia={hasMedia} files={selectedFiles} onFiles={setSelectedFiles} onProblem={message => announce(message, true)} busy={busy} onCreate={createProject} onAddFootage={addFootage} onContinue={() => setStage(shots.length ? "Edit" : "Storyboard")}/>}
@@ -507,7 +490,7 @@ export default function App() {
           {shots.length > 0 ? <div className="bottom-summary"><div><span className="summary-icon"><Clock3 size={16}/></span><span><b>Your film so far</b><small>{selectedCount} selected clips · About {total} seconds</small></span></div><span className="summary-right">Your original footage is always safe <Check size={14}/></span></div> : null}
         </>}
 
-        {stage === "Edit" && current && <><div className="edit-toolbar"><div><div className="section-title">Your edit</div><p className="section-subtitle">Select a clip below to adjust its timing and transition.</p></div><button className="primary-button" onClick={()=>setStage("Export")}>Preview film <ArrowRight size={16}/></button></div><div className="editor-layout"><section className="preview-panel"><div className="preview-top"><span><span className="live-dot"/> PREVIEW</span></div><FilmPreview key={projectId} ref={preview} film={film} shape={shape} urlOf={mediaUrl} volume={previewVolume} onVolume={setPreviewVolume} startOn={current.id}/><div className="preview-foot"><span><Film size={14}/> {openName}</span><span>{transitionNote}</span></div></section><section className="edit-inspector"><div className="inspector-heading"><span>CLIP SETTINGS</span><span className="count-pill">#{shots.findIndex(s=>s.id===current.id)+1}</span></div><h3>{current.title}</h3><p className="inspector-location">{current.place}</p><div className="inspector-divider"/><label className="field-label">TRIM CLIP</label><TrimFields key={current.id} shot={current} limits={trimLimits(scenes, current)} onTrim={(start, end) => recut(shots => shots.map(shot => shot.id === current.id ? trimShot(shot, start, end) : shot))}/><label className="field-label">TRANSITION INTO THIS CLIP</label><select className="text-input" aria-label="Transition into this clip" disabled={currentIsFirst} value={currentIsFirst ? "Cut" : current.transition} onChange={e=>update(current.id,{transition:e.target.value})}>{transitions.map(name=><option key={name}>{name}</option>)}</select>{currentIsFirst && <div className="ai-suggestion"><Film size={14}/><span><b>First clip</b> {"The first clip always starts with a cut." + (current.transition === "Cut" ? "" : " “" + current.transition + "” is kept in case you move it.")}</span></div>}<button className="full-secondary" onClick={()=>splitClip(current)}><Scissors size={15}/> Split at midpoint</button><button className="full-secondary" onClick={()=>removeClip(current)}><Trash2 size={15}/> Remove clip</button></section></div><div className="timeline-panel"><div className="timeline-header"><div><b>Clips in your film</b><span>{selectedCount} clips · {total} sec</span></div></div><div className="timeline-clips">{shots.filter(s=>s.selected).map((s,i)=><button key={s.id} className={`timeline-clip ${active===s.id?"active":""}`} style={{backgroundImage:`linear-gradient(0deg,rgba(0,0,0,.55),transparent),url(${s.image})`,flexGrow:s.duration}} onClick={()=>{setActive(s.id);preview.current?.showClip(s.id);}}><span>{i+1}. {s.title}</span><small>{s.duration.toFixed(1)}s</small></button>)}</div></div></>}
+        {stage === "Edit" && current && <EditWorkspace key={projectId} shots={shots} scenes={scenes} film={film} shape={shape} urlOf={mediaUrl} volume={previewVolume} onVolume={setPreviewVolume} note={transitionNote} active={active} onActive={setActive} onChange={recut} onAnnounce={announce} onExport={() => setStage("Export")}/>}
 
         {stage === "Export" && <div className="export-layout"><section className="export-preview"><FilmPreview key={projectId} film={film} shape={shape} urlOf={mediaUrl} volume={previewVolume} onVolume={setPreviewVolume}/><div className="export-meta"><div><h2>{openName}</h2><p>{exportShots.length ? "Play your whole film before you export it." : "Your film preview will appear here once clips are ready."}</p></div><span className="pill"><Film size={12}/> {exportShots.length ? "Live preview" : "No preview"}</span></div>{exportShots.length > 0 && <p className="export-transitions">{transitionNote}</p>}</section><section className="export-settings"><span className="field-label">EXPORT SETTINGS</span><h2>Make it yours to keep.</h2><p>Choose how you'd like to share your film.</p><label className="field-label">VIDEO SIZE</label><select className="text-input" value={exportResolution} onChange={event=>setExportResolution(event.target.value)}><option value="1080p">1080p · Full HD</option><option value="4k">4K · Ultra HD</option><option value="720p">720p · HD</option></select><label className="field-label" htmlFor="export-shape">SHAPE</label><select
   id="export-shape"

@@ -129,8 +129,8 @@ def test_the_steps_show_nothing_made_up(
     expect_nothing_made_up()
     open_edit(make_footage("footage.mp4", ["red", "blue"], seconds=2))
     expect_nothing_made_up()
-    # The preview gets the width the sidebar took.
-    left = page.locator(".preview-panel").bounding_box()["x"]
+    # Edit starts at the left edge, where a sidebar used to be.
+    left = page.get_by_role("navigation", name="Tools").bounding_box()["x"]
     assert left < 60
     page.get_by_role("button", name="Preview film").click()
     expect_nothing_made_up()

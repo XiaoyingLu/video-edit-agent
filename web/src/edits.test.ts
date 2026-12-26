@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { buildShots, describeShots, filmSeconds, isFirstInFilm, splitShot, toEditClips, transitionOverlaps, trimLimits, trimShot } from "./edits.ts";
+import { buildShots, describeShots, filmSeconds, dragTrim, filmPlaces, formatMoment, splitShot, toEditClips, transitionOverlaps, trimLimits, trimShot } from "./edits.ts";
 
 const scene = (index: number, summary: string) => ({
   scene_id: "s" + index,
@@ -68,7 +68,7 @@ test("trimming or splitting a clip across scenes describes what is left", () => 
   assert.deepEqual(halves.map(half => half.title), ["city", "lake"]);
 });
 
-const examples: { name: string; clips: [number, string][]; overlaps: number[]; film_seconds: number }[] = JSON.parse(
+const examples: { name: string; clips: [number, string][]; overlaps: number[]; starts: number[]; film_seconds: number }[] = JSON.parse(
   readFileSync(new URL("../../tests/fixtures/web_transitions.json", import.meta.url), "utf8"),
 );
 for (const example of examples) {
@@ -77,14 +77,16 @@ for (const example of examples) {
     const shots = example.clips.map(([duration, transition], index) => ({ ...template, id: index + 1, duration, transition }));
     assert.deepEqual(transitionOverlaps(shots), example.overlaps);
     assert.ok(Math.abs(filmSeconds(shots) - example.film_seconds) < 1e-6);
+    const starts = filmPlaces(shots).map(place => place.at);
+    assert.equal(starts.length, example.starts.length);
+    starts.forEach((at, index) => assert.ok(Math.abs(at - example.starts[index]) < 1e-6, `clip ${index + 1} starts at ${at}`));
   });
 }
 
 test("excluded clips are skipped when finding the first clip and the film length", () => {
   const [first, second, third] = build([]);
   const shots = [{ ...first, selected: false }, { ...second, transition: "Wipe" }, { ...third, transition: "Slide" }];
-  assert.equal(isFirstInFilm(shots, second.id), true);
-  assert.equal(isFirstInFilm(shots, first.id), false);
+  assert.equal(filmPlaces(shots)[0].shot.id, second.id);
   assert.equal(filmSeconds(shots), 19.5);
   assert.equal(toEditClips(shots)[1].transition, "Wipe");
 });
@@ -101,4 +103,22 @@ test("splitting keeps the transition on the first half only", () => {
 test("edits saved as Fade open as Fade through black", () => {
   const [shot] = build([{ clip_id: "1", scene_id: "s0", source_video_path: "source/a.mp4", start_seconds: 0, end_seconds: 5, transition: "Fade" }]);
   assert.equal(shot.transition, "Fade through black");
+});
+
+test("a moment in the film is shown to a tenth of a second", () => {
+  assert.deepEqual([0, 6.5, 9.96, 59.97, 605.04].map(formatMoment), ["0:00.0", "0:06.5", "0:10.0", "1:00.0", "10:05.0"]);
+});
+
+test("dragging a trim handle a step always moves it, and stays in the scene", () => {
+  const scene = { start: 0, end: 16.2 };
+  assert.deepEqual(dragTrim({ start: 0, end: 16.2 }, scene, "end", 16.1), { start: 0, end: 16.1 });
+  // The bar's last step stops at 5.9 here, short of the scene's end.
+  assert.deepEqual(dragTrim({ start: 0, end: 5 }, { start: 0, end: 5.966 }, "end", 5.9), { start: 0, end: 5.966 });
+  // Rounding never takes a handle outside the scene.
+  const uneven = { start: 3.0334, end: 5.9666667 };
+  assert.deepEqual(dragTrim({ start: 4, end: 5 }, uneven, "end", 5.9334), { start: 4, end: 5.9666667 });
+  assert.deepEqual(dragTrim({ start: 4, end: 5 }, uneven, "start", 3.0334), { start: 3.0334, end: 5 });
+  // Neither handle passes the other.
+  assert.deepEqual(dragTrim({ start: 2, end: 4 }, scene, "start", 9), { start: 3.9, end: 4 });
+  assert.deepEqual(dragTrim({ start: 2, end: 4 }, scene, "end", 1), { start: 2, end: 2.1 });
 });

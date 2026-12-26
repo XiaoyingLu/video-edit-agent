@@ -8,6 +8,11 @@ semantic-versioning history.
 
 ## Unreleased
 
+- Edit is one workspace: a Clips tool beside a large preview, with a strip of the film's
+  Clips below. The strip shows when each Clip starts in the exported film and how long the
+  film is, and its arrows move the selected Clip. A trim bar shows the Clip's place in its
+  Scene. Clips left out stay in a list, and come back with their trim, Transition and place.
+  Everything works with a keyboard.
 - Create shows the open project's name, description, target length and shape, and saves
   changes by itself. A new description or length doesn't change the film, and the shape
   is the same one as in Export. Going back to Create no longer makes a second project.
