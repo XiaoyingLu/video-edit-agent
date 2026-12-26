@@ -24,7 +24,14 @@ from fastapi import BackgroundTasks, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    StringConstraints,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from .artifact_tracking import register_artifact
 from .atomic_io import write_json_atomic
@@ -58,6 +65,12 @@ EDIT_FORMAT_VERSION = 1
 STORY_DRAFTS = Path(".video-agent") / "story-drafts.json"
 ACCEPTED_STORY = Path(".video-agent") / "story-accepted.json"
 
+# The editor used to fill this in, so projects have it without anyone having written it.
+OLD_SAMPLE_BRIEF = (
+    "A relaxed, cinematic travel film with a sense of discovery. "
+    "Let the landscapes breathe, with a few energetic moments."
+)
+
 # Analysis runs in this process, so in-process state is enough to coordinate it.
 # Hold the lock only for short project.json updates, never during uploads or analysis.
 _project_lock = threading.RLock()
@@ -75,7 +88,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
     allow_credentials=False,
-    allow_methods=["GET", "POST", "PUT"],
+    allow_methods=["GET", "POST", "PUT", "PATCH"],
     allow_headers=["*"],
 )
 # Reject other host names so a website cannot reach this API through DNS rebinding.
@@ -143,11 +156,18 @@ class ExportRequest(BaseModel):
     frame_rate: Literal[24, 30, 60] = 30
 
 
+ProjectName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
 class ProjectCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=100)
+    name: ProjectName
     brief: str = Field(default="", max_length=5000)
     target_duration: str = Field(default="60–90 seconds", max_length=40)
     format: str = Field(default="16:9 · YouTube", max_length=40)
+
+
+class ProjectChange(BaseModel):
+    name: ProjectName
 
 
 def _project_path(project_id: str) -> Path:
@@ -163,7 +183,10 @@ def _read_project(path: Path) -> dict:
     metadata = path / "project.json"
     if not metadata.is_file():
         raise HTTPException(status_code=404, detail="Project not found")
-    return json.loads(metadata.read_text(encoding="utf-8"))
+    project = json.loads(metadata.read_text(encoding="utf-8"))
+    if project.get("brief") == OLD_SAMPLE_BRIEF:
+        project["brief"] = ""
+    return project
 
 
 def _write_project(path: Path, project: dict) -> None:
@@ -243,7 +266,7 @@ def create_project(request: ProjectCreate) -> dict:
     now = datetime.now(UTC).isoformat()
     project = {
         "id": project_id,
-        "name": request.name.strip(),
+        "name": request.name,
         "brief": request.brief,
         "target_duration": request.target_duration,
         "format": request.format,
@@ -386,6 +409,13 @@ async def upload_media(
 @app.get("/api/projects/{project_id}")
 def get_project(project_id: str) -> dict:
     return _read_project(_project_path(project_id))
+
+
+@app.patch("/api/projects/{project_id}")
+def change_project(project_id: str, request: ProjectChange) -> dict:
+    return _update_project(
+        _project_path(project_id), lambda project: project.update(name=request.name)
+    )
 
 
 def _analysis_to_extend(path: Path) -> VideoUnderstanding | None:

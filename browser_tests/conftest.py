@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 from urllib.request import urlopen
 
 import pytest
-from playwright.sync_api import Browser, Page, expect, sync_playwright
+from playwright.sync_api import Browser, Page, Route, expect, sync_playwright
 
 from tests.fake_ollama import FakeOllama
 
@@ -131,11 +131,15 @@ def browser() -> Iterator[Browser]:
 
 @pytest.fixture
 def page(browser: Browser, editor_url: str, results_dir: Path) -> Iterator[Page]:
-    """The editor, open in a browser that can only reach this computer."""
+    """The editor, open in a browser that can only reach this computer. It must not try to."""
     context = browser.new_context(base_url=editor_url, viewport={"width": 1440, "height": 1000})
-    context.route(
-        lambda url: urlsplit(url).hostname not in {"127.0.0.1", None}, lambda route: route.abort()
-    )
+    outside: list[str] = []
+
+    def refuse(route: Route) -> None:
+        outside.append(route.request.url)
+        route.abort()
+
+    context.route(lambda url: urlsplit(url).hostname not in {"127.0.0.1", None}, refuse)
     page = context.new_page()
     with (results_dir / "browser.log").open("w", encoding="utf-8") as log:
         page.on("console", lambda message: print(message.type, message.text, file=log, flush=True))
@@ -143,6 +147,7 @@ def page(browser: Browser, editor_url: str, results_dir: Path) -> Iterator[Page]
         page.goto("/")
         yield page
         context.close()
+    assert not outside, f"The editor contacted other websites: {outside}"
 
 
 @pytest.fixture
@@ -165,12 +170,23 @@ def make_footage(tmp_path: Path) -> Callable[..., Path]:
 
 
 @pytest.fixture
-def open_edit(page: Page) -> Callable[..., None]:
+def create_project(page: Page) -> Callable[..., None]:
+    """Make a project called "Tiny film" from footage, which starts analyzing by itself."""
+
+    def create_project(*footage: Path) -> None:
+        page.get_by_role("textbox", name="PROJECT NAME").fill("Tiny film")
+        page.locator("input[type=file]").set_input_files(footage)
+        page.get_by_role("button", name="Create project").click()
+
+    return create_project
+
+
+@pytest.fixture
+def open_edit(page: Page, create_project: Callable[..., None]) -> Callable[..., None]:
     """Make a project from footage and open its first draft in Edit."""
 
     def open_edit(*footage: Path) -> None:
-        page.locator("input[type=file]").set_input_files(footage)
-        page.get_by_role("button", name="Create project").click()
+        create_project(*footage)
         expect(page.get_by_role("article").first).to_be_visible(timeout=ANALYSIS_TIMEOUT_MS)
         page.get_by_role("button", name="Continue to edit").click()
 

@@ -18,12 +18,11 @@ def _lengths(page: Page) -> list[str]:
 
 
 def test_use_a_story_change_its_words_and_go_back(
-    page: Page, ollama: FakeOllama, make_footage
+    page: Page, ollama: FakeOllama, make_footage, create_project
 ) -> None:
     # Four videos of different lengths, so that each Clip can be told apart.
     footage = [make_footage(f"{seconds}.mp4", ["red"], seconds) for seconds in (2, 3, 4, 5)]
-    page.locator("input[type=file]").set_input_files(footage)
-    page.get_by_role("button", name="Create project").click()
+    create_project(*footage)
     expect(page.get_by_role("article")).to_have_count(4, timeout=ANALYSIS_TIMEOUT_MS)
     first_order = _lengths(page)
 
@@ -50,7 +49,7 @@ def test_use_a_story_change_its_words_and_go_back(
 
     page.reload()
     page.get_by_role("button", name="All projects").click()
-    page.locator("button", has_text="A weekend in the mountains").last.click()
+    page.locator("button", has_text="Tiny film").last.click()
     expect(page.get_by_role("textbox", name="Part line").first).to_have_value("My own words")
     assert _lengths(page) == story_order
 
@@ -63,10 +62,9 @@ def test_use_a_story_change_its_words_and_go_back(
 
 
 def test_a_stopped_ollama_is_explained_and_can_be_tried_again(
-    page: Page, ollama: FakeOllama, make_footage
+    page: Page, ollama: FakeOllama, make_footage, create_project
 ) -> None:
-    page.locator("input[type=file]").set_input_files(make_footage("a.mp4", ["red"], 2))
-    page.get_by_role("button", name="Create project").click()
+    create_project(make_footage("a.mp4", ["red"], 2))
     expect(page.get_by_role("article")).to_have_count(1, timeout=ANALYSIS_TIMEOUT_MS)
     ollama.missing_models.add("granite4.2:3b")
     page.get_by_role("button", name="Find a story").click()
@@ -75,13 +73,12 @@ def test_a_stopped_ollama_is_explained_and_can_be_tried_again(
 
 
 def test_a_story_keeps_to_the_length_asked_for(
-    page: Page, ollama: FakeOllama, make_footage
+    page: Page, ollama: FakeOllama, make_footage, create_project
 ) -> None:
     # The story uses three Scenes, 73 seconds in all, for a film of 30 to 60 seconds.
     footage = [make_footage(f"{seconds}.mp4", ["red"], seconds) for seconds in (5, 28, 40)]
-    page.locator("input[type=file]").set_input_files(footage)
     page.get_by_role("combobox").filter(has_text="2–3 minutes").select_option("2–3 minutes")
-    page.get_by_role("button", name="Create project").click()
+    create_project(*footage)
     expect(page.get_by_role("article")).to_have_count(3, timeout=ANALYSIS_TIMEOUT_MS)
     assert _lengths(page) == ["28.0s", "40.0s", "5.0s"]  # In the order of the file names.
 
@@ -105,11 +102,10 @@ def test_a_story_keeps_to_the_length_asked_for(
 
 
 def test_a_story_stays_during_an_analysis(
-    page: Page, ollama: FakeOllama, make_footage, fail_analysis: Callable[[], Path]
+    page: Page, ollama: FakeOllama, make_footage, create_project, fail_analysis: Callable[[], Path]
 ) -> None:
     footage = [make_footage(f"{seconds}.mp4", ["red"], seconds) for seconds in (2, 3, 4)]
-    page.locator("input[type=file]").set_input_files(footage)
-    page.get_by_role("button", name="Create project").click()
+    create_project(*footage)
     expect(page.get_by_role("article")).to_have_count(3, timeout=ANALYSIS_TIMEOUT_MS)
     first_order = _lengths(page)
     beats = [{"clips": [n], "line": f"Line {n}.", "name": f"Part {n}"} for n in (3, 2, 1)]
@@ -123,7 +119,7 @@ def test_a_story_stays_during_an_analysis(
     ollama.delay_seconds = 1
     page.reload()
     page.get_by_role("button", name="All projects").click()
-    page.locator("button", has_text="A weekend in the mountains").last.click()
+    page.locator("button", has_text="Tiny film").last.click()
     line = page.get_by_role("textbox", name="Part line").first
     expect(line).to_have_value("Line 3.")
     page.get_by_role("button", name="Try another story").click()
