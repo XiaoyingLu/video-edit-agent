@@ -77,10 +77,88 @@ def test_a_save_from_an_out_of_date_tab_is_refused(project) -> None:
     assert (root / "edit.json").read_bytes() == saved
 
 
+STORY = {"title": "Nap", "idea": "A nap.", "beats": [{"name": "Start", "line": "Once."}]}
+
+
+def test_the_story_and_the_film_before_it_are_saved_with_the_clips(project) -> None:
+    client, url, _root = project
+    before = {"clips": [_clip("1", 0, 0, 4)], "story": None}
+    with_story = {"clips": [_clip("1", 0, 1, 3, beat=0)], "story": STORY}
+    first = {"revision": 0, "shape": "16:9", **with_story, "previous": before}
+    assert client.put(f"{url}/edit", json=first).status_code == 200
+    opened = client.get(f"{url}/edit").json()
+    assert (opened["story"], opened["previous"]) == (STORY, before)
+
+    # Going back swaps the two films.
+    swapped = {"revision": 1, "shape": "16:9", **before, "previous": with_story}
+    assert client.put(f"{url}/edit", json=swapped).status_code == 200
+    opened = client.get(f"{url}/edit").json()
+    assert (opened["clips"], opened["story"]) == (before["clips"], None)
+    assert opened["previous"] == with_story
+
+
+def test_an_out_of_date_tab_cannot_replace_the_story(project) -> None:
+    client, url, root = project
+    film = {"shape": "16:9", "clips": [_clip("1", 0, 0, 4, beat=0)]}
+    client.put(f"{url}/edit", json={**film, "revision": 0, "story": STORY})
+    client.put(f"{url}/edit", json={**film, "revision": 1, "story": {**STORY, "title": "Mine"}})
+    saved = (root / "edit.json").read_bytes()
+
+    for story in (None, {**STORY, "title": "Stale"}):
+        stale = client.put(f"{url}/edit", json={**film, "revision": 1, "story": story})
+        assert stale.status_code == 412
+    assert (root / "edit.json").read_bytes() == saved
+
+
+def test_a_save_that_does_not_mention_the_story_keeps_it(project) -> None:
+    client, url, _root = project
+    film = {"shape": "16:9", "clips": [_clip("1", 0, 0, 4, beat=0)]}
+    previous = {"clips": film["clips"], "story": None}
+    client.put(f"{url}/edit", json={**film, "revision": 0, "story": STORY, "previous": previous})
+
+    # A tab that has been open since an update sends only what it knows.
+    client.put(f"{url}/edit", json={**film, "revision": 1, "shape": "1:1"})
+
+    opened = client.get(f"{url}/edit").json()
+    assert (opened["shape"], opened["story"], opened["previous"]) == ("1:1", STORY, previous)
+
+
+def test_a_film_can_be_saved_when_the_one_before_it_lost_its_video(project) -> None:
+    client, url, _root = project
+    gone = {"clips": [_clip("1", 0, 0, 4, source_video_path="source/gone.mp4")], "story": None}
+    film = {"revision": 0, "shape": "16:9", "clips": [_clip("1", 0, 0, 4)], "previous": gone}
+    assert client.put(f"{url}/edit", json=film).status_code == 200
+
+
+@pytest.mark.parametrize("saved_film", [True, False], ids=["edit.json", "edit-decisions.json"])
+def test_a_story_saved_by_the_earlier_editor_opens_with_its_film(project, saved_film) -> None:
+    client, url, root = project
+    clips = [_clip("1", 0, 0, 4, beat=0)]
+    old_film = {"format_version": 1, "revision": 3, "shape": "1:1", "clips": clips}
+    old_story = root / ".video-agent" / "story-accepted.json"
+    if saved_film:
+        web_api.write_json_atomic(root / "edit.json", old_film)
+    else:
+        web_api.write_json_atomic(root / ".video-agent" / "edit-decisions.json", {"clips": clips})
+    web_api.write_json_atomic(old_story, STORY)
+    before = old_story.read_bytes()
+
+    opened = client.get(f"{url}/edit").json()
+    assert (opened["clips"], opened["story"], opened["previous"]) == (clips, STORY, None)
+
+    # Once the film is saved, the old file no longer counts.
+    film = {"revision": opened["revision"], "shape": "1:1", "clips": clips, "story": None}
+    client.put(f"{url}/edit", json=film)
+    assert client.get(f"{url}/edit").json()["story"] is None
+    assert old_story.read_bytes() == before
+    # The earlier editor refuses any format above 1.
+    assert json.loads((root / "edit.json").read_text(encoding="utf-8"))["format_version"] == 2
+
+
 def test_an_edit_from_a_newer_editor_is_never_changed(project) -> None:
     client, url, root = project
     # A newer editor may store Clips in a way this one can't read.
-    web_api.write_json_atomic(root / "edit.json", {"format_version": 2, "reels": []})
+    web_api.write_json_atomic(root / "edit.json", {"format_version": 99, "reels": []})
     saved = (root / "edit.json").read_bytes()
 
     edit = {"revision": 0, "shape": "16:9", "clips": [_clip("1", 0, 0, 4)]}

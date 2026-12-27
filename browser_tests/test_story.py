@@ -51,8 +51,7 @@ def test_use_a_story_change_its_words_and_go_back(
     # The person's own words are kept with the project.
     line = page.get_by_role("textbox", name="Part line").first
     line.fill("My own words")
-    with page.expect_response(lambda response: "stories/accepted" in response.url):
-        line.blur()
+    expect(page.get_by_text("Saving changes…")).to_be_visible()
     expect(page.get_by_text("All changes saved")).to_be_visible()
 
     page.reload()
@@ -68,8 +67,49 @@ def test_use_a_story_change_its_words_and_go_back(
     assert _lengths(page) == story_order
     page.get_by_role("button", name="Use this story").click()
     expect(page.get_by_role("textbox", name="Part line").first).to_have_value("Line 4.")
-    page.get_by_role("button", name="Go back to my order").click()
+    expect(page.get_by_text("All changes saved")).to_be_visible()
+    second_order = [first_order[index] for index in (3, 1, 0)]
+    assert _lengths(page) == second_order
+
+    # The film before it is still there after a reload, and going back again returns.
+    page.reload()
+    page.get_by_role("button", name="All projects").click()
+    page.locator("button", has_text="Tiny film").last.click()
+    go_back = page.get_by_role("button", name="Go back")
+    go_back.click()
     expect(page.get_by_role("textbox", name="Part line").first).to_have_value("My own words")
+    assert _lengths(page) == story_order
+    go_back.click()
+    expect(page.get_by_role("textbox", name="Part line").first).to_have_value("Line 4.")
+    assert _lengths(page) == second_order
+
+
+def test_going_back_keeps_the_shape_and_changes_made_just_before(
+    page: Page, ollama: FakeOllama, make_footage, open_edit
+) -> None:
+    open_edit(*[make_footage(f"{seconds}.mp4", ["red"], seconds) for seconds in (2, 3, 4)])
+    page.get_by_role("button", name="Story", exact=True).click()
+    ollama.answer = _story("Nap", 3, 2, 1)
+    page.get_by_role("button", name="Ask the director").click()
+    expect(page.get_by_role("heading", name="Nap", exact=True)).to_be_visible(timeout=30_000)
+
+    # Use the story before the trim can have been saved.
+    page.get_by_role("button", name="Clips", exact=True).click()
+    page.get_by_role("spinbutton", name="OUT").fill("1.5")
+    page.get_by_role("button", name="Story", exact=True).click()
+    page.get_by_role("button", name="Use this story").click()
+    page.get_by_role("button", name="Export Preview & export").click()
+    page.get_by_role("combobox").filter(has_text="9:16").select_option(label="9:16")
+    page.get_by_role("button", name="Edit Polish your film").click()
+
+    page.get_by_role("button", name="Go back").click()
+
+    assert _lengths(page)[0] == "1.5s"
+    expect(page.get_by_role("textbox", name="Part line")).to_have_count(0)
+    expect(page.get_by_text("All changes saved")).to_be_visible()
+    page.get_by_role("button", name="Export Preview & export").click()
+    shape = page.get_by_role("combobox").filter(has_text="9:16")
+    expect(shape.locator("option:checked")).to_have_text("9:16")
 
 
 def test_a_stopped_ollama_is_explained_and_can_be_tried_again(
@@ -142,4 +182,4 @@ def test_a_story_stays_during_an_analysis(
     expect(line).to_have_value("My own words")
     expect(line).to_be_focused()
     assert _lengths(page) == first_order[::-1]
-    expect(page.get_by_role("button", name="Go back to my order")).to_be_visible()
+    expect(page.get_by_role("button", name="Go back")).to_be_visible()

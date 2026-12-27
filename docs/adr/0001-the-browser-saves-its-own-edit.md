@@ -12,4 +12,5 @@ The browser editor keeps everything the person can change (shape, Clips, music, 
 - The browser and the command line share footage and its analysis, but each keeps its own version of the film. Neither reads or changes the other's, so a browser export must ignore command-line files such as `user-overrides.json`. Moving a film between them would need a deliberate import.
 - The Edit is outside `.video-agent` because that folder mostly holds results that can be generated again, and the Edit can't be.
 - Projects with only `edit-decisions.json` open from it, with their shape taken from `project.json`. The first save creates `edit.json` and leaves the old file untouched.
+- The Edit also holds the story in use, and the Clips and story of the film before it, so that "Go back" can swap the two. The shape isn't part of the swap. Earlier editors kept the story in `.video-agent/story-accepted.json`, which is read until the film is next saved.
 - The editor refuses to overwrite an Edit saved by a newer version of itself. It also refuses a save based on an out-of-date copy, such as one from a second tab, and asks the person to reload.
