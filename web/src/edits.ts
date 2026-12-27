@@ -1,3 +1,5 @@
+import { projectFileUrl } from "./projectFiles.ts";
+
 export type Shot = { id: number; title: string; duration: number; start: number; end: number; image: string; note: string; transition: string; selected: boolean; sceneId?: string; sourceVideoPath?: string; /** Which part of the accepted story it belongs to, from 0. */ beat?: number };
 
 export const formatTime = (seconds: number) => `${Math.floor(seconds / 60).toString().padStart(2, "0")}:${Math.floor(seconds % 60).toString().padStart(2, "0")}`;
@@ -69,9 +71,7 @@ export const describeShots = (projectId: string, scenes: any[], shots: Shot[]): 
   return {
     ...shot,
     title: scene.summary || "Scene " + (scenes.indexOf(scene) + 1),
-    image: firstFrame
-      ? "/api/projects/" + projectId + "/frames/" + firstFrame.split("/").map(encodeURIComponent).join("/")
-      : "",
+    image: firstFrame ? projectFileUrl(projectId, "frames", firstFrame) : "",
     sceneId: scene.scene_id,
     note: [scene.story_function, scene.dominant_mood].filter(Boolean).join(" · "),
   };

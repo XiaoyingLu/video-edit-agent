@@ -33,7 +33,6 @@ from pydantic import (
     model_validator,
 )
 
-from .artifact_tracking import register_artifact
 from .atomic_io import write_json_atomic
 from .config import get_setting
 from .editing.ollama_client import ModelClientError, OllamaClient
@@ -42,6 +41,7 @@ from .editing.web_transitions import plan_transitions
 from .film_story import FilmStoryError, choose_models, write_film_stories
 from .media import discover_videos, probe_video
 from .media_runner import MediaError
+from .preview_copies import CopyMaker, copy_path
 from .rendering.shot_renderer import RenderError, render_approved_shot_timeline
 from .runtime_capabilities import probe_runtime_capabilities
 from .storage_cleanup import remove_unused_frames
@@ -54,6 +54,10 @@ PROJECTS_DIR = Path(os.environ.get("VIDEO_PROJECTS_DIR", "/workspace/projects"))
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024 * 1024
 CHUNK_SIZE = 1024 * 1024
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".mkv", ".avi", ".webm"}
+
+# A video can be replaced by another one with the same name, so browsers must ask before
+# playing one that they kept.
+CHECK_FOR_CHANGES = {"Cache-Control": "no-cache"}
 
 ACTIVE_ANALYSIS_STATUSES = {"queued", "running"}
 # The export allows the same, because a video's length is rounded.
@@ -75,12 +79,14 @@ OLD_SAMPLE_BRIEF = (
 # Hold the lock only for short project.json updates, never during uploads or analysis.
 _project_lock = threading.RLock()
 _active_uploads: Counter[str] = Counter()
+_copies = CopyMaker()
 
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     _recover_interrupted_analyses()
     yield
+    _copies.close()
 
 
 app = FastAPI(title="Video Edit Agent API", version="0.1.0", lifespan=_lifespan)
@@ -169,6 +175,11 @@ class ProjectCreate(BaseModel):
     target_duration: TargetDuration = "60–90 seconds"
     # The film's first shape. Once the Edit is saved, its shape is the one that counts.
     format: str = Field(default="16:9", max_length=40)
+
+
+class CopyRequest(BaseModel):
+    # Paths such as "source/clip.mov", those needed first at the start.
+    videos: list[str] = Field(max_length=2000)
 
 
 class ProjectChange(BaseModel):
@@ -445,6 +456,7 @@ def _analysis_to_extend(path: Path) -> VideoUnderstanding | None:
     return finished if videos - known else None
 
 
+@_copies.paused()
 def _run_project_analysis(project_id: str) -> None:
     """Run the existing resumable understanding pipeline as a background task."""
     path = _project_path(project_id)
@@ -706,8 +718,11 @@ def _check_clips(path: Path, clips: list[EditClip]) -> list[dict]:
         clips_end[video] = max(clips_end.get(video, 0), clip.end_seconds)
     for video, end in clips_end.items():
         source = (path / video).resolve()
-        if not source.is_relative_to((path / "source").resolve()) or not source.is_file():
+        if not source.is_relative_to((path / "source").resolve()):
             raise HTTPException(status_code=400, detail="Edit references an invalid source video")
+        if not source.is_file():
+            problem = f"{source.name} is missing from the project's source folder. Put it back."
+            raise HTTPException(status_code=400, detail=problem)
         # Scenes are inside their video, so it is only measured for a Clip that ends after them.
         known = (scene["end_seconds"] for scene in scenes if scene["source_video_path"] == video)
         if end > max(known, default=0) and end > _video_seconds(source) + VIDEO_END_TOLERANCE:
@@ -796,23 +811,21 @@ def export_project(project_id: str, request: ExportRequest) -> FileResponse:
     )
     timeline_path = path / ".video-agent" / "web-export-timeline.json"
     write_json_atomic(timeline_path, timeline)
-    # The Edit isn't a dependency: the person can keep changing it while this version renders.
-    register_artifact(
-        path, timeline_path, dependencies=[path / ".video-agent" / "understanding.json"]
-    )
 
     export_dir = path / "exports"
     export_dir.mkdir(parents=True, exist_ok=True)
     output_path = export_dir / f"video-{uuid.uuid4().hex[:12]}.mp4"
     try:
-        render_approved_shot_timeline(
-            path,
-            timeline_path=timeline_path,
-            output_path=output_path,
-            output_aspect_ratio=edit.shape,
-            output_resolution=request.resolution,
-            output_frame_rate=request.frame_rate,
-        )
+        with _copies.paused():
+            render_approved_shot_timeline(
+                path,
+                timeline_path=timeline_path,
+                output_path=output_path,
+                output_aspect_ratio=edit.shape,
+                output_resolution=request.resolution,
+                output_frame_rate=request.frame_rate,
+                use_command_line_choices=False,
+            )
     except (FileNotFoundError, FileExistsError, ValueError, RenderError) as exc:
         output_path.unlink(missing_ok=True)
         raise HTTPException(status_code=422, detail=f"Video export failed: {exc}") from exc
@@ -847,16 +860,51 @@ def get_project_frame(project_id: str, frame_path: str) -> FileResponse:
     return FileResponse(frame, media_type="image/jpeg")
 
 
-@app.get("/api/projects/{project_id}/media/{media_path:path}")
-def get_project_media(project_id: str, media_path: str) -> FileResponse:
-    """Serve an uploaded source video so the browser can play and seek it."""
-    path = _project_path(project_id)
-    source_root = (path / "source").resolve()
-    media = (path / media_path).resolve()
+def _source_video(path: Path, video: str) -> Path:
+    media = (path / video).resolve()
     if (
-        not media.is_relative_to(source_root)
+        not media.is_relative_to((path / "source").resolve())
         or media.suffix.lower() not in VIDEO_EXTENSIONS
         or not media.is_file()
     ):
         raise HTTPException(status_code=404, detail="Source video not found")
-    return FileResponse(media)
+    return media
+
+
+@app.get("/api/projects/{project_id}/media/{media_path:path}")
+def get_project_media(project_id: str, media_path: str) -> FileResponse:
+    """Serve an uploaded source video so the browser can play and seek it."""
+    return FileResponse(
+        _source_video(_project_path(project_id), media_path), headers=CHECK_FOR_CHANGES
+    )
+
+
+@app.post("/api/projects/{project_id}/copies", status_code=202)
+def ask_for_copies(project_id: str, request: CopyRequest) -> dict:
+    """Have small copies made for the preview, and say how each one is doing.
+
+    The page asks again until they are ready, which also starts one again after a restart.
+    """
+    path = _project_path(project_id)
+    _read_project(path)  # Check that the project exists.
+    videos, missing = {}, {}
+    for video in request.videos:
+        try:
+            videos[video] = _source_video(path, video)
+        except HTTPException:
+            missing[video] = "failed"  # One missing video must not hold up the others.
+    return {"copies": {**_copies.ask(path, videos), **missing}}
+
+
+@app.get("/api/projects/{project_id}/copies/{media_path:path}")
+def get_copy(project_id: str, media_path: str) -> FileResponse:
+    """Serve the small copy of a source video."""
+    path = _project_path(project_id)
+    source = _source_video(path, media_path)
+    try:
+        copy = copy_path(path, source)
+    except OSError as exc:
+        raise HTTPException(status_code=404, detail="Source video not found") from exc
+    if not copy.is_file():
+        raise HTTPException(status_code=404, detail="This video has no copy yet")
+    return FileResponse(copy, media_type="video/mp4", headers=CHECK_FOR_CHANGES)

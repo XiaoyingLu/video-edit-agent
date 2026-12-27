@@ -8,6 +8,17 @@ semantic-versioning history.
 
 ## Unreleased
 
+- The preview plays more smoothly in Safari. It starts with the original videos, and small
+  copies replace them as they become ready, without losing the place in the film.
+- A video that a browser can't play gets a copy that it can, and the editor says so. iPhone
+  HDR videos keep their colors. Exports always use the originals. Copies are made while
+  neither analysis nor an export is running, and are kept inside the project folder. A video
+  replaced by another one with the same name gets a new copy, and a copy that failed is
+  tried again later.
+- Export shows what is in the film: its length, how many Clips it has, how many are left out
+  and its shape. Each one leads to where it can be changed.
+- A failed export says why, and that the film is as you left it. If a video is missing from
+  the project, the message names it.
 - The live preview shows every Transition as the export does, and blends the footage sound
   across it. Choosing a Transition shows its middle at once.
 - Clips in an exported film start on time however many there are. Each Cut used to add up to

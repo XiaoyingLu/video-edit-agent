@@ -113,6 +113,27 @@ def test_the_export_refuses_a_clip_outside_its_video(project) -> None:
     assert "outside its video" in exported.json()["detail"]
 
 
+def test_an_export_that_fails_says_why_and_keeps_the_film(project) -> None:
+    client, url, root = project
+    _analyze(root, [("a", 0, 12)])
+    edit = {"revision": 0, "shape": "16:9", "clips": [_clip("1", 0, 1, 3)]}
+    assert client.put(f"{url}/edit", json=edit).status_code == 200
+    saved = (root / "edit.json").read_bytes()
+    video = root / "source" / "a.mp4"
+
+    video.write_bytes(b"not a video")
+    unreadable = client.post(f"{url}/export", json={"revision": 1})
+    assert unreadable.status_code == 422
+    assert "Invalid data found" in unreadable.json()["detail"]
+    video.unlink()
+    missing = client.post(f"{url}/export", json={"revision": 1})
+    assert missing.status_code == 400
+    assert "a.mp4 is missing" in missing.json()["detail"]
+
+    assert (root / "edit.json").read_bytes() == saved
+    assert not list((root / "exports").glob("*"))
+
+
 @pytest.mark.parametrize("example", EXAMPLES, ids=lambda example: example["name"])
 def test_the_export_describes_a_clip_like_the_editor(project, monkeypatch, example) -> None:
     client, url, root = project

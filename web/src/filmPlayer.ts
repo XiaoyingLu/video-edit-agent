@@ -1,11 +1,13 @@
 import { ALONE, followEdit, momentAt, planFilm, transitionLook, visiblePart, type Film, type Look, type Stretch } from "./film.ts";
 
-export type PlayerState = { time: number; playing: boolean; loading: boolean; problem: string };
+export type PlayerState = { time: number; playing: boolean; loading: boolean; /** The video that can't be played here, or "". */ stuckOn: string };
 
 /** One of the two video players, and what it has been asked to show. */
 type Slot = {
   video: HTMLVideoElement;
   source: string;
+  /** The file it plays, which is the video itself or a small copy of it. */
+  url: string;
   /** The first moment to show. */
   cue: number;
   /** Where the video was last positioned or started from. */
@@ -34,8 +36,14 @@ const MAX_LOST = 0.08;
 const GOING = 0.1;
 /** An early Clip stops this far before its start, because Safari plays on a little after a pause. */
 const STOP_BEFORE = 0.05;
+/** Time to allow for opening a small copy in place of an original. */
+const OPEN_TIME = 3;
 /** Safari sometimes never finishes a short seek. With the footage loaded, this is long enough to wait. */
 const SEEK_LIMIT = 500;
+
+/** Without a picture, some browsers play only the sound, and report no error. */
+const cannotPlay = ({ error, readyState, videoWidth }: HTMLVideoElement) => error !== null
+  || (readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && videoWidth === 0);
 
 type Footage = { stretch?: Stretch; from?: Stretch; second: number };
 
@@ -67,7 +75,7 @@ export class FilmPlayer {
   private time = 0;
   private playing = false;
   private volume = 1;
-  private problem = "";
+  private stuckOn = "";
   private unlocked = false;
   /** Seconds this browser takes to get a waiting video going, measured as it plays. */
   private startDelay = 0.1;
@@ -82,7 +90,7 @@ export class FilmPlayer {
       video.style.opacity = "0";
       // Browsers stop screen updates for pages nobody sees, but not these events.
       video.addEventListener("timeupdate", this.step);
-      return { video, source: "", cue: 0, from: 0, wanted: null, soughtAt: 0, startedAt: null, moved: false, timed: true };
+      return { video, source: "", url: "", cue: 0, from: 0, wanted: null, soughtAt: 0, startedAt: null, moved: false, timed: true };
     });
     this.current = this.slots[0];
     document.addEventListener("visibilitychange", this.pauseWhenHidden);
@@ -113,7 +121,7 @@ export class FilmPlayer {
       this.onScreen = null;
       this.leaving = null;
       for (const slot of this.slots) slot.video.style.opacity = "0";
-    } else if (before?.index === this.index && !this.problem && sameFootage(before, after)
+    } else if (before?.index === this.index && !this.stuckOn && sameFootage(before, after)
       && Boolean(after.joining) === Boolean(this.leaving) && (!after.joining || sameFootage(before.joining, after.joining))) {
       // The picture is still right, so playback carries on. The indexes differ while waiting at a cut.
       this.index = after.index;
@@ -139,7 +147,7 @@ export class FilmPlayer {
   play() {
     if (!this.film.stretches.length) return;
     this.unlock();
-    if (this.problem || this.time >= this.film.seconds - 0.01) this.goTo(this.problem ? this.time : 0);
+    if (this.stuckOn || this.time >= this.film.seconds - 0.01) this.goTo(this.stuckOn ? this.time : 0);
     this.playing = true;
     this.step();
   }
@@ -177,10 +185,28 @@ export class FilmPlayer {
   private step = () => {
     for (const slot of this.slots) this.settle(slot);
     if (this.startedOutside()) return this.play();
+    if (this.canChangeFile()) this.goTo(this.time);
     const stretch = this.film.stretches[this.index];
     if (stretch) this.follow(stretch);
     this.report();
   };
+
+  /** Whether a slot plays the file that is now best for this video. */
+  private holds(slot: Slot | null, source: string | undefined) {
+    return source !== undefined && slot?.source === source && slot.url === this.urlOf(source);
+  }
+
+  /**
+   * Whether to change to a copy that became ready. Doing it while paused never interrupts the
+   * film. While it plays, each Clip that comes in uses its copy.
+   */
+  private canChangeFile() {
+    const stretch = this.film.stretches[this.index];
+    if (this.playing || !stretch) return false;
+    // Only another file for the video that can't be played helps. Opening the same one again doesn't.
+    if (this.stuckOn) return [this.current, this.leaving].some(slot => slot && cannotPlay(slot.video) && !this.holds(slot, slot.source));
+    return !this.leaving && this.ready(this.current) && !this.holds(this.current, stretch.source);
+  }
 
   /** A media key plays the video element itself. Take over, so that the whole film plays. */
   private startedOutside() {
@@ -191,8 +217,9 @@ export class FilmPlayer {
 
   private follow(stretch: Stretch) {
     const { video } = this.current;
-    if (video.error || this.leaving?.video.error) {
-      this.problem = "This browser can't play this video. It will still be in the exported film.";
+    const stuck = [this.current, this.leaving].find(slot => slot && cannotPlay(slot.video));
+    if (stuck) {
+      this.stuckOn = stuck.source;
       if (this.playing) this.pause();
       return;
     }
@@ -227,7 +254,7 @@ export class FilmPlayer {
     }
     this.prepare(next, 0);
     // If the next Clip isn't ready, this one plays to its end, and its last picture stays.
-    if (!this.spare.video.error && !this.arrived(next)) return;
+    if (!cannotPlay(this.spare.video) && !this.arrived(next)) return;
     this.leaving = next.overlap ? this.current : null;
     this.current = this.spare;
     this.index += 1;
@@ -267,23 +294,23 @@ export class FilmPlayer {
   /** Move to a time in the film. The old picture stays until the new one is ready. */
   private goTo(time: number) {
     const { index, stretch, second, joining } = momentAt(this.film, time)!;
-    this.problem = "";
+    this.stuckOn = "";
     this.index = index;
     this.time = time;
     for (const slot of this.slots) this.halt(slot);
     const hidden = this.slots.find(slot => slot !== this.onScreen)!;
     const from = joining?.from.source;
-    const kept = from !== undefined && this.leaving?.source === from && this.current.source === stretch.source;
+    const kept = this.holds(this.leaving, from) && this.holds(this.current, stretch.source);
     // The other video of a Transition may be about to change, so don't show it any more.
     if (this.leaving && this.onScreen && !kept) this.place(this.onScreen, ALONE);
     if (joining) {
       // Two videos are needed. Keep one that already has its file, so that its picture stays.
-      if (!kept) this.current = this.onScreen?.source === stretch.source && from !== stretch.source ? this.onScreen : hidden;
+      if (!kept) this.current = this.holds(this.onScreen, stretch.source) && from !== stretch.source ? this.onScreen! : hidden;
       this.leaving = this.spare;
       if (this.leaving !== this.onScreen || this.leaving.source === from) this.positionLeaving(stretch);
     } else {
       this.leaving = null;
-      this.current = this.onScreen?.source === stretch.source ? this.onScreen : hidden;
+      this.current = this.holds(this.onScreen, stretch.source) ? this.onScreen! : hidden;
     }
     // The very end of a stretch would show the picture after it.
     this.position(this.current, stretch.source, Math.max(stretch.start, Math.min(second, stretch.end - 0.02)));
@@ -296,7 +323,8 @@ export class FilmPlayer {
     // After a jump or a trim, moving to the Clip's start can be quicker than playing the run-up.
     const tooLong = slot.startedAt === null && this.ready(slot) && ahead > Math.max(0, timeLeft) + SEEK_TIME;
     const usable = slot.wanted !== null || (ahead >= -MAX_LOST && !tooLong);
-    if (slot.source === next.source && slot.cue === next.start && usable) return;
+    const changeFile = !this.holds(slot, next.source) && (!this.playing || timeLeft > OPEN_TIME);
+    if (slot.source === next.source && slot.cue === next.start && usable && !changeFile) return;
     this.halt(slot);
     const runUp = Math.max(0, Math.min(RUN_UP, next.start, timeLeft - SEEK_TIME - this.startDelay));
     this.position(slot, next.source, next.start, next.start - runUp);
@@ -336,10 +364,13 @@ export class FilmPlayer {
   }
 
   private position(slot: Slot, source: string, cue: number, from = cue) {
+    const broken = cannotPlay(slot.video);
+    // Opening another file blanks the slot, so the one on screen keeps its file.
+    const changeFile = slot !== this.onScreen && !this.holds(slot, source);
     // Setting the address again is the only way to recover from an error.
-    if (slot.source !== source || slot.video.error) {
+    if (slot.source !== source || changeFile || broken) {
       slot.source = source;
-      slot.video.src = this.urlOf(source);
+      slot.url = slot.video.src = this.urlOf(source);
     }
     slot.cue = cue;
     slot.from = slot.wanted = from;
@@ -440,10 +471,10 @@ export class FilmPlayer {
 
   private report() {
     const waiting = !this.ready(this.current) || (this.leaving !== null && this.leaving.startedAt === null && !this.ready(this.leaving));
-    const loading = !this.problem && this.film.stretches.length > 0 && (waiting
+    const loading = !this.stuckOn && this.film.stretches.length > 0 && (waiting
       || (this.playing && this.current.startedAt === null));
-    const state = { time: this.time, playing: this.playing, loading, problem: this.problem };
-    const summary = [Math.round(state.time * 20), state.playing, state.loading, state.problem].join();
+    const state = { time: this.time, playing: this.playing, loading, stuckOn: this.stuckOn };
+    const summary = [Math.round(state.time * 20), state.playing, state.loading, state.stuckOn].join();
     if (summary === this.reported) return;
     this.reported = summary;
     this.onChange(state);

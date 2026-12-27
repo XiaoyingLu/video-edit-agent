@@ -5,6 +5,7 @@ import { ClipStrip } from "./ClipStrip";
 import { filmShots, splitShot, trimShot, type Shot } from "./edits";
 import type { Film } from "./film";
 import { FilmPreview, type FilmPreviewHandle } from "./FilmPreview";
+import type { PreviewCopies } from "./previewCopies";
 import { moveInFilm } from "./story";
 import { StoryTool, type StoryDetails } from "./StoryTool";
 
@@ -21,6 +22,7 @@ type Props = {
   film: Film;
   shape: string;
   urlOf: (source: string) => string;
+  copies: PreviewCopies;
   volume: number;
   onVolume: (volume: number) => void;
   active: number;
@@ -31,7 +33,7 @@ type Props = {
 };
 
 /** One tool at a time beside a large preview, with the film's Clips in a strip below. */
-export function EditWorkspace({ tool, onTool, story, shots, scenes, film, shape, urlOf, volume, onVolume, active, onActive, onChange, onAnnounce, onExport }: Props) {
+export function EditWorkspace({ tool, onTool, story, shots, scenes, film, shape, urlOf, copies, volume, onVolume, active, onActive, onChange, onAnnounce, onExport }: Props) {
   const preview = useRef<FilmPreviewHandle>(null);
   const panel = useRef<HTMLElement>(null);
   const inFilm = filmShots(shots);
@@ -103,7 +105,7 @@ export function EditWorkspace({ tool, onTool, story, shots, scenes, film, shape,
         onTransition={changeTransition}
         onPutBack={id => include(id, true, id)}/>}
       <section className="preview-panel">
-        <FilmPreview ref={preview} film={film} shape={shape} urlOf={urlOf} volume={volume} onVolume={onVolume} startOn={open?.id}/>
+        <FilmPreview ref={preview} film={film} shape={shape} urlOf={urlOf} copies={copies} volume={volume} onVolume={onVolume} startOn={open?.id}/>
         <div className="preview-foot"><button className="primary-button" onClick={onExport}>Preview film <ArrowRight size={16}/></button></div>
       </section>
     </div>

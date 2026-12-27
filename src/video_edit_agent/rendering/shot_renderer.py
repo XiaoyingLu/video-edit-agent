@@ -745,8 +745,14 @@ def render_approved_shot_timeline(
     reframe_mode: str = "center",
     crop_anchors_path: Path | None = None,
     beat_punch_in: bool = False,
+    use_command_line_choices: bool = True,
 ) -> RenderReport | None:
-    """Render only approved shots after every proposed shot has a decision."""
+    """Render only approved shots after every proposed shot has a decision.
+
+    The browser turns off use_command_line_choices, because its film is separate from the command
+    line's (ADR-0001). That ignores the saved overrides, soundtrack selection and project plan, and
+    neither reads nor changes the artifact manifest.
+    """
     if timeout_seconds <= 0:
         raise ValueError("timeout_seconds must be greater than zero")
     if output_frame_rate <= 0:
@@ -760,9 +766,9 @@ def render_approved_shot_timeline(
     root = folder.expanduser().resolve()
     if not root.is_dir():
         raise FileNotFoundError(f"Project folder does not exist: {root}")
-    selected_music = (
-        None if music_mode == "original" else resolve_selected_music(root, music_path=music_path)
-    )
+    selected_music = None
+    if music_mode != "original" and (music_path is not None or use_command_line_choices):
+        selected_music = resolve_selected_music(root, music_path=music_path)
 
     timeline_file = (
         (timeline_path or root / ".video-agent" / "optimized-timeline.json").expanduser().resolve()
@@ -771,11 +777,13 @@ def render_approved_shot_timeline(
         raise FileNotFoundError(
             f"Missing {timeline_file}; run 'video-agent optimize-timeline' first."
         )
-    validate_artifact(root, timeline_file)
+    if use_command_line_choices:
+        validate_artifact(root, timeline_file)
     timeline = ProjectDraftTimeline.model_validate_json(timeline_file.read_text(encoding="utf-8"))
     if Path(timeline.project_path).resolve() != root:
         raise RenderError("optimized timeline belongs to a different project folder")
-    timeline = apply_user_overrides(timeline)
+    if use_command_line_choices:
+        timeline = apply_user_overrides(timeline)
     if timeline.rendering_performed:
         raise RenderError("optimized timeline must be a review artifact, not a render report")
     title_document = None
@@ -874,7 +882,7 @@ def render_approved_shot_timeline(
     if beat_punch_in and music_analysis_file.is_file():
         dependencies.append(music_analysis_file)
     plan_file = root / ".video-agent" / "video-project-plan.json"
-    if plan_file.is_file():
+    if use_command_line_choices and plan_file.is_file():
         dependencies.append(plan_file)
     if crop_anchors_path is not None:
         dependencies.append(
@@ -1040,13 +1048,14 @@ def render_approved_shot_timeline(
     if render_result is None:
         return None
     output_probe, output_video, output_audio, actual_duration, audit = render_result
-    register_artifact(
-        root,
-        destination,
-        dependencies=dependencies,
-        config=render_config,
-        verify_content=False,
-    )
+    if use_command_line_choices:
+        register_artifact(
+            root,
+            destination,
+            dependencies=dependencies,
+            config=render_config,
+            verify_content=False,
+        )
 
     return RenderReport(
         output_path=str(destination),

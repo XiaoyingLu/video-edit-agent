@@ -17,6 +17,7 @@ from video_edit_agent.editing.timeline_schemas import (
     DraftTimelineClip,
     ProjectDraftTimeline,
 )
+from video_edit_agent.editing.user_overrides import save_user_overrides
 from video_edit_agent.rendering import RenderError, RenderReport, render_approved_shot_timeline
 from video_edit_agent.rendering.shot_renderer import (
     _build_beat_zoom_paths,
@@ -287,6 +288,20 @@ def test_render_requires_complete_human_approval(tmp_path):
     timeline = _timeline(tmp_path, approved=False)
     (artifact / "optimized-timeline.json").write_text(timeline.model_dump_json(), encoding="utf-8")
 
+    with pytest.raises(RenderError, match="not been fully approved"):
+        render_approved_shot_timeline(tmp_path)
+
+
+def test_render_applies_saved_overrides(tmp_path):
+    artifact = tmp_path / ".video-agent"
+    artifact.mkdir()
+    timeline = _timeline(tmp_path)
+    (artifact / "optimized-timeline.json").write_text(timeline.model_dump_json(), encoding="utf-8")
+    clip = timeline.clips[0]
+    trim = {clip.clip_id: {"source_end_seconds": clip.source_end_seconds - 0.5}}
+    save_user_overrides(tmp_path, trim)
+
+    # The trim changes the approved film, so it has to be reviewed again.
     with pytest.raises(RenderError, match="not been fully approved"):
         render_approved_shot_timeline(tmp_path)
 
