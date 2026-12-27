@@ -2,6 +2,7 @@ import { filmShots, type Shot } from "./edits.ts";
 
 /** A story from the AI director. */
 export type StoryDraft = { title: string; idea: string; /** Why the director chose it, and the Scenes this is about. */ why: string; why_scene_ids: string[]; beats: { name: string; line: string; scene_ids: string[] }[] };
+/** The story in use, in the person's own words. */
 export type AcceptedStory = { title: string; idea: string; beats: { name: string; line: string }[] };
 
 const NEW_CLIP_SECONDS = 8;

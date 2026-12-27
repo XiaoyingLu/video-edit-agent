@@ -14,7 +14,6 @@ export type StoryDetails = {
   /** The story in use, if there is one. */
   story: AcceptedStory | null;
   onEdit: (story: AcceptedStory) => void;
-  onSave: (story: AcceptedStory) => void;
 };
 
 type Props = StoryDetails & {
@@ -27,7 +26,7 @@ type Props = StoryDetails & {
 };
 
 /** The description, then the film as a script that reads from top to bottom. */
-export function StoryTool({ panel, shots, open, onSelect, onPutBack, description, onChangeDescription, drafts, story, onEdit, onSave }: Props) {
+export function StoryTool({ panel, shots, open, onSelect, onPutBack, description, onChangeDescription, drafts, story, onEdit }: Props) {
   const inFilm = filmShots(shots);
   const openRow = useOpenRow<HTMLButtonElement>(panel, open?.id, inFilm.findIndex(shot => shot.id === open?.id), true);
 
@@ -40,7 +39,7 @@ export function StoryTool({ panel, shots, open, onSelect, onPutBack, description
     {drafts}
     {inFilm.length === 0 && <p>No Clips are in the film. Put one back to start again.</p>}
     <ol className="script" aria-label="Script">{filmParts(shots, story?.beats.length ?? 0).map((part, index) => <li key={index}>
-      {story && <BeatHeading story={story} beat={part.beat} onEdit={onEdit} onSave={onSave}/>}
+      {story && <BeatHeading story={story} beat={part.beat} onEdit={onEdit}/>}
       {part.shots.length === 0 && <p>No Clips in this part.</p>}
       {part.shots.map(shot => {
         const isOpen = shot.id === open?.id;

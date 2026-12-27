@@ -1,11 +1,15 @@
 import { AutoSaver, problemIn, SaveError, sendToSave } from "./autoSaver";
 import type { toEditClips } from "./edits";
+import type { AcceptedStory } from "./story";
 
 export const shapes = ["16:9", "9:16", "1:1"] as const;
 export type Shape = typeof shapes[number];
 
-/** What the person chose for the film. Clips are in play order. */
-export type Edit = { shape: Shape; clips: ReturnType<typeof toEditClips> };
+/** The Clips in play order, and the story they tell, if there is one. */
+export type SavedFilm = { clips: ReturnType<typeof toEditClips>; story: AcceptedStory | null };
+
+/** What the person chose for the film, and the film that "Go back" returns to. */
+export type Edit = SavedFilm & { shape: Shape; previous: SavedFilm | null };
 
 /** An Edit as the API returns it. Revision 0 means the project has no saved Edit yet. */
 export type SavedEdit = Edit & { revision: number };
