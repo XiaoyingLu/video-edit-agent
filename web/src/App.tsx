@@ -77,7 +77,7 @@ export default function App() {
     setNoticeIsError(isError);
     if (!isError) window.setTimeout(() => setNotice(current => current === message ? "" : current), 5000);
   };
-  const { stories, browsing, browse, write: writeStories, accept: acceptStory, edit: editStory } = useStories(projectId, shots.length > 0, analysisStatus === "completed", saver, announce);
+  const { stories, draftOpen, openDraft, ask: askDirector, accept: acceptStory, edit: editStory } = useStories(projectId, shots.length > 0, analysisStatus === "completed", saver, announce);
   // The words belong to clips, so they go when none of those clips are left.
   const story = stories?.accepted && shots.some(shot => shot.beat !== undefined) ? stories.accepted : null;
   const scenePicture = (sceneId: string) => {
@@ -422,7 +422,7 @@ export default function App() {
   };
 
   const tooShort = total < (targetSeconds(details.target_duration)?.min ?? 0) ? "This makes a film of about " + total + " seconds. You asked for " + details.target_duration + "." : undefined;
-  const storyDrafts = stories && <StoryPanel stories={stories} browsing={browsing} onBrowse={browse} story={story} pictureOf={scenePicture} onWrite={analysisStatus === "completed" ? writeStories : undefined} onUse={applyStory} onEdit={editStory} onSave={acceptStory} onUndo={beforeStory ? undoStory : undefined} tooShort={tooShort}/>;
+  const storyDrafts = stories && <StoryPanel stories={stories} draftOpen={draftOpen} onDraftOpen={openDraft} story={story} pictureOf={scenePicture} onAsk={analysisStatus === "completed" ? askDirector : undefined} onUse={applyStory} onEdit={editStory} onSave={acceptStory} onUndo={beforeStory ? undoStory : undefined} tooShort={tooShort}/>;
 
   const stages: { name: Stage; detail: string; icon: typeof Film }[] = [
     { name: "Create", detail: "Add your footage", icon: FolderOpen },

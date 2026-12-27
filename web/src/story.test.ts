@@ -5,7 +5,7 @@ import { clipsForStory, filmParts, findTrims, fitClips, moveInFilm, targetSecond
 
 const scenes = [0, 1, 2, 3].map(index => ({ scene_id: "s" + index, source_video_path: "source/a.mp4", start_seconds: index * 20, end_seconds: index * 20 + 20 }));
 const clip = (id: number, scene: number, included = true) => ({ clip_id: String(id), scene_id: "s" + scene, source_video_path: "source/a.mp4", start_seconds: scene * 20, end_seconds: scene * 20 + 5, included, transition: "Cut" });
-const draft = (...beats: string[][]): StoryDraft => ({ title: "T", idea: "I", voice: "funny", beats: beats.map((scene_ids, index) => ({ name: "Part " + index, line: "Line", scene_ids })) });
+const draft = (...beats: string[][]): StoryDraft => ({ title: "T", idea: "I", why: "W", why_scene_ids: [], beats: beats.map((scene_ids, index) => ({ name: "Part " + index, line: "Line", scene_ids })) });
 const outline = (clips: any[]) => clips.map(item => [item.clip_id, item.scene_id, item.beat, item.included]);
 
 test("a story orders the clips, and those it leaves out wait at the end, switched off", () => {

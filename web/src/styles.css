@@ -135,7 +135,7 @@
 }
 .film-preview:fullscreen .player-controls { height: 48px; flex: none; }
 
-/* The Story tool: the description, the AI's stories, and the film as a script. */
+/* The Story tool: the description, the AI director's story, and the film as a script. */
 .story-description { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .tool-panel .story-description p { min-width: 0; margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; font-size: 12px; }
 .story-description .secondary-button { flex: none; }
@@ -145,6 +145,8 @@
 .story-panel small { font-size: 11px; display: block; color: var(--soft); line-height: 1.5; margin-top: 12px; }
 .story-writing { display: flex; gap: 14px; }
 .story-start, .story-failed { display: grid; justify-items: start; gap: 12px; }
+.story-why { display: grid; gap: 8px; margin-top: 14px; font-size: 12px; }
+.tool-panel .story-why p { font-size: 12px; }
 .story-draft ol { list-style: none; margin: 18px 0; padding: 0; display: grid; gap: 12px; }
 .story-draft li { display: grid; gap: 8px; }
 .tool-panel .story-draft li p { margin-top: 3px; font-size: 12px; }

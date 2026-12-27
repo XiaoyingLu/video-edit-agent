@@ -1,15 +1,16 @@
-"""Write stories for a film from footage that has already been analyzed.
+"""The AI director: writes the story of a film from footage that has already been analyzed.
 
-Scene descriptions say what is there, which makes dull stories. So the AI first looks at each
-Scene again for what is going on between the people or animals in it. It then writes one draft in
-each of three voices: thoughtful, tender and funny. The app checks which Scenes each draft uses.
+Scene descriptions say what is there, which makes dull stories. So the director first looks at
+each Scene again for what is going on between the people or animals in it. It then writes the one
+story it thinks is best. The app checks which Scenes the story uses.
 """
 
 from __future__ import annotations
 
 import base64
 import json
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from pydantic import BaseModel, Field, ValidationError
@@ -37,48 +38,42 @@ terms, such as a couple arguing or a boss on a stage.
 Don't mention the picture, the light or the scenery."""
 
 # Without examples on purpose: small models copy them into every story.
-_VOICES = {
-    "thoughtful": (
-        "The person who was there tells it as 'I', in the past tense, like a page from a diary. "
-        "They compare what they saw to how people behave, and end on something they understood."
-    ),
-    "tender": (
-        "Someone speaks softly to one of them, as 'you', about something true: missing someone, "
-        "growing up, being looked after. Simple words, no jokes, no grand statements."
-    ),
-    "funny": (
-        "A friend with a straight face tells us what each of them is thinking, as if they took "
-        "everything far too seriously. They have small, silly worries that match what they are "
-        "seen doing, and one of them gets a very ordinary first name. The last line is the joke."
-    ),
-}
+_STORY_PROMPT = """You are the director of a short home film called "{film}". Find the one best \
+story in it and write its narration.{description} These are the only \
+moments in it, and they can go in any order:
 
-_STORY_PROMPT = """Write the narration for a short home film called "{film}".{description} \
-These are the only clips, and they can go in any order:
+{moments}
 
-{clips}
-
-Voice: {voice}
-
-idea: one sentence: who it is about, what they want, and what gets in the way.
-beats: 4 to 6 parts in playing order. For each, choose the clips first, then write the one line \
-said over them (5 to 16 words), then a name for the part of 2 to 4 ordinary words.
+idea: one sentence of at most 25 words: who it is about, what they want, and what gets in the way.
+beats: 4 to 6 parts in playing order, which together use at least {minimum} of the moments. For \
+each, choose the moments first, then write the one line said over them (5 to 16 words), then a \
+name for the part of 2 to 4 ordinary words.
+why: list the 1 to 3 moments that gave you the story. For the reason, tell the person who filmed \
+them why you chose it, in one or two plain sentences of at most 35 words. Start with "I noticed" \
+and what someone in them does, in words and without numbers.
 title: 2 to 6 words that make someone curious. Not the name of the film.
 
-- Follow the same one or two characters from start to end. Someone in a new clip can be the same \
+- {mood}
+- Tell the whole film in one voice.
+- Follow the same one or two characters from start to end. Someone in a new moment can be the same \
 character.
 - The first line makes us wonder something. Things get harder or odder. The last line pays it \
 off with a small surprise or a feeling.
-- Each line fits what is seen in its clips, but says what the pictures can't: a thought, a \
+- Each line fits what is seen in its moments, but says what the pictures can't: a thought, a \
 reason, a grudge, a hope. Don't describe the picture.
 - Don't claim an action that isn't in the notes. The notes can be wrong about small things, so \
 keep to what they agree on.
-- Use at least {minimum} clips, each only once.
-- Concrete, everyday words. Never say "clip", "camera", "footage" or "tank"."""
+- Use each moment only once.
+- Concrete, everyday words. Never say "clip", "camera", "footage" or "tank".{earlier}"""
+
+# Models like to point at moments by number, which means nothing to the person reading.
+_NUMBERED = re.compile(r"\s*\((?:moments? )?\d+(?:(?:, and |, | and )\d+)*\)", re.IGNORECASE)
+
+_ATTEMPTS = 2
 
 
 class FilmStoryError(RuntimeError):
-    """Raised when no story can be made from the footage."""
+    """Raised when the AI director can't make a story from the footage."""
 
 
 def choose_models(client: OllamaClient) -> tuple[str, str]:
@@ -91,7 +86,7 @@ def choose_models(client: OllamaClient) -> tuple[str, str]:
     for model in (vision, writer):
         if model not in installed:
             raise FilmStoryError(
-                f"Stories need the AI model {model}. Install it with: ollama pull {model}"
+                f"The AI director needs the model {model}. Install it with: ollama pull {model}"
             )
     return vision, writer
 
@@ -102,14 +97,28 @@ class FilmStoryBeat(BaseModel):
     scene_ids: list[str] = Field(min_length=1)
 
 
-class FilmStory(BaseModel):
+class StoryIdea(BaseModel):
+    """What a story is about, without its beats."""
+
     title: str = Field(min_length=1, max_length=120)
+    idea: str = Field(max_length=500)
+
+    def is_same_as(self, other: StoryIdea) -> bool:
+        return self._words() == other._words()
+
+    def _words(self) -> list[str]:
+        return f"{self.title} {self.idea}".casefold().split()
+
+
+class FilmStory(StoryIdea):
     idea: str = Field(min_length=1, max_length=500)
-    voice: str
+    # Why the director chose it, and the Scenes that this is about.
+    why: str = Field(min_length=1, max_length=600)
+    why_scene_ids: list[str]
     beats: list[FilmStoryBeat] = Field(min_length=MIN_BEATS)
 
 
-def write_film_stories(
+def write_film_story(
     root: Path,
     scenes: list[VideoScene],
     *,
@@ -118,37 +127,46 @@ def write_film_stories(
     client: ModelClient,
     vision_model: str,
     writer_model: str,
+    earlier: Sequence[StoryIdea] = (),
     on_progress: Callable[[int, int], None] | None = None,
-) -> list[FilmStory]:
-    """Return the usable drafts, thoughtful first. Raises FilmStoryError if there are none."""
+) -> FilmStory:
+    """Return the director's story, different from the earlier ones.
+
+    Raises FilmStoryError if there is none.
+    """
     if len(scenes) < MIN_BEATS:
-        raise FilmStoryError(f"A story needs at least {MIN_BEATS} scenes. Add more footage first.")
+        raise FilmStoryError(
+            f"The AI director needs at least {MIN_BEATS} Scenes for a story. "
+            "Add more footage first."
+        )
     if len(scenes) > _MAX_SCENES:
         step = len(scenes) / _MAX_SCENES
         scenes = [scenes[int(index * step)] for index in range(_MAX_SCENES)]
     notes = _look_at_scenes(root, scenes, film_name, client, vision_model, on_progress)
-    stories = []
+    prompt = _story_prompt(film_name, description, notes, earlier)
     problem: Exception | None = None
-    for voice, instructions in _VOICES.items():
+    repeated = False
+    for _attempt in range(_ATTEMPTS):
         try:
-            draft = client.chat_json(
+            answer = client.chat_json(
                 writer_model,
-                [
-                    {
-                        "role": "user",
-                        "content": _story_prompt(film_name, description, notes, instructions),
-                    }
-                ],
+                [{"role": "user", "content": prompt}],
                 _story_schema(len(scenes)),
-                options={"temperature": 0.8, "num_ctx": _CONTEXT_TOKENS, "num_predict": 900},
+                options={"temperature": 0.8, "num_ctx": _CONTEXT_TOKENS, "num_predict": 1100},
                 think=False,
             )
-            stories.append(_check_story(draft, voice, scenes))
+            story = _check_story(answer, scenes)
         except (ModelClientError, ValidationError, KeyError, TypeError) as exc:
-            problem = exc
-    if not stories:
-        raise FilmStoryError("The AI could not make a story from this footage.") from problem
-    return stories
+            problem, repeated = exc, False
+            continue
+        repeated = any(story.is_same_as(idea) for idea in earlier)
+        if not repeated:
+            return story
+    raise FilmStoryError(
+        "The AI director could not find a different story in this footage."
+        if repeated
+        else "The AI director could not find a story in this footage."
+    ) from problem
 
 
 def _look_at_scenes(
@@ -177,11 +195,11 @@ def _look_at_scenes(
                     _describe_moment(root / frame, film_name, client, model) for frame in frames
                 ]
             except ModelClientError:
-                notes.append(f"Clip {index}: {scene.observations[0].description}")
+                notes.append(f"Moment {index}: {scene.observations[0].description}")
                 continue
             saved[key] = f"At the start: {moments[0]} At the end: {moments[1]}"
             write_json_atomic(path, saved)
-        notes.append(f"Clip {index}: {scene.observations[0].description} {saved[key]}")
+        notes.append(f"Moment {index}: {scene.observations[0].description} {saved[key]}")
     return notes
 
 
@@ -201,62 +219,93 @@ def _describe_moment(frame: Path, film_name: str, client: ModelClient, model: st
     return " ".join(str(answer["moment"]).split())
 
 
-def _story_prompt(film_name: str, description: str, notes: list[str], voice: str) -> str:
-    wish = f' The person making it says: "{description.strip()}".' if description.strip() else ""
+def _story_prompt(
+    film_name: str, description: str, notes: list[str], earlier: Sequence[StoryIdea]
+) -> str:
+    wish = " ".join(description.split())
+    told = "".join(f"\n{story.title}: {story.idea}" for story in earlier)
     return _STORY_PROMPT.format(
         film=film_name,
-        description=wish,
-        clips="\n".join(notes),
-        voice=voice,
+        description=f' The person who made it asks for this: "{wish}".' if wish else "",
+        mood=(
+            "What they ask for comes first, even if you notice something else: the idea, the title "
+            f'and every line must show this, in the mood they ask for: "{wish}".'
+            if wish
+            else "Choose the mood that suits what is seen best."
+        ),
+        moments="\n".join(notes),
         minimum=max(1, round(len(notes) * 0.7)),
+        earlier=(
+            "\n\nThey have already heard these stories. Tell another one, about something else "
+            f"that happens or someone else in it, with a new title:{told}"
+            if earlier
+            else ""
+        ),
     )
 
 
 def _story_schema(scene_count: int) -> dict:
     text = {"type": "string"}
+    moment = {"type": "integer", "enum": list(range(1, scene_count + 1))}
     beat = {
         "type": "object",
         "properties": {
-            "clips": {
+            "moments": {
                 "type": "array",
                 "minItems": 1,
                 "maxItems": max(3, scene_count // 3),
-                "items": {"type": "integer", "enum": list(range(1, scene_count + 1))},
+                "items": moment,
             },
             "line": text,
             "name": text,
         },
-        "required": ["clips", "line", "name"],
+        "required": ["moments", "line", "name"],
     }
     return {
         "type": "object",
         "properties": {
             "idea": text,
             "beats": {"type": "array", "minItems": 4, "maxItems": 6, "items": beat},
+            "why": {
+                "type": "object",
+                "properties": {
+                    "moments": {"type": "array", "minItems": 1, "maxItems": 3, "items": moment},
+                    "reason": text,
+                },
+                "required": ["moments", "reason"],
+            },
             "title": text,
         },
-        "required": ["idea", "beats", "title"],
+        "required": ["idea", "beats", "why", "title"],
     }
 
 
-def _check_story(draft: dict, voice: str, scenes: list[VideoScene]) -> FilmStory:
+def _check_story(draft: dict, scenes: list[VideoScene]) -> FilmStory:
     """Drop repeated and invented Scenes, and beats left with none."""
     used: set[int] = set()
     beats = []
     for beat in draft["beats"]:
         numbers = []
-        for number in beat["clips"]:
+        for number in beat["moments"]:
             if number not in used and 1 <= number <= len(scenes):
                 used.add(number)
                 numbers.append(number)
         if numbers:
+            name = beat["name"].strip()
+            if not any(letter.isalnum() for letter in name):
+                name = f"Part {len(beats) + 1}"  # Small models sometimes answer "," here.
             beats.append(
                 FilmStoryBeat(
-                    name=beat["name"].strip(),
+                    name=name,
                     line=beat["line"].strip(),
                     scene_ids=[scenes[number - 1].scene_id for number in numbers],
                 )
             )
+    reasons = [number for number in dict.fromkeys(draft["why"]["moments"]) if number in used]
     return FilmStory(
-        title=draft["title"].strip(), idea=draft["idea"].strip(), voice=voice, beats=beats
+        title=draft["title"].strip(),
+        idea=draft["idea"].strip(),
+        why=_NUMBERED.sub("", draft["why"]["reason"]).strip(),
+        why_scene_ids=[scenes[number - 1].scene_id for number in reasons],
+        beats=beats,
     )
