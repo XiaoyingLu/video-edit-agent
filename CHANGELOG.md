@@ -25,7 +25,7 @@ semantic-versioning history.
   a frame, so a film with many short Clips ran late and could lose footage at a Transition.
 - The editor has three steps: Create, Edit and Export. Storyboard is gone. A Story tool in
   Edit shows the description and then the film as a script, with each Clip's picture,
-  description and length. The AI's stories, their words and the Clips they leave out are
+  description and length. The AI director's story, its words and the Clips it leaves out are
   there too.
 - A new project opens in Edit, which shows how the analysis is going, what went wrong if it
   failed, and "Retry analysis". The first draft appears there when it finishes.
@@ -64,9 +64,10 @@ semantic-versioning history.
 - Titles can contain apostrophes, and subtitles work in folders whose names do.
 - Using a story keeps the film within the length you asked for, by shortening its
   longest Clips.
-- The Story tool can find a story in your Clips. The AI writes three, thoughtful,
-  tender and funny. Using one puts the Clips in its order under named parts whose
-  words you can change, and you can go back to your own order. It uses
+- The editor has an AI director. It watches your footage, reads your description,
+  writes the one story it thinks is best and says why. You can ask for another.
+  Using a story puts the Clips in its order under named parts whose words you can
+  change, and you can go back to your own order. The director uses
   `gemma4:latest` if installed, and otherwise `granite4.2:3b` for the writing. Set
   `VIDEO_STORY_MODEL` and `VIDEO_STORY_VISION_MODEL` to choose others.
 - Exporting many 4K Clips no longer runs out of memory. Clips from large videos

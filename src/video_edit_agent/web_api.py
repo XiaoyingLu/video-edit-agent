@@ -38,7 +38,7 @@ from .config import get_setting
 from .editing.ollama_client import ModelClientError, OllamaClient
 from .editing.timeline_schemas import DraftTimelineClip, ProjectDraftTimeline
 from .editing.web_transitions import plan_transitions
-from .film_story import FilmStoryError, choose_models, write_film_stories
+from .film_story import FilmStoryError, StoryIdea, choose_models, write_film_story
 from .media import discover_videos, probe_video
 from .media_runner import MediaError
 from .preview_copies import CopyMaker, copy_path
@@ -66,7 +66,9 @@ EDIT = "edit.json"
 OLD_EDIT = Path(".video-agent") / "edit-decisions.json"
 # Raise this when an older editor could no longer read the file without losing something.
 EDIT_FORMAT_VERSION = 1
-STORY_DRAFTS = Path(".video-agent") / "story-drafts.json"
+DIRECTOR_STORY = Path(".video-agent") / "director-story.json"
+# How many of the director's stories to remember, so that asking again gives another one.
+REMEMBERED_STORIES = 6
 ACCEPTED_STORY = Path(".video-agent") / "story-accepted.json"
 
 # The editor used to fill this in, so projects have it without anyone having written it.
@@ -237,7 +239,9 @@ def _recover_interrupted_analyses() -> None:
 
     def mark_story_interrupted(project: dict) -> None:
         project["story_status"] = "failed"
-        project["story_error"] = "Writing was interrupted when the server stopped. Try again."
+        project["story_error"] = (
+            "The AI director was interrupted when the server stopped. Try again."
+        )
 
     for directory in PROJECTS_DIR.iterdir():
         if not (directory / "project.json").is_file():
@@ -518,7 +522,7 @@ def start_project_analysis(project_id: str, background_tasks: BackgroundTasks) -
                 status_code=409, detail="Wait for the upload to finish before analysis"
             )
         if project.get("story_status") == "running":
-            raise HTTPException(status_code=409, detail="Wait for the story to be written first")
+            raise HTTPException(status_code=409, detail="Wait for the AI director to finish first")
         if not project.get("media"):
             raise HTTPException(status_code=400, detail="Upload at least one video before analysis")
         project = _update_project(path, queue)
@@ -526,46 +530,55 @@ def start_project_analysis(project_id: str, background_tasks: BackgroundTasks) -
     return project
 
 
-def _story_drafts(path: Path) -> list[dict]:
-    """Return the saved drafts, leaving out any about scenes that no longer exist."""
+def _director_story(path: Path) -> dict:
+    """Return the director's last story as "draft", and every one it "told", newest last."""
     try:
-        drafts = json.loads((path / STORY_DRAFTS).read_text(encoding="utf-8"))
+        return json.loads((path / DIRECTOR_STORY).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"draft": None, "told": []}
+
+
+def _usable_story(path: Path) -> dict | None:
+    """Return the director's last story, unless it uses Scenes that no longer exist."""
+    draft = _director_story(path)["draft"]
+    try:
         understanding = json.loads(
             (path / ".video-agent" / "understanding.json").read_text(encoding="utf-8")
         )
     except FileNotFoundError:
-        return []
+        return None
+    if draft is None:
+        return None
     known = {scene["scene_id"] for scene in understanding["scenes"]}
-    return [
-        draft
-        for draft in drafts
-        if all(known.issuperset(beat["scene_ids"]) for beat in draft["beats"])
-    ]
+    return draft if all(known.issuperset(beat["scene_ids"]) for beat in draft["beats"]) else None
+
+
+def _accepted_story(path: Path) -> dict | None:
+    try:
+        return json.loads((path / ACCEPTED_STORY).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
 
 
 @app.get("/api/projects/{project_id}/stories")
 def get_stories(project_id: str) -> dict:
     path = _project_path(project_id)
     project = _read_project(path)
-    drafts = _story_drafts(path)
+    draft = _usable_story(path)
     status = project.get("story_status") or "none"
-    if status == "ready" and not drafts:
+    if status == "ready" and draft is None:
         status = "none"
-    try:
-        accepted = json.loads((path / ACCEPTED_STORY).read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        accepted = None
     return {
         "status": status,
         "progress": project.get("story_progress") if status == "running" else None,
         "error": project.get("story_error") if status == "failed" else None,
-        "drafts": drafts,
-        "accepted": accepted,
+        "draft": draft,
+        "accepted": _accepted_story(path),
     }
 
 
 @app.post("/api/projects/{project_id}/stories", status_code=202)
-def start_stories(project_id: str, background_tasks: BackgroundTasks) -> dict:
+def ask_director(project_id: str, background_tasks: BackgroundTasks) -> dict:
     path = _project_path(project_id)
 
     def start(project: dict) -> None:
@@ -575,13 +588,15 @@ def start_stories(project_id: str, background_tasks: BackgroundTasks) -> dict:
         project = _read_project(path)
         if project.get("story_status") != "running":
             if project.get("analysis_status") != "completed":
-                raise HTTPException(status_code=409, detail="Analyze footage before the story")
+                raise HTTPException(
+                    status_code=409, detail="Analyze the footage before asking the AI director"
+                )
             _update_project(path, start)
-            background_tasks.add_task(_write_project_stories, project_id)
+            background_tasks.add_task(_write_director_story, project_id)
     return get_stories(project_id)
 
 
-def _write_project_stories(project_id: str) -> None:
+def _write_director_story(project_id: str) -> None:
     path = _project_path(project_id)
 
     def report(scene: int, total: int) -> None:
@@ -600,7 +615,13 @@ def _write_project_stories(project_id: str) -> None:
         )
         client = OllamaClient()
         vision_model, writer_model = choose_models(client)
-        stories = write_film_stories(
+        told = [StoryIdea.model_validate(idea) for idea in _director_story(path)["told"]]
+        in_use = _accepted_story(path)
+        # The person may have cleared the title.
+        if in_use and in_use["title"].strip():
+            in_use = StoryIdea.model_validate(in_use)
+            told = [idea for idea in told if not idea.is_same_as(in_use)] + [in_use]
+        story = write_film_story(
             path,
             [VideoScene.model_validate(scene) for scene in understanding["scenes"]],
             film_name=project["name"],
@@ -608,15 +629,21 @@ def _write_project_stories(project_id: str) -> None:
             client=client,
             vision_model=vision_model,
             writer_model=writer_model,
+            earlier=told,
             on_progress=report,
         )
-        write_json_atomic(path / STORY_DRAFTS, [story.model_dump() for story in stories])
+        told.append(StoryIdea(title=story.title, idea=story.idea))
+        saved = {
+            "draft": story.model_dump(),
+            "told": [idea.model_dump() for idea in told[-REMEMBERED_STORIES:]],
+        }
+        write_json_atomic(path / DIRECTOR_STORY, saved)
         finish("ready")
     except (FilmStoryError, ModelClientError) as exc:
         finish("failed", str(exc))
     except Exception:
-        _LOGGER.exception("Could not write stories for project %s", project_id)
-        finish("failed", "Something went wrong while writing the story. Try again.")
+        _LOGGER.exception("Could not write a story for project %s", project_id)
+        finish("failed", "Something went wrong while the AI director was working. Try again.")
 
 
 @app.put("/api/projects/{project_id}/stories/accepted")

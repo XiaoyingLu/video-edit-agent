@@ -1,4 +1,4 @@
-"""The AI's stories in the Story tool, from the first request to Clips in the story's order."""
+"""The AI director in the Story tool, from the first request to Clips in the story's order."""
 
 from __future__ import annotations
 
@@ -11,6 +11,13 @@ from playwright.sync_api import Page, expect
 from tests.fake_ollama import FakeOllama
 
 ANALYSIS_TIMEOUT_MS = 120_000
+
+
+def _story(title: str, *numbers: int) -> str:
+    beats = [{"moments": [n], "line": f"Line {n}.", "name": f"Part {n}"} for n in numbers]
+    why = {"moments": [numbers[0]], "reason": f"I noticed {title}."}
+    story = {"idea": "Naps.", "beats": beats, "title": title, "why": why}
+    return json.dumps({**story, "moment": "Hm."})
 
 
 def _lengths(page: Page) -> list[str]:
@@ -26,13 +33,13 @@ def test_use_a_story_change_its_words_and_go_back(
     expect(page.locator(".strip-clip")).to_have_count(4, timeout=ANALYSIS_TIMEOUT_MS)
     first_order = _lengths(page)
 
-    beats = [{"clips": [n], "line": f"Line {n}.", "name": f"Part {n}"} for n in (3, 1, 4)]
-    ollama.answer = json.dumps({"idea": "Naps.", "beats": beats, "title": "Nap", "moment": "Hm."})
-    page.get_by_role("button", name="Find a story").click()
-    expect(page.get_by_text("STORY 1 OF 3")).to_be_visible(timeout=30_000)
-    page.get_by_role("button", name="Try another story").click()
-    expect(page.get_by_text("STORY 2 OF 3")).to_be_visible()
-    assert _lengths(page) == first_order  # Nothing changes until a story is used.
+    ollama.answer = _story("Nap", 3, 1, 4)
+    page.get_by_role("button", name="Ask the director").click()
+    expect(page.get_by_role("heading", name="Nap", exact=True)).to_be_visible(timeout=30_000)
+    expect(page.get_by_text("I noticed Nap.")).to_be_visible()
+    expect(page.get_by_text("Try another story")).to_have_count(0)
+    # Nothing changes until the story is used.
+    assert _lengths(page) == first_order
 
     page.get_by_role("button", name="Use this story").click()
     left_out = page.get_by_role("list", name="Left out").get_by_role("listitem")
@@ -54,10 +61,13 @@ def test_use_a_story_change_its_words_and_go_back(
     expect(page.get_by_role("textbox", name="Part line").first).to_have_value("My own words")
     assert _lengths(page) == story_order
 
-    # A second story can be undone.
-    page.get_by_role("button", name="Try another story").click()
+    # Asking again gives another story. The film stays until it is used, and that can be undone.
+    ollama.answer = _story("Lunch", 4, 2, 1)
+    page.get_by_role("button", name="Ask for another story").click()
+    expect(page.get_by_role("heading", name="Lunch", exact=True)).to_be_visible(timeout=30_000)
+    assert _lengths(page) == story_order
     page.get_by_role("button", name="Use this story").click()
-    expect(page.get_by_role("textbox", name="Part line").first).to_have_value("Line 3.")
+    expect(page.get_by_role("textbox", name="Part line").first).to_have_value("Line 4.")
     page.get_by_role("button", name="Go back to my order").click()
     expect(page.get_by_role("textbox", name="Part line").first).to_have_value("My own words")
 
@@ -68,7 +78,7 @@ def test_a_stopped_ollama_is_explained_and_can_be_tried_again(
     create_project(make_footage("a.mp4", ["red"], 2))
     expect(page.locator(".strip-clip")).to_have_count(1, timeout=ANALYSIS_TIMEOUT_MS)
     ollama.missing_models.add("granite4.2:3b")
-    page.get_by_role("button", name="Find a story").click()
+    page.get_by_role("button", name="Ask the director").click()
     expect(page.get_by_text("ollama pull granite4.2:3b")).to_be_visible(timeout=30_000)
     expect(page.get_by_role("button", name="Try again")).to_be_visible()
 
@@ -83,9 +93,8 @@ def test_a_story_keeps_to_the_length_asked_for(
     expect(page.locator(".strip-clip")).to_have_count(3, timeout=ANALYSIS_TIMEOUT_MS)
     assert _lengths(page) == ["28.0s", "40.0s", "5.0s"]  # In the order of the file names.
 
-    beats = [{"clips": [n], "line": f"Line {n}.", "name": f"Part {n}"} for n in (3, 2, 1)]
-    ollama.answer = json.dumps({"idea": "Naps.", "beats": beats, "title": "Nap", "moment": "Hm."})
-    page.get_by_role("button", name="Find a story").click()
+    ollama.answer = _story("Nap", 3, 2, 1)
+    page.get_by_role("button", name="Ask the director").click()
     page.get_by_role("button", name="Use this story").click(timeout=30_000)
     assert _lengths(page) == ["5.0s", "40.0s", "28.0s"]
     expect(page.get_by_text("You asked for 2–3 minutes")).to_be_visible()
@@ -94,10 +103,8 @@ def test_a_story_keeps_to_the_length_asked_for(
     page.get_by_role("button", name="Create Add your footage").click()
     page.get_by_role("combobox").filter(has_text="2–3 minutes").select_option("30–60 seconds")
     page.get_by_role("button", name="Edit Polish your film").click()
-    for _ in range(2):  # A second story must not shorten the Clips again.
-        page.get_by_role("button", name="See the stories").or_(
-            page.get_by_role("button", name="Try another story")
-        ).click()
+    for _ in range(2):  # Using it again must not shorten the Clips again.
+        page.get_by_role("button", name="See the director's story").click()
         page.get_by_role("button", name="Use this story").click()
         assert _lengths(page) == ["5.0s", "27.5s", "27.5s"]
 
@@ -109,9 +116,8 @@ def test_a_story_stays_during_an_analysis(
     create_project(*footage)
     expect(page.locator(".strip-clip")).to_have_count(3, timeout=ANALYSIS_TIMEOUT_MS)
     first_order = _lengths(page)
-    beats = [{"clips": [n], "line": f"Line {n}.", "name": f"Part {n}"} for n in (3, 2, 1)]
-    ollama.answer = json.dumps({"idea": "Naps.", "beats": beats, "title": "Nap", "moment": "Hm."})
-    page.get_by_role("button", name="Find a story").click()
+    ollama.answer = _story("Nap", 3, 2, 1)
+    page.get_by_role("button", name="Ask the director").click()
     page.get_by_role("button", name="Use this story").click(timeout=30_000)
     expect(page.get_by_text("All changes saved")).to_be_visible()
 
@@ -123,9 +129,9 @@ def test_a_story_stays_during_an_analysis(
     page.locator("button", has_text="Tiny film").last.click()
     line = page.get_by_role("textbox", name="Part line").first
     expect(line).to_have_value("Line 3.")
-    page.get_by_role("button", name="Try another story").click()
-    # Writing needs a finished analysis, but a story that is already written can be used.
-    expect(page.get_by_role("button", name="Write new ones")).to_be_disabled()
+    page.get_by_role("button", name="See the director's story").click()
+    # The director needs a finished analysis, but a story that is already written can be used.
+    expect(page.get_by_role("button", name="Ask for another story")).to_be_disabled()
     page.get_by_role("button", name="Use this story").click()
     page.get_by_role("button", name="Retry analysis").click()
     expect(page.get_by_text("ANALYSIS IN PROGRESS")).to_be_visible()

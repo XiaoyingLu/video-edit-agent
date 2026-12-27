@@ -1,11 +1,11 @@
-"""The AI writes stories from the footage, and the app keeps them honest."""
+"""The AI director writes a story from the footage, and the app keeps it honest."""
 
 from pathlib import Path
 
 import pytest
 
 from video_edit_agent.editing.ollama_client import ModelClientError
-from video_edit_agent.film_story import FilmStoryError, write_film_stories
+from video_edit_agent.film_story import FilmStoryError, StoryIdea, write_film_story
 from video_edit_agent.understanding.schemas import FrameObservation, SceneDynamics, VideoScene
 
 
@@ -38,11 +38,12 @@ def _scenes(root: Path, count: int = 5) -> list[VideoScene]:
     return scenes
 
 
-def _draft(title: str, *beats: list[int]) -> dict:
+def _draft(title: str, *beats: list[int], why: list[int] | None = None) -> dict:
     return {
+        "why": {"moments": why or [], "reason": "They look tired."},
         "idea": "A penguin wants a nap.",
         "beats": [
-            {"clips": clips, "line": f"Line {number}.", "name": f"Beat {number}"}
+            {"moments": clips, "line": f"Line {number}.", "name": f"Beat {number}"}
             for number, clips in enumerate(beats, start=1)
         ],
         "title": title,
@@ -71,7 +72,7 @@ class FakeModel:
 
 
 def _write(root: Path, model: FakeModel, **options):
-    return write_film_stories(
+    return write_film_story(
         root,
         _scenes(root),
         film_name="Penguins",
@@ -86,71 +87,97 @@ def _write(root: Path, model: FakeModel, **options):
 GOOD = [[1, 2], [3], [4, 5]]
 
 
-def test_three_stories_are_written_with_the_thoughtful_one_first(tmp_path) -> None:
-    model = FakeModel([_draft("One", *GOOD), _draft("Two", *GOOD), _draft("Three", *GOOD)])
+def test_the_director_writes_one_story(tmp_path) -> None:
+    story = _write(tmp_path, FakeModel([_draft("One", *GOOD)]))
 
-    stories = _write(tmp_path, model)
-
-    assert [(story.title, story.voice) for story in stories] == [
-        ("One", "thoughtful"),
-        ("Two", "tender"),
-        ("Three", "funny"),
-    ]
-    assert [beat.scene_ids for beat in stories[0].beats] == [
+    assert story.title == "One"
+    assert [beat.scene_ids for beat in story.beats] == [
         ["scene-1", "scene-2"],
         ["scene-3"],
         ["scene-4", "scene-5"],
     ]
-    assert stories[0].beats[0].line == "Line 1."
+    assert story.beats[0].line == "Line 1."
+
+
+def test_the_reason_points_only_to_scenes_in_the_story(tmp_path) -> None:
+    draft = _draft("One", [1], [2], [4], why=[4, 3, 99, 4])
+
+    story = _write(tmp_path, FakeModel([draft]))
+
+    assert story.why == "They look tired."
+    assert story.why_scene_ids == ["scene-4"]
+
+
+def test_the_reason_doesnt_number_the_moments(tmp_path) -> None:
+    draft = _draft("One", *GOOD)
+    draft["why"]["reason"] = "I noticed them swimming (moments 2, 5, and 7) and napping (3)."
+
+    assert _write(tmp_path, FakeModel([draft])).why == "I noticed them swimming and napping."
 
 
 def test_repeated_and_invented_clips_are_removed_and_so_are_empty_beats(tmp_path) -> None:
     messy = _draft("Messy", [1, 1, 99], [2], [1], [3, 2])
-    model = FakeModel([messy, _draft("Two", *GOOD), _draft("Three", *GOOD)])
 
-    story = _write(tmp_path, model)[0]
+    story = _write(tmp_path, FakeModel([messy]))
 
     assert [beat.scene_ids for beat in story.beats] == [["scene-1"], ["scene-2"], ["scene-3"]]
     assert [beat.name for beat in story.beats] == ["Beat 1", "Beat 2", "Beat 4"]
 
 
-def test_an_unusable_draft_is_left_out(tmp_path) -> None:
-    model = FakeModel([_draft("Empty", [99]), _draft("Two", *GOOD), _draft("Three", *GOOD)])
+def test_a_beat_named_with_punctuation_gets_a_plain_name(tmp_path) -> None:
+    draft = _draft("One", *GOOD)
+    draft["beats"][1]["name"] = " }, { "
 
-    assert [story.title for story in _write(tmp_path, model)] == ["Two", "Three"]
+    story = _write(tmp_path, FakeModel([draft]))
 
-
-def test_no_usable_draft_is_an_error(tmp_path) -> None:
-    with pytest.raises(FilmStoryError, match="could not make a story"):
-        _write(tmp_path, FakeModel([_draft("Empty", [99])] * 3))
+    assert [beat.name for beat in story.beats] == ["Beat 1", "Part 2", "Beat 3"]
 
 
-def test_the_writer_is_given_the_notes_and_the_description(tmp_path) -> None:
-    model = FakeModel([_draft(name, *GOOD) for name in "ABC"])
+def test_an_unusable_story_is_tried_once_more(tmp_path) -> None:
+    model = FakeModel([_draft("Empty", [99]), _draft("Two", *GOOD)])
+    assert _write(tmp_path, model).title == "Two"
+
+    model = FakeModel([_draft("Empty", [99])] * 2 + [_draft("Too late", *GOOD)])
+    with pytest.raises(FilmStoryError, match="AI director could not find a story"):
+        _write(tmp_path, model)
+
+
+def test_asking_again_gives_a_different_story(tmp_path) -> None:
+    told = StoryIdea(title="One", idea="A penguin wants a nap.")
+    model = FakeModel([_draft("one ", *GOOD), _draft("Two", *GOOD)])
+
+    story = _write(tmp_path, model, earlier=[told])
+
+    assert story.title == "Two"
+    assert "One: A penguin wants a nap." in model.prompts[0]
+
+
+def test_the_director_is_given_the_notes_and_the_description(tmp_path) -> None:
+    model = FakeModel([_draft("A", *GOOD)])
 
     _write(tmp_path, model, description="Make it about my grandmother")
 
     assert "Make it about my grandmother" in model.prompts[0]
-    assert "Clip 1: Penguin 1. At the start: Moment 1. At the end: Moment 2." in model.prompts[0]
+    assert "Moment 1: Penguin 1. At the start: Moment 1. At the end: Moment 2." in model.prompts[0]
 
 
 def test_footage_is_only_looked_at_once(tmp_path) -> None:
-    first = FakeModel([_draft(name, *GOOD) for name in "ABC"])
+    first = FakeModel([_draft("A", *GOOD)])
     _write(tmp_path, first)
-    second = FakeModel([_draft(name, *GOOD) for name in "DEF"])
+    second = FakeModel([_draft("B", *GOOD)])
 
-    stories = _write(tmp_path, second)
+    story = _write(tmp_path, second)
 
     assert (first.pictures, second.pictures) == (10, 0)
     assert "Moment 1." in second.prompts[0]
-    assert stories[0].title == "D"
+    assert story.title == "B"
 
 
 def test_a_failed_look_falls_back_to_the_scene_description_and_is_tried_again(tmp_path) -> None:
-    model = FakeModel([_draft(name, *GOOD) for name in "ABCDEF"])
+    model = FakeModel([_draft("A", *GOOD), _draft("B", *GOOD)])
     model.blind = True
     _write(tmp_path, model)
-    assert "Clip 1: Penguin 1.\nClip 2: Penguin 2." in model.prompts[0]
+    assert "Moment 1: Penguin 1.\nMoment 2: Penguin 2." in model.prompts[0]
 
     model.blind = False
     _write(tmp_path, model)
@@ -159,8 +186,8 @@ def test_a_failed_look_falls_back_to_the_scene_description_and_is_tried_again(tm
 
 def test_too_few_scenes_is_explained_without_asking_the_model(tmp_path) -> None:
     model = FakeModel([])
-    with pytest.raises(FilmStoryError, match="at least 3 scenes"):
-        write_film_stories(
+    with pytest.raises(FilmStoryError, match="at least 3 Scenes"):
+        write_film_story(
             tmp_path,
             _scenes(tmp_path, 2),
             film_name="Penguins",

@@ -9,7 +9,7 @@ import { BeatHeading } from "./StoryPanel";
 export type StoryDetails = {
   description: string;
   onChangeDescription: () => void;
-  /** The AI's stories to choose from. */
+  /** The AI director's story, and asking for one. */
   drafts: ReactNode;
   /** The story in use, if there is one. */
   story: AcceptedStory | null;
