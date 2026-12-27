@@ -31,7 +31,8 @@ WATCH = f"""async () => {{
         const next = now => {{
             const {{ color, second }} = look();
             if (seen.at(-1)?.color !== color) seen.push({{ color, from: now, start: second }});
-            Object.assign(seen.at(-1), {{ until: now, end: second }});
+            // The first picture may not be there yet.
+            if (seen.length) Object.assign(seen.at(-1), {{ until: now, end: second }});
             const time = now - began;
             if ((time > 1000 && playButton()) || time > 30000) resolve();
             else requestAnimationFrame(next);
