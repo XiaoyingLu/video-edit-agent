@@ -708,17 +708,6 @@ STORY = JobKind(
 )
 
 
-@app.put("/api/projects/{project_id}/stories/accepted")
-def save_accepted_story(project_id: str, story: AcceptedStory | None = None) -> dict:
-    path = _project_path(project_id)
-    _read_project(path)  # Check that the project exists.
-    if story is None:
-        (path / ACCEPTED_STORY).unlink(missing_ok=True)
-    else:
-        write_json_atomic(path / ACCEPTED_STORY, story.model_dump())
-    return get_stories(project_id)
-
-
 def _read_edit(path: Path) -> dict:
     """Return the saved Edit. A project without one has revision 0, and nothing is written."""
     try:

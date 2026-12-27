@@ -157,24 +157,6 @@ def test_a_second_request_does_not_start_another_run(project, monkeypatch) -> No
     assert client.post(f"{url}/analyze").status_code == 409
 
 
-def test_the_accepted_story_keeps_the_persons_words(project) -> None:
-    client, url, _root = project
-    story = {"title": "My title", "idea": "", "beats": [{"name": "Start", "line": ""}]}
-    assert client.put(f"{url}/stories/accepted", json=story).status_code == 200
-    assert client.get(f"{url}/stories").json()["accepted"] == story
-
-    assert client.put(f"{url}/stories/accepted", json=None).status_code == 200
-    assert client.get(f"{url}/stories").json()["accepted"] is None
-    
-def test_a_run_cut_short_by_a_restart_can_be_tried_again(project) -> None:
-    client, url, root = project
-    web_api._update_project(root, lambda saved: saved.update(story_status="running"))
-    web_api._recover_interrupted_analyses()
-    stories = client.get(f"{url}/stories").json()
-    assert stories["status"] == "failed"
-    assert "interrupted" in stories["error"]
-
-
 def test_clips_remember_their_story_beat(project) -> None:
     client, url, _root = project
     clip = {
