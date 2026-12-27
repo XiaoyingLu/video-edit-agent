@@ -5,7 +5,7 @@ import { notResponding, problemIn, sendToSave } from "./autoSaver";
 import { CreatePage } from "./CreatePage";
 import { detailsOf, DetailsSaver, emptyDetails, type Details } from "./detailsSaver";
 import { buildShots, describeShots, filmSeconds, toEditClips, type Shot } from "./edits";
-import { EditSaver, loadEdit, type Shape } from "./editSaver";
+import { EditSaver, loadEdit, type SavedFilm, type Shape } from "./editSaver";
 import { planFilm } from "./film";
 import { EditWorkspace, type Tool } from "./EditWorkspace";
 import { ExportPage, type ExportSettings, type FilmPart } from "./ExportPage";
@@ -35,8 +35,9 @@ export default function App() {
   const [shots, setShots] = useState<Shot[]>([]);
   const [scenes, setScenes] = useState<any[]>([]);
   const storyTrims = useRef<Trims>(new Map());
-  // The order before a story was used, until the project is left.
-  const [beforeStory, setBeforeStory] = useState<{ shots: Shot[]; story: AcceptedStory | null } | null>(null);
+  const [savedStory, setSavedStory] = useState<AcceptedStory | null>(null);
+  // The film that "Go back" returns to.
+  const [previous, setPrevious] = useState<SavedFilm | null>(null);
   const [active, setActive] = useState(1);
   // The open project's details, or those typed for the next project.
   const [details, setDetails] = useState<Details>(emptyDetails);
@@ -77,29 +78,32 @@ export default function App() {
     setNoticeIsError(isError);
     if (!isError) window.setTimeout(() => setNotice(current => current === message ? "" : current), 5000);
   };
-  const { stories, draftOpen, openDraft, ask: askDirector, accept: acceptStory, edit: editStory } = useStories(projectId, shots.length > 0, analysisStatus === "completed", saver, announce);
+  const { stories, draftOpen, openDraft, ask: askDirector } = useStories(projectId, shots.length > 0, analysisStatus === "completed", saver, announce);
   // The words belong to clips, so they go when none of those clips are left.
-  const story = stories?.accepted && shots.some(shot => shot.beat !== undefined) ? stories.accepted : null;
+  const story = shots.some(shot => shot.beat !== undefined) ? savedStory : null;
   const scenePicture = (sceneId: string) => {
     const frame = scenes.find(scene => scene.scene_id === sceneId)?.observations?.[0]?.frame_path;
     return frame ? projectFileUrl(projectId, "frames", frame) : "";
   };
   const applyStory = (draft: StoryDraft) => {
     if (!projectId) return;
-    setBeforeStory({ shots, story });
+    setPrevious({ clips: toEditClips(shots), story });
     const clips = clipsForStory(undoTrims(toEditClips(shots), storyTrims.current), scenes, draft);
     const fitted = fitClips(clips, targetSeconds(details.target_duration)?.max ?? Infinity);
     storyTrims.current = findTrims(clips, fitted);
     const ordered = buildShots(projectId, scenes, fitted, details.brief, details.target_duration);
     setShots(ordered);
     setActive(ordered[0]?.id ?? 0);
-    acceptStory({ title: draft.title, idea: draft.idea, beats: draft.beats.map(({ name, line }) => ({ name, line })) });
+    setSavedStory({ title: draft.title, idea: draft.idea, beats: draft.beats.map(({ name, line }) => ({ name, line })) });
   };
-  const undoStory = () => {
-    if (!beforeStory) return;
-    recut(() => beforeStory.shots);  // The footage may have been analyzed again since.
-    acceptStory(beforeStory.story);
-    setBeforeStory(null);
+  const goBack = () => {
+    if (!projectId || !previous) return;
+    setPrevious({ clips: toEditClips(shots), story });
+    const earlier = buildShots(projectId, scenes, previous.clips, details.brief, details.target_duration);
+    setShots(earlier);
+    setActive(earlier[0].id);
+    setSavedStory(previous.story);
+    announce("This is the film you had before. Go back again to return.", false);
   };
   const changeDetails = (changes: Partial<Details>) => {
     const changed = { ...details, ...changes };
@@ -114,7 +118,8 @@ export default function App() {
     if (analyzed && !found) throw new Error("Could not load the analysis");
     const scenes = found ?? [];
     const shots = found ? buildShots(id, scenes, saved.clips, brief, target_duration) : [];
-    const opened = { shape: saved.shape, clips: shots.length ? toEditClips(shots) : saved.clips };
+    const { shape, story, previous } = saved;
+    const opened = { shape, story, previous, clips: shots.length ? toEditClips(shots) : saved.clips };
     return { scenes, shots, saver: new EditSaver(id, saved.revision, opened, saved.clips.length > 0) };
   };
   const showFilm = ({ scenes, shots, saver }: LoadedFilm) => {
@@ -123,7 +128,8 @@ export default function App() {
     setShape(saver.opened.shape);
     setSaver(saver);
     setActive(shots[0]?.id ?? 0);
-    setBeforeStory(null);
+    setSavedStory(saver.opened.story);
+    setPrevious(saver.opened.previous);
     storyTrims.current = new Map();
   };
   /** Show a project's details, and save each change to them. */
@@ -186,7 +192,7 @@ export default function App() {
       created = true;
       // Open it before the upload, so that a failed upload can be tried again without making another project.
       showDetails(project.id, detailsOf(project));
-      showFilm({ scenes: [], shots: [], saver: new EditSaver(project.id, 0, { shape, clips: [] }, false) });
+      showFilm({ scenes: [], shots: [], saver: new EditSaver(project.id, 0, { shape, clips: [], story: null, previous: null }, false) });
       if (selectedFiles.length) {
         const started = await uploadFootage(project.id);
         announce("Project created with " + selectedFiles.length + " video file(s). " + analysisNotice(started));
@@ -254,7 +260,8 @@ export default function App() {
     setDetailsSaver(null);
     setScenes([]);
     setShots([]);
-    setBeforeStory(null);
+    setSavedStory(null);
+    setPrevious(null);
     storyTrims.current = new Map();
     setHasMedia(false);
     setAnalysisStatus("not_started");
@@ -404,8 +411,8 @@ export default function App() {
 
   useEffect(() => {
     // Without Clips on the page, such as during analysis, keep the ones the project opened with.
-    saver?.change({ shape, clips: shots.length ? toEditClips(shots) : saver.opened.clips });
-  }, [saver, shape, shots]);
+    saver?.change({ shape, story: savedStory, previous, clips: shots.length ? toEditClips(shots) : saver.opened.clips });
+  }, [saver, shape, shots, savedStory, previous]);
 
   // Where to put the focus after a link in Export has opened another step.
   const focusOn = useRef<string[]>([]);
@@ -423,7 +430,7 @@ export default function App() {
   };
 
   const tooShort = total < (targetSeconds(details.target_duration)?.min ?? 0) ? "This makes a film of about " + total + " seconds. You asked for " + details.target_duration + "." : undefined;
-  const storyDrafts = stories && <StoryPanel stories={stories} draftOpen={draftOpen} onDraftOpen={openDraft} story={story} pictureOf={scenePicture} onAsk={analysisStatus === "completed" ? askDirector : undefined} onUse={applyStory} onEdit={editStory} onSave={acceptStory} onUndo={beforeStory ? undoStory : undefined} tooShort={tooShort}/>;
+  const storyDrafts = stories && <StoryPanel stories={stories} draftOpen={draftOpen} onDraftOpen={openDraft} story={story} pictureOf={scenePicture} onAsk={analysisStatus === "completed" ? askDirector : undefined} onUse={applyStory} onEdit={setSavedStory} onGoBack={previous ? goBack : undefined} tooShort={tooShort}/>;
 
   const stages: { name: Stage; detail: string; icon: typeof Film }[] = [
     { name: "Create", detail: "Add your footage", icon: FolderOpen },
@@ -443,7 +450,7 @@ export default function App() {
 
         {stage === "Edit" && <>
           <AnalysisStatus status={analysisStatus} progress={analysisProgress} hasFilm={shots.length > 0} hasMedia={hasMedia} starting={startingAnalysis} onRetry={startAnalysis} onAddFootage={() => setStage("Create")}/>
-          {shots.length > 0 && <EditWorkspace key={projectId} tool={tool} onTool={setTool} story={{ description: details.brief, onChangeDescription: () => setStage("Create"), drafts: storyDrafts, story, onEdit: editStory, onSave: acceptStory }} shots={shots} scenes={scenes} film={film} shape={shape} urlOf={mediaUrl} copies={copies} volume={previewVolume} onVolume={setPreviewVolume} active={active} onActive={setActive} onChange={recut} onAnnounce={message => announce(message, false)} onExport={() => setStage("Export")}/>}
+          {shots.length > 0 && <EditWorkspace key={projectId} tool={tool} onTool={setTool} story={{ description: details.brief, onChangeDescription: () => setStage("Create"), drafts: storyDrafts, story, onEdit: setSavedStory }} shots={shots} scenes={scenes} film={film} shape={shape} urlOf={mediaUrl} copies={copies} volume={previewVolume} onVolume={setPreviewVolume} active={active} onActive={setActive} onChange={recut} onAnnounce={message => announce(message, false)} onExport={() => setStage("Export")}/>}
         </>}
 
         {stage === "Export" && <ExportPage name={openName} film={film} shots={shots} shape={shape} onShape={setShape} onChangePart={changePart} settings={exportSettings} onSettings={setExportSettings} exporting={exporting} onExport={exportVideo}

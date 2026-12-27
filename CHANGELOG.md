@@ -71,7 +71,8 @@ semantic-versioning history.
 - The editor has an AI director. It watches your footage, reads your description,
   writes the one story it thinks is best and says why. You can ask for another.
   Using a story puts the Clips in its order under named parts whose words you can
-  change, and you can go back to your own order. The director uses
+  change. The film from before is kept, so "Go back" swaps the two, also after a
+  reload. The director uses
   `gemma4:latest` if installed, and otherwise `granite4.2:3b` for the writing. Set
   `VIDEO_STORY_MODEL` and `VIDEO_STORY_VISION_MODEL` to choose others.
 - Exporting many 4K Clips no longer runs out of memory. Clips from large videos

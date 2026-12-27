@@ -66,11 +66,12 @@ VIDEO_END_TOLERANCE = 0.01
 EDIT = "edit.json"
 OLD_EDIT = Path(".video-agent") / "edit-decisions.json"
 # Raise this when an older editor could no longer read the file without losing something.
-EDIT_FORMAT_VERSION = 1
+EDIT_FORMAT_VERSION = 2
 DIRECTOR_STORY = Path(".video-agent") / "director-story.json"
 # How many of the director's stories to remember, so that asking again gives another one.
 REMEMBERED_STORIES = 6
-ACCEPTED_STORY = Path(".video-agent") / "story-accepted.json"
+# Before format 2, the story in use was saved here instead of in the Edit.
+OLD_STORY = Path(".video-agent") / "story-accepted.json"
 
 # The editor used to fill this in, so projects have it without anyone having written it.
 OLD_SAMPLE_BRIEF = (
@@ -137,29 +138,38 @@ class EditClip(BaseModel):
 Shape = Literal["16:9", "9:16", "1:1"]
 
 
-class Edit(BaseModel):
-    """What the person chose for the film. Clips are in the order they play."""
-
-    shape: Shape
-    clips: list[EditClip] = Field(max_length=2000)
-
-
-class EditSave(Edit):
-    # The saved revision these changes were made to. 0 means nothing was saved yet.
-    revision: int = Field(ge=0)
-
-
 class AcceptedBeat(BaseModel):
     name: str = Field(max_length=120)
     line: str = Field(max_length=300)
 
 
 class AcceptedStory(BaseModel):
-    """The story the person chose, in their own words. Its clips are in the Edit."""
+    """The story in use, in the person's own words."""
 
     title: str = Field(max_length=120)
     idea: str = Field(max_length=500)
     beats: list[AcceptedBeat] = Field(max_length=20)
+
+
+class PreviousFilm(BaseModel):
+    """The film that "Go back" returns to. The shape isn't part of it."""
+
+    clips: list[EditClip] = Field(min_length=1, max_length=2000)
+    story: AcceptedStory | None = None
+
+
+class Edit(BaseModel):
+    """What the person chose for the film. Clips are in the order they play."""
+
+    shape: Shape
+    clips: list[EditClip] = Field(max_length=2000)
+    story: AcceptedStory | None = None
+    previous: PreviousFilm | None = None
+
+
+class EditSave(Edit):
+    # The saved revision these changes were made to. 0 means nothing was saved yet.
+    revision: int = Field(ge=0)
 
 
 class ExportRequest(BaseModel):
@@ -592,13 +602,6 @@ def _usable_story(path: Path) -> dict | None:
     return draft if all(known.issuperset(beat["scene_ids"]) for beat in draft["beats"]) else None
 
 
-def _accepted_story(path: Path) -> dict | None:
-    try:
-        return json.loads((path / ACCEPTED_STORY).read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return None
-
-
 @app.get("/api/projects/{project_id}/stories")
 def get_stories(project_id: str) -> dict:
     path = _project_path(project_id)
@@ -612,7 +615,6 @@ def get_stories(project_id: str) -> dict:
         "progress": project.get("story_progress") if status == "running" else None,
         "error": project.get("story_error") if status == "failed" else None,
         "draft": draft,
-        "accepted": _accepted_story(path),
     }
 
 
@@ -658,7 +660,7 @@ def _write_director_story(project_id: str, pause_point: Callable[[], None]) -> N
         client = OllamaClient()
         vision_model, writer_model = choose_models(client)
         told = [StoryIdea.model_validate(idea) for idea in _director_story(path)["told"]]
-        in_use = _accepted_story(path)
+        in_use = _read_edit(path)["story"]
         # The person may have cleared the title.
         if in_use and in_use["title"].strip():
             in_use = StoryIdea.model_validate(in_use)
@@ -729,7 +731,16 @@ def _read_edit(path: Path) -> dict:
             detail="This film was saved by a newer version of the editor, so this version can't "
             "change it. Update the editor to keep working on it.",
         )
+    if edit["format_version"] < 2:
+        edit.update(story=_story_before_format_2(path), previous=None)
     return edit
+
+
+def _story_before_format_2(path: Path) -> dict | None:
+    try:
+        return json.loads((path / OLD_STORY).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
 
 
 def _edit_before_first_save(path: Path) -> dict:
@@ -745,6 +756,8 @@ def _edit_before_first_save(path: Path) -> dict:
         "revision": 0,
         "shape": shape if shape in get_args(Shape) else "16:9",
         "clips": clips,
+        "story": _story_before_format_2(path),
+        "previous": None,
     }
 
 
@@ -767,7 +780,13 @@ def get_edit(project_id: str) -> dict:
 @app.put("/api/projects/{project_id}/edit")
 def save_edit(project_id: str, request: EditSave) -> dict:
     path = _project_path(project_id)
-    changes = request.model_dump(mode="json", exclude_none=True, exclude={"revision"})
+    given = request.model_dump(mode="json", exclude_none=True, exclude={"revision"})
+    # What isn't mentioned stays as it was, but no story is a choice.
+    changes = {
+        name: given.get(name) for name in Edit.model_fields if name in request.model_fields_set
+    }
+    if changes.get("previous"):
+        changes["previous"].setdefault("story", None)
     # Hold the lock so that two tabs can't both save changes to the same revision.
     with _project_lock:
         _read_project(path)  # Check that the project exists.
@@ -780,6 +799,8 @@ def save_edit(project_id: str, request: EditSave) -> dict:
         edit = {
             "format_version": EDIT_FORMAT_VERSION,
             "revision": request.revision + 1,
+            "story": saved["story"],
+            "previous": saved["previous"],
             **changes,
         }
         write_json_atomic(path / EDIT, edit)

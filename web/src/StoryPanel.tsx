@@ -6,9 +6,8 @@ type Stories = {
   status: "none" | "running" | "ready" | "failed";
   progress: { scene: number; total: number } | null;
   error: string | null;
-  /** The AI director's last story. */
+  /** The AI director's last story, whether or not it is in use. */
   draft: StoryDraft | null;
-  accepted: AcceptedStory | null;
 };
 
 const POLL_MS = 2000;
@@ -22,7 +21,7 @@ const request = async (url: string, options?: RequestInit): Promise<Stories> => 
   return response.json();
 };
 
-/** The AI director's story for a project, and the one in use. */
+/** What the AI director is doing for a project, and its last story. */
 export function useStories(projectId: string | null, /** Whether the page shows a film. */ open: boolean, analyzed: boolean, /** Changes each time the film is loaded again. */ film: unknown, onError: (message: string) => void) {
   const [stories, setStories] = useState<Stories | null>(null);
   const url = "/api/projects/" + projectId + "/stories";
@@ -38,9 +37,9 @@ export function useStories(projectId: string | null, /** Whether the page shows 
   useEffect(() => {
     if (!projectId || !open) return;
     let current = true;
-    // A finished analysis can change whether the director's story still fits. Keep the accepted words, which may be being changed.
+    // A finished analysis can change whether the director's story still fits.
     request(url).then(
-      loaded => current && setStories(previous => previous ? { ...loaded, accepted: previous.accepted } : loaded),
+      loaded => current && setStories(loaded),
       error => current && onError(error.message),
     );
     return () => { current = false; };
@@ -59,13 +58,6 @@ export function useStories(projectId: string | null, /** Whether the page shows 
   return {
     stories, draftOpen, openDraft: setDraftOpen,
     ask: () => request(url, { method: "POST" }).then(setStories, error => onError(error.message)),
-    /** Show the accepted story at once, and save it. */
-    accept: (accepted: AcceptedStory | null) => {
-      setStories(previous => previous && { ...previous, accepted });
-      return request(url + "/accepted", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(accepted) })
-        .then(() => undefined, () => onError("Could not save the story. Try again."));
-    },
-    edit: (accepted: AcceptedStory) => setStories(previous => previous && { ...previous, accepted }),
   };
 }
 
@@ -79,13 +71,13 @@ type Props = {
   onAsk?: () => void;
   onUse: (draft: StoryDraft) => void;
   onEdit: (story: AcceptedStory) => void;
-  onSave: (story: AcceptedStory) => void;
-  onUndo?: () => void;
+  /** Swap the film with the one before it. Missing when there is none. */
+  onGoBack?: () => void;
   /** Says so when there isn't enough footage for the length asked for. */
   tooShort?: string;
 };
 
-export function StoryPanel({ stories, draftOpen, onDraftOpen, story, pictureOf, onAsk, onUse, onEdit, onSave, onUndo, tooShort }: Props) {
+export function StoryPanel({ stories, draftOpen, onDraftOpen, story, pictureOf, onAsk, onUse, onEdit, onGoBack, tooShort }: Props) {
   const { status, progress, error } = stories;
   const idle = status !== "running";
   const draft = idle && (draftOpen ?? !story) ? stories.draft : null;
@@ -119,25 +111,25 @@ export function StoryPanel({ stories, draftOpen, onDraftOpen, story, pictureOf, 
     </div>}
 
     {!draft && idle && story && <div className="story-accepted">
-      <input aria-label="Story title" className="story-title" maxLength={120} value={story.title} onChange={event => onEdit({ ...story, title: event.target.value })} onBlur={() => onSave(story)}/>
-      <textarea aria-label="Story idea" rows={2} maxLength={500} value={story.idea} onChange={event => onEdit({ ...story, idea: event.target.value })} onBlur={() => onSave(story)}/>
+      <input aria-label="Story title" className="story-title" maxLength={120} value={story.title} onChange={event => onEdit({ ...story, title: event.target.value })}/>
+      <textarea aria-label="Story idea" rows={2} maxLength={500} value={story.idea} onChange={event => onEdit({ ...story, idea: event.target.value })}/>
       {tooShort && <p>{tooShort}</p>}
     </div>}
-    {!draft && idle && (story || stories.draft) && <div className="story-actions">
+    {!draft && idle && (story || stories.draft || onGoBack) && <div className="story-actions">
       {stories.draft && <button className="secondary-button" onClick={() => onDraftOpen(true)}>See the director's story</button>}
       {story && status !== "failed" && askAgain}
-      {onUndo && <button className="secondary-button" onClick={onUndo}><Undo2 size={14}/> Go back to my order</button>}
+      {onGoBack && <button className="secondary-button" title="Swap this film with the one before it" onClick={onGoBack}><Undo2 size={14}/> Go back</button>}
     </div>}
   </div>;
 }
 
 /** The name and line of a Story beat, above its Clips. */
-export function BeatHeading({ story, beat, onEdit, onSave }: { story: AcceptedStory; beat?: number; onEdit: (story: AcceptedStory) => void; onSave: (story: AcceptedStory) => void }) {
+export function BeatHeading({ story, beat, onEdit }: { story: AcceptedStory; beat?: number; onEdit: (story: AcceptedStory) => void }) {
   const words = beat === undefined ? undefined : story.beats[beat];
   if (!words) return <div className="beat-heading"><b>Not in a part</b><p>Move these Clips into a part with the arrows below the preview.</p></div>;
   const change = (patch: Partial<typeof words>) => onEdit({ ...story, beats: story.beats.map((item, index) => index === beat ? { ...item, ...patch } : item) });
   return <div className="beat-heading">
-    <input aria-label="Part name" maxLength={120} value={words.name} onChange={event => change({ name: event.target.value })} onBlur={() => onSave(story)}/>
-    <textarea aria-label="Part line" rows={2} maxLength={300} value={words.line} onChange={event => change({ line: event.target.value })} onBlur={() => onSave(story)}/>
+    <input aria-label="Part name" maxLength={120} value={words.name} onChange={event => change({ name: event.target.value })}/>
+    <textarea aria-label="Part line" rows={2} maxLength={300} value={words.line} onChange={event => change({ line: event.target.value })}/>
   </div>;
 }

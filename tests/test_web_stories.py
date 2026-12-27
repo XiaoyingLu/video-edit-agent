@@ -1,4 +1,4 @@
-"""The browser asks the AI director for a story, waits for it, and saves the one in use."""
+"""The browser asks the AI director for a story, and waits for it."""
 
 import json
 import time
@@ -76,7 +76,6 @@ def test_a_story_is_written_and_returned(project, monkeypatch) -> None:
             "progress": None,
             "error": None,
             "draft": None,
-            "accepted": None,
         }
 
         stories = _ask(client, url)
@@ -91,7 +90,7 @@ def test_a_story_is_written_and_returned(project, monkeypatch) -> None:
 def test_asking_again_doesnt_repeat_a_story(project, monkeypatch) -> None:
     client, url, _root = project
     in_use = {"title": "In use", "idea": "An older idea.", "beats": []}
-    client.put(f"{url}/stories/accepted", json=in_use)
+    client.put(f"{url}/edit", json={"revision": 0, "shape": "16:9", "clips": [], "story": in_use})
     with FakeOllama() as ollama:
         monkeypatch.setenv("OLLAMA_BASE_URL", ollama.url)
         ollama.answer = _story_answer()
@@ -114,12 +113,10 @@ def test_unused_stories_from_the_earlier_editor_are_not_shown(project) -> None:
     client, url, root = project
     old = {"title": "Old", "idea": "I", "voice": "funny", "beats": []}
     (root / ".video-agent" / "story-drafts.json").write_text(json.dumps([old]))
-    in_use = {"title": "Mine", "idea": "", "beats": [{"name": "Start", "line": ""}]}
-    (root / ".video-agent" / "story-accepted.json").write_text(json.dumps(in_use))
     web_api._update_project(root, lambda saved: saved.update(story_status="ready"))
 
     stories = client.get(f"{url}/stories").json()
-    assert (stories["status"], stories["draft"], stories["accepted"]) == ("none", None, in_use)
+    assert (stories["status"], stories["draft"]) == ("none", None)
 
 
 def test_a_missing_model_is_explained(project, monkeypatch) -> None:
@@ -168,6 +165,14 @@ def test_the_accepted_story_keeps_the_persons_words(project) -> None:
 
     assert client.put(f"{url}/stories/accepted", json=None).status_code == 200
     assert client.get(f"{url}/stories").json()["accepted"] is None
+    
+def test_a_run_cut_short_by_a_restart_can_be_tried_again(project) -> None:
+    client, url, root = project
+    web_api._update_project(root, lambda saved: saved.update(story_status="running"))
+    web_api._recover_interrupted_analyses()
+    stories = client.get(f"{url}/stories").json()
+    assert stories["status"] == "failed"
+    assert "interrupted" in stories["error"]
 
 
 def test_clips_remember_their_story_beat(project) -> None:
