@@ -218,7 +218,8 @@ export default function App() {
     const asked = ++visit.current;
     try {
       const { project, opened, film } = await replaceWith(leaveProject, async () => {
-        const response = await fetch("/api/projects/" + id);
+        // This also puts the project's work before the others'.
+        const response = await fetch("/api/projects/" + id + "/open", { method: "POST" });
         if (!response.ok) throw new Error("Could not open this project");
         const project = await response.json();
         const opened = detailsOf(project);
@@ -307,7 +308,7 @@ export default function App() {
       if (shownProject.current !== projectId) return;
       setAnalysisStatus(project.analysis_status);
       setAnalysisProgress(project.analysis_progress ?? {});
-      announce("Footage analysis started. You can keep this page open while scenes are being prepared.");
+      announce("Footage analysis started. It continues if you close this tab.");
     } catch (error) {
       announce(error instanceof Error ? error.message : "Could not start footage analysis.");
     } finally {

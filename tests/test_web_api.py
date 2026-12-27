@@ -2,7 +2,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from fastapi import BackgroundTasks, HTTPException
+from fastapi import HTTPException
 
 from video_edit_agent import web_api
 
@@ -20,14 +20,25 @@ def _create_project(tmp_path: Path, monkeypatch) -> dict:
     return project
 
 
-def test_start_project_analysis_queues_background_task(tmp_path: Path, monkeypatch) -> None:
-    project = _create_project(tmp_path, monkeypatch)
-    tasks = BackgroundTasks()
+def _record_jobs(monkeypatch) -> list[tuple[str, str]]:
+    """Note which jobs are asked for, without doing them."""
+    jobs = []
+    monkeypatch.setattr(
+        web_api._jobs, "_add", lambda kind, project: jobs.append((kind.name, project))
+    )
+    return jobs
 
-    result = web_api.start_project_analysis(project["id"], tasks)
+
+def test_start_project_analysis_queues_a_job(tmp_path: Path, monkeypatch) -> None:
+    project = _create_project(tmp_path, monkeypatch)
+    jobs = _record_jobs(monkeypatch)
+
+    result = web_api.start_project_analysis(project["id"])
 
     assert result["analysis_status"] == "queued"
-    assert len(tasks.tasks) == 1
+    # Asking again while it waits doesn't start another.
+    assert web_api.start_project_analysis(project["id"])["analysis_status"] == "queued"
+    assert jobs == [("analysis", project["id"])]
     saved = web_api.get_project(project["id"])
     assert saved["analysis_status"] == "queued"
 
@@ -37,7 +48,7 @@ def test_start_project_analysis_requires_uploaded_media(tmp_path: Path, monkeypa
     project = web_api.create_project(web_api.ProjectCreate(name="Empty project"))
 
     with pytest.raises(HTTPException) as exc_info:
-        web_api.start_project_analysis(project["id"], BackgroundTasks())
+        web_api.start_project_analysis(project["id"])
     assert exc_info.value.status_code == 400
 
 
@@ -62,7 +73,7 @@ def test_background_analysis_persists_result_and_status(tmp_path: Path, monkeypa
     )
     monkeypatch.setattr(web_api, "understand_folder", fake_understand_folder)
 
-    web_api._run_project_analysis(project["id"])
+    web_api._run_project_analysis(project["id"], lambda: None)
 
     saved = web_api.get_project(project["id"])
     assert saved["analysis_status"] == "completed"
@@ -316,7 +327,7 @@ def test_background_analysis_fails_closed_when_runtime_capabilities_are_missing(
     monkeypatch.setattr(web_api, "probe_runtime_capabilities", unavailable)
     monkeypatch.setattr(web_api, "understand_folder", unexpected_understand)
 
-    web_api._run_project_analysis(project["id"])
+    web_api._run_project_analysis(project["id"], lambda: None)
 
     saved = web_api.get_project(project["id"])
     assert saved["analysis_status"] == "failed"
@@ -325,7 +336,9 @@ def test_background_analysis_fails_closed_when_runtime_capabilities_are_missing(
 
 
 @pytest.mark.parametrize("status", ["queued", "running"])
-def test_startup_makes_interrupted_analysis_retryable(tmp_path: Path, monkeypatch, status) -> None:
+def test_startup_continues_an_analysis_from_an_earlier_editor(
+    tmp_path: Path, monkeypatch, status
+) -> None:
     from fastapi.testclient import TestClient
 
     project = _create_project(tmp_path, monkeypatch)
@@ -334,25 +347,24 @@ def test_startup_makes_interrupted_analysis_retryable(tmp_path: Path, monkeypatc
     broken = tmp_path / "broken"
     broken.mkdir()
     (broken / "project.json").write_text("{", encoding="utf-8")
+    jobs = _record_jobs(monkeypatch)
 
     with TestClient(web_api.app, base_url="http://localhost") as client:
         saved = client.get(f"/api/projects/{project['id']}").json()
 
-    assert saved["analysis_status"] == "failed"
-    assert "interrupted" in saved["analysis_error"]
-    tasks = BackgroundTasks()
-    assert web_api.start_project_analysis(project["id"], tasks)["analysis_status"] == "queued"
-    assert len(tasks.tasks) == 1
+    assert saved["analysis_status"] == "queued"
+    assert jobs == [("analysis", project["id"])]
 
 
 def test_startup_keeps_finished_analysis(tmp_path: Path, monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+
     project = _create_project(tmp_path, monkeypatch)
     project["analysis_status"] = "completed"
     web_api._write_project(tmp_path / project["id"], project)
 
-    web_api._recover_interrupted_analyses()
-
-    assert web_api.get_project(project["id"]) == project
+    with TestClient(web_api.app, base_url="http://localhost"):
+        assert web_api.get_project(project["id"]) == project
 
 
 @pytest.mark.parametrize("status", ["queued", "running"])
@@ -381,10 +393,11 @@ def test_analysis_cannot_start_during_upload(tmp_path: Path, monkeypatch) -> Non
 
     async def save_while_starting_analysis(*args):
         with pytest.raises(HTTPException) as exc_info:
-            web_api.start_project_analysis(project["id"], BackgroundTasks())
+            web_api.start_project_analysis(project["id"])
         statuses.append(exc_info.value.status_code)
         return await save_uploads(*args)
 
+    jobs = _record_jobs(monkeypatch)
     monkeypatch.setattr(web_api, "_save_uploads", save_while_starting_analysis)
     response = TestClient(web_api.app, base_url="http://localhost").post(
         f"/api/projects/{project['id']}/media", files=[("files", ("new.mp4", b"new"))]
@@ -393,8 +406,8 @@ def test_analysis_cannot_start_during_upload(tmp_path: Path, monkeypatch) -> Non
     assert response.status_code == 201
     assert [item["name"] for item in response.json()["media"]] == ["clip.mp4", "new.mp4"]
     assert statuses == [409]
-    tasks = BackgroundTasks()
-    assert web_api.start_project_analysis(project["id"], tasks)["analysis_status"] == "queued"
+    assert web_api.start_project_analysis(project["id"])["analysis_status"] == "queued"
+    assert jobs == [("analysis", project["id"])]
 
 
 def test_analysis_keeps_project_changes_made_while_running(tmp_path: Path, monkeypatch) -> None:
@@ -413,7 +426,7 @@ def test_analysis_keeps_project_changes_made_while_running(tmp_path: Path, monke
     )
     monkeypatch.setattr(web_api, "understand_folder", fake_understand_folder)
 
-    web_api._run_project_analysis(project["id"])
+    web_api._run_project_analysis(project["id"], lambda: None)
 
     saved = web_api.get_project(project["id"])
     assert saved["name"] == "Renamed"

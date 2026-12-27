@@ -1,6 +1,7 @@
 import { AlertCircle, ArrowRight, Check, Film, WandSparkles } from "lucide-react";
 
 const phaseOf = (event: string) => {
+  if (event === "waiting") return { title: "Waiting for its turn", detail: "The computer is working on something else first. This continues by itself.", stage: 0 };
   if (event === "queued" || event === "starting") return { title: "Getting analysis ready", detail: "Preparing your footage and vision model.", stage: 0 };
   if (event.startsWith("scene_detection")) return { title: "Finding scene boundaries", detail: "Scanning the video for meaningful cuts and changes. This step can take a while on long footage.", stage: 0 };
   if (event === "frame_workload_ready" || event === "scene_started") return { title: "Extracting key frames", detail: "Selecting representative moments from each detected scene.", stage: 1 };
@@ -53,14 +54,14 @@ function AnalysisProgress({ queued, progress }: { queued: boolean; progress: Rec
   const done = numberOf(scanning ? "frames_processed" : "completed_frames");
   const percent = total > 0 ? Math.min(100, Math.round(done / total * 100)) : null;
   const label = scanning ? done.toLocaleString() + " of " + total.toLocaleString() + " frames scanned"
-    : percent === null ? "Preparing workload…" : done + " of " + total + " frames analyzed";
+    : event === "waiting" ? "Nothing is lost while it waits" : percent === null ? "Preparing workload…" : done + " of " + total + " frames analyzed";
   const remaining = numberOf("estimated_remaining_seconds");
 
   return <section className="analysis-card panel" aria-live="polite">
     <div className="analysis-card-heading"><div className="analysis-spinner"/><div><span className="analysis-kicker">{queued ? "QUEUED" : "ANALYSIS IN PROGRESS"}</span><h2>{phase.title}</h2><p>{phase.detail}</p></div></div>
     <div className="analysis-meter">
       {percent === null ? <div className="analysis-meter-indeterminate"><i/></div> : <div className="analysis-meter-track"><i style={{ width: percent + "%" }}/></div>}
-      <div className="analysis-meter-label"><span>{label}</span><b>{percent === null ? "In progress" : percent + "%"}</b></div>
+      <div className="analysis-meter-label"><span>{label}</span><b>{event === "waiting" ? "Waiting" : percent === null ? "In progress" : percent + "%"}</b></div>
     </div>
     <div className="analysis-steps">{steps.map((name, index) => {
       const state = index < phase.stage ? "done" : index === phase.stage ? "active" : "";
@@ -72,6 +73,6 @@ function AnalysisProgress({ queued, progress }: { queued: boolean; progress: Rec
       {typeof progress.frame_index === "number" && <span><b>Frame</b> {progress.frame_index}{typeof progress.frame_count === "number" ? " of " + progress.frame_count : ""}</span>}
     </div>}
     {remaining > 0 && <p className="analysis-eta">Estimated time remaining: about {Math.max(1, Math.ceil(remaining / 60))} min</p>}
-    <p className="analysis-reassurance">You can leave this page open. Progress is saved as each frame is analyzed, so completed work can be reused if analysis is interrupted.</p>
+    <p className="analysis-reassurance">You can close this tab. Keep your computer awake, and Docker and Ollama open. If the computer sleeps or the editor restarts, the analysis continues by itself.</p>
   </section>;
 }

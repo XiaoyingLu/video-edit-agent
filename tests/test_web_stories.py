@@ -1,6 +1,8 @@
 """The browser asks the AI director for a story, waits for it, and saves the one in use."""
 
 import json
+import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -11,9 +13,13 @@ from video_edit_agent import web_api
 
 
 @pytest.fixture
-def project(tmp_path: Path, monkeypatch) -> tuple[TestClient, str, Path]:
+def project(tmp_path: Path, monkeypatch) -> Iterator[tuple[TestClient, str, Path]]:
     monkeypatch.setattr(web_api, "PROJECTS_DIR", tmp_path)
-    client = TestClient(web_api.app, base_url="http://localhost")
+    with TestClient(web_api.app, base_url="http://localhost") as client:
+        yield _make_project(client, tmp_path)
+
+
+def _make_project(client: TestClient, tmp_path: Path) -> tuple[TestClient, str, Path]:
     project_id = client.post("/api/projects", json={"name": "Penguins"}).json()["id"]
     root = tmp_path / project_id
     scenes = []
@@ -43,6 +49,16 @@ def project(tmp_path: Path, monkeypatch) -> tuple[TestClient, str, Path]:
     return client, f"/api/projects/{project_id}", root
 
 
+def _ask(client: TestClient, url: str) -> dict:
+    """Ask the director, and return the stories once it is done."""
+    assert client.post(f"{url}/stories").status_code == 202
+    deadline = time.monotonic() + 15
+    while (stories := client.get(f"{url}/stories").json())["status"] == "running":
+        assert time.monotonic() < deadline, "The director took too long"
+        time.sleep(0.01)
+    return stories
+
+
 def _story_answer(title: str = "Nap time") -> str:
     beats = [{"moments": [n], "line": f"Line {n}.", "name": f"Part {n}"} for n in (2, 1, 4)]
     why = {"moments": [4], "reason": "It yawns."}
@@ -63,9 +79,8 @@ def test_a_story_is_written_and_returned(project, monkeypatch) -> None:
             "accepted": None,
         }
 
-        assert client.post(f"{url}/stories").status_code == 202
+        stories = _ask(client, url)
 
-    stories = client.get(f"{url}/stories").json()
     assert stories["status"] == "ready"
     draft = stories["draft"]
     assert (draft["title"], draft["idea"]) == ("Nap time", "A nap.")
@@ -80,22 +95,19 @@ def test_asking_again_doesnt_repeat_a_story(project, monkeypatch) -> None:
     with FakeOllama() as ollama:
         monkeypatch.setenv("OLLAMA_BASE_URL", ollama.url)
         ollama.answer = _story_answer()
-        client.post(f"{url}/stories")
-        client.post(f"{url}/stories")
-        repeated = client.get(f"{url}/stories").json()
+        _ask(client, url)
+        repeated = _ask(client, url)
         assert repeated["status"] == "failed"
         assert "different story" in repeated["error"]
         assert repeated["draft"]["title"] == "Nap time"
 
         ollama.answer = _story_answer("Lunch time")
-        client.post(f"{url}/stories")
-        assert client.get(f"{url}/stories").json()["draft"]["title"] == "Lunch time"
+        assert _ask(client, url)["draft"]["title"] == "Lunch time"
 
         ollama.answer = json.dumps(
             {**json.loads(_story_answer("In use")), "idea": "An older idea."}
         )
-        client.post(f"{url}/stories")
-        assert client.get(f"{url}/stories").json()["status"] == "failed"
+        assert _ask(client, url)["status"] == "failed"
 
 
 def test_unused_stories_from_the_earlier_editor_are_not_shown(project) -> None:
@@ -115,9 +127,8 @@ def test_a_missing_model_is_explained(project, monkeypatch) -> None:
     with FakeOllama() as ollama:
         ollama.missing_models.add("granite4.2:3b")
         monkeypatch.setenv("OLLAMA_BASE_URL", ollama.url)
-        client.post(f"{url}/stories")
+        stories = _ask(client, url)
 
-    stories = client.get(f"{url}/stories").json()
     assert stories["status"] == "failed"
     assert "ollama pull granite4.2:3b" in stories["error"]
 
@@ -127,10 +138,9 @@ def test_a_failure_keeps_the_earlier_story(project, monkeypatch) -> None:
     with FakeOllama() as ollama:
         ollama.answer = _story_answer()
         monkeypatch.setenv("OLLAMA_BASE_URL", ollama.url)
-        client.post(f"{url}/stories")
-    client.post(f"{url}/stories")  # Ollama has stopped.
+        _ask(client, url)
+    stories = _ask(client, url)  # Ollama has stopped.
 
-    stories = client.get(f"{url}/stories").json()
     assert stories["status"] == "failed"
     assert "Check that it is running" in stories["error"]
     assert stories["draft"]["title"] == "Nap time"
@@ -145,18 +155,9 @@ def test_the_director_waits_for_the_analysis(project) -> None:
 def test_a_second_request_does_not_start_another_run(project, monkeypatch) -> None:
     client, url, root = project
     web_api._update_project(root, lambda saved: saved.update(story_status="running"))
-    monkeypatch.setattr(web_api, "_write_director_story", lambda _id: pytest.fail("started"))
+    monkeypatch.setattr(web_api, "_write_director_story", lambda *_args: pytest.fail("started"))
     assert client.post(f"{url}/stories").json()["status"] == "running"
     assert client.post(f"{url}/analyze").status_code == 409
-
-
-def test_a_run_cut_short_by_a_restart_can_be_tried_again(project) -> None:
-    client, url, root = project
-    web_api._update_project(root, lambda saved: saved.update(story_status="running"))
-    web_api._recover_interrupted_analyses()
-    stories = client.get(f"{url}/stories").json()
-    assert stories["status"] == "failed"
-    assert "interrupted" in stories["error"]
 
 
 def test_the_accepted_story_keeps_the_persons_words(project) -> None:
@@ -195,7 +196,7 @@ def test_new_analysis_drops_a_story_about_old_scenes(project, monkeypatch) -> No
     with FakeOllama() as ollama:
         ollama.answer = _story_answer()
         monkeypatch.setenv("OLLAMA_BASE_URL", ollama.url)
-        client.post(f"{url}/stories")
+        _ask(client, url)
     path = root / ".video-agent" / "understanding.json"
     path.write_text(path.read_text().replace("scene-1", "scene-new"))
 
