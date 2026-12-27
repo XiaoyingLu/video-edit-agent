@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -13,6 +15,8 @@ from video_edit_agent import web_api
 from video_edit_agent.storage_cleanup import cleanup_generated_storage
 from video_edit_agent.understanding import pipeline
 from video_edit_agent.understanding.visual_analyzer import VisionModelError
+
+_UNFINISHED = {"queued", "running"}
 
 
 class Footage:
@@ -46,7 +50,11 @@ class Footage:
     def analyze(self, *, works_for: int | None = None) -> str:
         self.described, self.works_for = [], works_for
         assert self.client.post(f"{self.url}/analyze").status_code == 202
-        return self.client.get(self.url).json()["analysis_status"]
+        deadline = time.monotonic() + 15
+        while (status := self.client.get(self.url).json()["analysis_status"]) in _UNFINISHED:
+            assert time.monotonic() < deadline, "The analysis took too long"
+            time.sleep(0.01)
+        return status
 
     def found(self) -> list[dict]:
         return self.client.get(f"{self.url}/analysis").json()["scenes"]
@@ -67,13 +75,17 @@ class Footage:
 
 
 @pytest.fixture
-def footage(tmp_path: Path, monkeypatch) -> Footage:
+def footage(tmp_path: Path, monkeypatch) -> Iterator[Footage]:
     if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
         pytest.skip("FFmpeg and ffprobe are required to take pictures from videos")
     projects = tmp_path / "projects"
     monkeypatch.setattr(web_api, "PROJECTS_DIR", projects)
     monkeypatch.setenv("VISION_PROVIDER", "ollama")
-    client = TestClient(web_api.app, base_url="http://localhost")
+    with TestClient(web_api.app, base_url="http://localhost") as client:
+        yield _make_footage(client, projects, tmp_path, monkeypatch)
+
+
+def _make_footage(client: TestClient, projects: Path, tmp_path: Path, monkeypatch) -> Footage:
     project_id = client.post("/api/projects", json={"name": "Trip"}).json()["id"]
     footage = Footage(projects / project_id, client, f"/api/projects/{project_id}", tmp_path)
 
@@ -207,6 +219,14 @@ def test_a_retry_that_moves_the_scenes_leaves_the_pictures_until_it_finishes(foo
     second = [seen["frame_path"] for seen in footage.found()[1]["observations"]]
     earlier = [seen["frame_path"] for seen in before[1]["observations"]]
     assert [after[path] for path in second] != [pictures[path] for path in earlier]
+
+
+def test_a_failed_analysis_can_be_tried_again_at_once(footage) -> None:
+    footage.scenes = {"a.mp4": [(0, 6)]}
+    footage.add("a.mp4")
+    for _ in range(10):
+        assert footage.analyze(works_for=0) == "failed"
+    assert footage.analyze() == "completed"
 
 
 def test_pictures_no_analysis_uses_are_removed(footage) -> None:

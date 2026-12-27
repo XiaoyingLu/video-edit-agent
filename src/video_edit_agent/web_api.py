@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal, get_args
 
-from fastapi import BackgroundTasks, FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse
@@ -39,6 +39,7 @@ from .editing.ollama_client import ModelClientError, OllamaClient
 from .editing.timeline_schemas import DraftTimelineClip, ProjectDraftTimeline
 from .editing.web_transitions import plan_transitions
 from .film_story import FilmStoryError, StoryIdea, choose_models, write_film_story
+from .jobs import JobKind, Jobs, made_progress
 from .media import discover_videos, probe_video
 from .media_runner import MediaError
 from .preview_copies import CopyMaker, copy_path
@@ -78,17 +79,21 @@ OLD_SAMPLE_BRIEF = (
     "Let the landscapes breathe, with a few energetic moments."
 )
 
-# Analysis runs in this process, so in-process state is enough to coordinate it.
-# Hold the lock only for short project.json updates, never during uploads or analysis.
+# Jobs run in this process, so in-process state is enough to coordinate them.
+# Hold the lock only for short project.json updates, never during uploads or jobs, and never
+# while adding a job.
 _project_lock = threading.RLock()
 _active_uploads: Counter[str] = Counter()
 _copies = CopyMaker()
+_jobs = Jobs(lambda project_id, change: _update_project(_project_path(project_id), change))
 
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
-    _recover_interrupted_analyses()
+    _jobs.start()
+    _continue_jobs()
     yield
+    _jobs.close()
     _copies.close()
 
 
@@ -235,34 +240,28 @@ def _update_project(path: Path, change: Callable[[dict], None]) -> dict:
         return project
 
 
-def _recover_interrupted_analyses() -> None:
-    """Make analyses that a previous server process left unfinished retryable."""
+def _continue_jobs() -> None:
+    """Continue what the server was doing when it stopped."""
     if not PROJECTS_DIR.is_dir():
         return
-
-    def mark_interrupted(project: dict) -> None:
-        project["analysis_status"] = "failed"
-        project["analysis_error"] = (
-            "Analysis was interrupted when the server stopped. Retry to resume it."
-        )
-        project["analysis_progress"] = {"event": "failed"}
-
-    def mark_story_interrupted(project: dict) -> None:
-        project["story_status"] = "failed"
-        project["story_error"] = (
-            "The AI director was interrupted when the server stopped. Try again."
-        )
-
+    projects = {}
     for directory in PROJECTS_DIR.iterdir():
-        if not (directory / "project.json").is_file():
-            continue
-        try:
-            if _read_project(directory).get("analysis_status") in ACTIVE_ANALYSIS_STATUSES:
-                _update_project(directory, mark_interrupted)
-            if _read_project(directory).get("story_status") == "running":
-                _update_project(directory, mark_story_interrupted)
-        except (OSError, ValueError) as exc:
-            _LOGGER.warning("Could not check project %s at startup: %s", directory.name, exc)
+        if (directory / "project.json").is_file():
+            try:
+                projects[directory.name] = _read_project(directory)
+            except (OSError, ValueError) as exc:
+                _LOGGER.warning("Could not check project %s at startup: %s", directory.name, exc)
+    # The one opened last goes first, then the others in the order they last changed.
+    opened = max(projects, key=lambda name: projects[name].get("opened_at", ""), default=None)
+    if opened:
+        _jobs.open_project(opened)
+    waiting = sorted(projects, key=lambda name: projects[name].get("updated_at", ""))
+    for project_id in sorted(waiting, key=lambda name: name != opened):
+        for kind in (STORY, ANALYSIS):
+            try:
+                _jobs.continue_after_restart(kind, project_id, projects[project_id])
+            except (OSError, ValueError, HTTPException) as exc:
+                _LOGGER.warning("Could not continue project %s: %s", project_id, exc)
 
 
 @app.get("/api/health")
@@ -307,10 +306,12 @@ def create_project(request: ProjectCreate) -> dict:
         "media": [],
         "analysis_status": "not_started",
         "analysis_progress": {},
+        "opened_at": now,
         "created_at": now,
         "updated_at": now,
     }
     _write_project(path, project)
+    _jobs.open_project(project_id)
     return project
 
 
@@ -445,6 +446,17 @@ def get_project(project_id: str) -> dict:
     return _read_project(_project_path(project_id))
 
 
+@app.post("/api/projects/{project_id}/open")
+def open_project(project_id: str) -> dict:
+    """Return a project that the person is opening, and put its work before other projects'."""
+    path = _project_path(project_id)
+    with _project_lock:
+        project = {**_read_project(path), "opened_at": datetime.now(UTC).isoformat()}
+        _write_project(path, project)  # Opening isn't a change, so updated_at stays.
+    _jobs.open_project(project_id)
+    return project
+
+
 @app.patch("/api/projects/{project_id}")
 def change_project(project_id: str, request: ProjectChange) -> dict:
     changes = request.model_dump(exclude_unset=True)
@@ -471,12 +483,14 @@ def _analysis_to_extend(path: Path) -> VideoUnderstanding | None:
 
 
 @_copies.paused()
-def _run_project_analysis(project_id: str) -> None:
-    """Run the existing resumable understanding pipeline as a background task."""
+def _run_project_analysis(project_id: str, pause_point: Callable[[], None]) -> None:
+    """Run the existing resumable understanding pipeline as a job."""
     path = _project_path(project_id)
 
     def set_analysis(status: str, progress: dict, error: str | None = None) -> None:
         def change(project: dict) -> None:
+            if progress["event"] == "frame_completed":
+                made_progress(project, ANALYSIS.name)
             project["analysis_status"] = status
             project["analysis_progress"] = progress
             project["analysis_error"] = error
@@ -484,6 +498,7 @@ def _run_project_analysis(project_id: str) -> None:
         _update_project(path, change)
 
     def report(event: str, details: dict) -> None:
+        pause_point()
         set_analysis("running", {"event": event, **details})
 
     set_analysis("running", {"event": "starting"})
@@ -515,7 +530,7 @@ def _run_project_analysis(project_id: str) -> None:
 
 
 @app.post("/api/projects/{project_id}/analyze", status_code=202)
-def start_project_analysis(project_id: str, background_tasks: BackgroundTasks) -> dict:
+def start_project_analysis(project_id: str) -> dict:
     path = _project_path(project_id)
 
     def queue(project: dict) -> None:
@@ -535,9 +550,33 @@ def start_project_analysis(project_id: str, background_tasks: BackgroundTasks) -
             raise HTTPException(status_code=409, detail="Wait for the AI director to finish first")
         if not project.get("media"):
             raise HTTPException(status_code=400, detail="Upload at least one video before analysis")
-        project = _update_project(path, queue)
-    background_tasks.add_task(_run_project_analysis, project_id)
-    return project
+        _update_project(path, queue)
+    _jobs.add(ANALYSIS, project_id)
+    return _read_project(path)
+
+
+def _show_analysis_waiting(project: dict) -> None:
+    project["analysis_status"] = "queued"
+    project["analysis_progress"] = {"event": "waiting"}
+
+
+def _give_up_analysis(project: dict) -> None:
+    project["analysis_status"] = "failed"
+    project["analysis_progress"] = {"event": "failed"}
+    project["analysis_error"] = (
+        "The editor stopped unexpectedly each time it analyzed this footage. "
+        "What was finished is kept. Retry to continue."
+    )
+
+
+ANALYSIS = JobKind(
+    name="analysis",
+    order=1,
+    run=lambda project_id, pause_point: _run_project_analysis(project_id, pause_point),
+    is_active=lambda project: project.get("analysis_status") in ACTIVE_ANALYSIS_STATUSES,
+    show_waiting=_show_analysis_waiting,
+    give_up=_give_up_analysis,
+)
 
 
 def _director_story(path: Path) -> dict:
@@ -580,7 +619,7 @@ def get_stories(project_id: str) -> dict:
 
 
 @app.post("/api/projects/{project_id}/stories", status_code=202)
-def ask_director(project_id: str, background_tasks: BackgroundTasks) -> dict:
+def ask_director(project_id: str) -> dict:
     path = _project_path(project_id)
 
     def start(project: dict) -> None:
@@ -588,20 +627,23 @@ def ask_director(project_id: str, background_tasks: BackgroundTasks) -> dict:
 
     with _project_lock:
         project = _read_project(path)
-        if project.get("story_status") != "running":
+        asked = project.get("story_status") != "running"
+        if asked:
             if project.get("analysis_status") != "completed":
                 raise HTTPException(
                     status_code=409, detail="Analyze the footage before asking the AI director"
                 )
             _update_project(path, start)
-            background_tasks.add_task(_write_director_story, project_id)
+    if asked:
+        _jobs.add(STORY, project_id)
     return get_stories(project_id)
 
 
-def _write_director_story(project_id: str) -> None:
+def _write_director_story(project_id: str, pause_point: Callable[[], None]) -> None:
     path = _project_path(project_id)
 
     def report(scene: int, total: int) -> None:
+        pause_point()
         progress = {"scene": scene, "total": total}
         _update_project(path, lambda project: project.update(story_progress=progress))
 
@@ -646,6 +688,35 @@ def _write_director_story(project_id: str) -> None:
     except Exception:
         _LOGGER.exception("Could not write a story for project %s", project_id)
         finish("failed", "Something went wrong while the AI director was working. Try again.")
+
+
+def _give_up_story(project: dict) -> None:
+    project["story_status"] = "failed"
+    project["story_error"] = (
+        "The editor stopped unexpectedly each time the AI director was working. Try again."
+    )
+
+
+# A person is waiting for their story, and it takes minutes where an analysis can take an hour.
+STORY = JobKind(
+    name="story",
+    order=0,
+    run=lambda project_id, pause_point: _write_director_story(project_id, pause_point),
+    is_active=lambda project: project.get("story_status") == "running",
+    show_waiting=lambda project: project.update(story_progress=None),
+    give_up=_give_up_story,
+)
+
+
+@app.put("/api/projects/{project_id}/stories/accepted")
+def save_accepted_story(project_id: str, story: AcceptedStory | None = None) -> dict:
+    path = _project_path(project_id)
+    _read_project(path)  # Check that the project exists.
+    if story is None:
+        (path / ACCEPTED_STORY).unlink(missing_ok=True)
+    else:
+        write_json_atomic(path / ACCEPTED_STORY, story.model_dump())
+    return get_stories(project_id)
 
 
 def _read_edit(path: Path) -> dict:

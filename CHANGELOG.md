@@ -8,6 +8,10 @@ semantic-versioning history.
 
 ## Unreleased
 
+- Analyzing footage and writing a story continue by themselves after the editor restarts,
+  without repeating finished work. One project is worked on at a time and the others wait:
+  a story goes first, then the project opened last. Work that stops the editor three times
+  without getting further is given up, and can be tried again.
 - The preview plays more smoothly in Safari. It starts with the original videos, and small
   copies replace them as they become ready, without losing the place in the film.
 - A video that a browser can't play gets a copy that it can, and the editor says so. iPhone
