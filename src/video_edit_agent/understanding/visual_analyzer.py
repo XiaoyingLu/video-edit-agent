@@ -15,6 +15,10 @@ class VisionModelError(RuntimeError):
     """Raised when the configured local vision model cannot analyze a frame."""
 
 
+class SceneNotDescribedError(VisionModelError):
+    """Raised when the model works but can't describe one Scene, so others are worth trying."""
+
+
 # The labels a Scene can have. The model must choose one of each.
 _LOOKS = {
     "shot_scale": (
@@ -337,7 +341,8 @@ class OllamaVisionAnalyzer:
         """Describe a Scene's pictures and movement in one request.
 
         Returns "observations", one for each picture, and "dynamics", which is None for a single
-        picture. An answer that can't be used is asked for once more, in fewer words.
+        picture. An answer that can't be used is asked for once more, in fewer words. Raises
+        SceneNotDescribedError if that fails too, and VisionModelError if no Scene would work.
         """
         self._check_memory()
         images = [base64.b64encode(path.read_bytes()).decode("ascii") for _, path in frames]
@@ -367,11 +372,14 @@ class OllamaVisionAnalyzer:
                         f"Analysis needs the model {self.model}. "
                         f"Install it with: ollama pull {self.model}"
                     ) from exc
+                if exc.status_code is not None and exc.status_code >= 500:
+                    # Ollama runs, but the model failed on this Scene. The client tried twice.
+                    raise SceneNotDescribedError(f"The vision model failed: {exc}") from exc
                 if not exc.is_bad_answer:
                     raise VisionModelError(f"The Ollama vision request failed: {exc}") from exc
                 self._model_used = True
                 problem = exc
-        raise VisionModelError(
+        raise SceneNotDescribedError(
             f"The vision model gave two answers that can't be used. {problem}"
         ) from problem
 

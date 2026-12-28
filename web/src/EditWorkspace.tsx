@@ -28,12 +28,14 @@ type Props = {
   active: number;
   onActive: (id: number) => void;
   onChange: (change: (shots: Shot[]) => Shot[]) => void;
+  /** Try again to describe the Scenes without a description. Missing while that can't start. */
+  onDescribeAgain?: () => void;
   onAnnounce: (message: string) => void;
   onExport: () => void;
 };
 
 /** One tool at a time beside a large preview, with the film's Clips in a strip below. */
-export function EditWorkspace({ tool, onTool, story, shots, scenes, film, shape, urlOf, copies, volume, onVolume, active, onActive, onChange, onAnnounce, onExport }: Props) {
+export function EditWorkspace({ tool, onTool, story, shots, scenes, film, shape, urlOf, copies, volume, onVolume, active, onActive, onChange, onDescribeAgain, onAnnounce, onExport }: Props) {
   const preview = useRef<FilmPreviewHandle>(null);
   const panel = useRef<HTMLElement>(null);
   const inFilm = filmShots(shots);
@@ -100,7 +102,7 @@ export function EditWorkspace({ tool, onTool, story, shots, scenes, film, shape,
     <div className="workspace">
       <nav className="tool-rail" aria-label="Tools">{tools.map(({ name, icon: Icon }) => <button key={name} aria-current={tool === name} onClick={() => onTool(name)}><Icon size={19}/>{name}</button>)}</nav>
       {tool === "Story" && <StoryTool {...story} panel={panel} shots={shots} open={open} onSelect={select} onPutBack={id => include(id, true, id)}/>}
-      {tool === "Clips" && <ClipsTool panel={panel} shots={shots} scenes={scenes} open={open} onSelect={select} canMove={canMove} onMove={move} onSplit={split} onLeaveOut={leaveOut}
+      {tool === "Clips" && <ClipsTool panel={panel} shots={shots} scenes={scenes} open={open} onSelect={select} canMove={canMove} onMove={move} onSplit={split} onLeaveOut={leaveOut} onDescribeAgain={onDescribeAgain}
         onTrim={(start, end) => changeOpen(shot => trimShot(shot, start, end))}
         onTransition={changeTransition}
         onPutBack={id => include(id, true, id)}/>}

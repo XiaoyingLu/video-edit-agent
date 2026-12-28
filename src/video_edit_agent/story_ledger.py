@@ -171,6 +171,8 @@ def _build_entries(
 
     timed_scenes: list[tuple[datetime, str, VideoScene, str]] = []
     for scene in understanding.scenes:
+        if scene.problem is not None:
+            continue  # Nobody knows what is in it.
         video_key = scene.scene_id.split("-scene-", maxsplit=1)[0]
         media = media_by_key.get(video_key)
         if media is None:

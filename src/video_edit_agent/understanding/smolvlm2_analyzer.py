@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .schemas import SceneDynamics
-from .visual_analyzer import VisionModelError, _parse_observation
+from .visual_analyzer import SceneNotDescribedError, VisionModelError, _parse_observation
 
 _FRAME_PROMPT = (
     "Analyze this image as a travel-film editor. Return exactly one compact JSON object.\n"
@@ -212,7 +212,11 @@ class SmolVLM2MLXAnalyzer:
 
     def describe_scene(self, frames: list[tuple[float, Path]]) -> dict[str, Any]:
         """Describe each picture, then the movement, which is left out if that fails."""
-        observations = [self.analyze_frame(path) for _, path in frames]
+        self._load()  # Without a model no Scene would work, so that error isn't about this one.
+        try:
+            observations = [self.analyze_frame(path) for _, path in frames]
+        except VisionModelError as exc:
+            raise SceneNotDescribedError(str(exc)) from exc
         dynamics = None
         if len(frames) > 1:
             try:

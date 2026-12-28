@@ -214,9 +214,8 @@ def test_understanding_pipeline_builds_timestamped_scenes(monkeypatch, tmp_path:
 
     video = tmp_path / "clip.mp4"
     video.touch()
-    info = type("Info", (), {"path": "clip.mp4", "duration_seconds": 5.0})()
-    analysis = type("Analysis", (), {"video_count": 1, "videos": [info]})()
-    monkeypatch.setattr(pipeline, "analyze_folder", lambda root: analysis)
+    info = type("Info", (), {"has_video": True, "duration_seconds": 5.0})()
+    monkeypatch.setattr(pipeline, "probe_video", lambda path, root: info)
     monkeypatch.setattr(pipeline, "detect_scenes", lambda *args, **kwargs: [(0.0, 5.0)])
     frame = tmp_path / "frame.jpg"
     frame.write_bytes(b"fake")
@@ -415,9 +414,8 @@ def test_understanding_keeps_finished_scenes_after_interruption(
 
     video = tmp_path / "clip.mp4"
     video.write_bytes(b"source-video")
-    info = type("Info", (), {"path": "clip.mp4", "duration_seconds": 5.0})()
-    analysis = type("Analysis", (), {"video_count": 1, "videos": [info]})()
-    monkeypatch.setattr(pipeline, "analyze_folder", lambda root: analysis)
+    info = type("Info", (), {"has_video": True, "duration_seconds": 5.0})()
+    monkeypatch.setattr(pipeline, "probe_video", lambda path, root: info)
     monkeypatch.setattr(pipeline, "detect_scenes", lambda *args, **kwargs: [(0.0, 2.5), (2.5, 5.0)])
 
     frames = []

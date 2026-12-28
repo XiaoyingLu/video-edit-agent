@@ -40,6 +40,8 @@
 .analysis-card-heading h2 { margin: 4px 0 5px; font: 700 16px Manrope, sans-serif; }
 .analysis-card-heading .secondary-button { flex: none; margin-left: auto; }
 .analysis-card-heading p { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
+.analysis-card-heading details { margin-top: 6px; color: var(--muted); font-size: 10px; overflow-wrap: anywhere; }
+.analysis-card-heading summary { cursor: pointer; }
 .analysis-meter { margin: 18px 0 17px; }
 .analysis-meter-track, .analysis-meter-indeterminate { height: 6px; border-radius: 8px; overflow: hidden; background: #30333a; }
 .analysis-meter-track i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width .35s ease; }
