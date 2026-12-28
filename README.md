@@ -76,6 +76,16 @@ That is approximately **3.49× faster** with PyAV on this particular clip. Both 
 
 Run `video-agent --help` for per-command options.
 
+### High-assurance artifact audit
+
+Routine validation uses sampled source fingerprints to avoid rereading every byte of large videos. For a full-content audit, force SHA-256 verification of every source video:
+
+```bash
+docker compose run --rm video-agent validate-artifacts ./my-video --verify-source-content
+```
+
+The command is read-only: it checks tracked artifacts and their dependencies but does not rewrite the manifest, alter source media, or render video. Full verification reads every source video and can take substantially longer than the default sampled check. Artifacts without manifest entries are not covered; regenerate them with the current CLI to enable tracking.
+
 ## Pipeline
 
 ```mermaid
