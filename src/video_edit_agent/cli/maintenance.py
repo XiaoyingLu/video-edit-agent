@@ -17,10 +17,20 @@ def validate_artifacts(
             help="Project folder containing generated artifacts.",
         ),
     ],
+    verify_source_content: Annotated[
+        bool,
+        typer.Option(
+            "--verify-source-content",
+            help=(
+                "Hash every source video completely instead of using sampled fingerprints. "
+                "This reads all source media and can take substantially longer."
+            ),
+        ),
+    ] = False,
 ) -> None:
     """Check tracked artifacts against source videos and upstream dependencies."""
     try:
-        stale = validate_all_artifacts(folder)
+        stale = validate_all_artifacts(folder, verify_source_content=verify_source_content)
     except (FileNotFoundError, ValueError) as exc:
         console.print(f"[red]Artifact validation failed:[/red] {exc}")
         raise typer.Exit(code=1) from exc
@@ -30,6 +40,11 @@ def validate_artifacts(
             console.print(f"  • {item}")
         raise typer.Exit(code=1)
     console.print("[bold green]No stale tracked artifacts detected.[/bold green]")
+    if verify_source_content:
+        console.print("[dim]Full SHA-256 source-content verification was enabled.[/dim]")
+    else:
+        console.print("[dim]Fast sampled source fingerprints were used. Add "
+                      "--verify-source-content for a full SHA-256 audit.[/dim]")
     console.print(
         "[dim]Legacy artifacts without manifest entries are not checked; regenerate them "
         "with the current CLI to enable dependency tracking.[/dim]"
