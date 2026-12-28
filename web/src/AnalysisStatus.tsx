@@ -7,6 +7,7 @@ const phaseOf = (event: string) => {
   if (event === "scene_workload_ready" || event === "scene_started") return { title: "Extracting key frames", detail: "Selecting representative moments from each detected scene.", stage: 1 };
   if (event === "frame_extraction_completed" || event === "scene_description_started") return { title: "Understanding what happens", detail: "The vision model is describing this scene's key frames and movement.", stage: 2 };
   if (event === "scene_completed") return { title: "Scene analysis completed", detail: "This scene is finished. Moving on to the next one.", stage: 2 };
+  if (event === "rating_moments") return { title: "Finding the best moments", detail: "Looking for the sharpest, steadiest and best-lit parts of each scene.", stage: 3 };
   if (event === "completed") return { title: "Analysis completed", detail: "Your footage has been analyzed.", stage: 3 };
   if (event === "failed") return { title: "Analysis needs attention", detail: "The analysis stopped before it could finish.", stage: 0 };
   return { title: "Analyzing footage", detail: "Working through your video.", stage: 0 };
@@ -74,10 +75,12 @@ function AnalysisProgress({ queued, progress }: { queued: boolean; progress: Rec
   const phase = phaseOf(event);
   const numberOf = (name: string) => typeof progress[name] === "number" ? progress[name] as number : 0;
   const scanning = event === "scene_detection_progress" && numberOf("total_frames") > 0;
-  const total = numberOf(scanning ? "total_frames" : "total_scenes");
-  const done = numberOf(scanning ? "frames_processed" : "completed_scenes");
+  const rating = event === "rating_moments";
+  const total = numberOf(scanning ? "total_frames" : rating ? "total_videos" : "total_scenes");
+  const done = numberOf(scanning ? "frames_processed" : rating ? "completed_videos" : "completed_scenes");
   const percent = total > 0 ? Math.min(100, Math.round(done / total * 100)) : null;
   const label = scanning ? done.toLocaleString() + " of " + total.toLocaleString() + " frames scanned"
+    : rating ? done + " of " + total + (total === 1 ? " video" : " videos") + " checked"
     : event === "waiting" ? "Nothing is lost while it waits" : percent === null ? "Preparing workload…" : done + " of " + total + (total === 1 ? " scene" : " scenes") + " described";
   const remaining = numberOf("estimated_remaining_seconds");
 

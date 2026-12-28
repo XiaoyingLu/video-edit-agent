@@ -8,6 +8,11 @@ semantic-versioning history.
 
 ## Unreleased
 
+- Drafts use the sharpest, steadiest and best-lit moments of each Scene instead of its start or
+  middle, and leave out blurred, shaking and dark parts. A long Scene can supply several Clips.
+  Using a story does the same for new and shortened Clips, and keeps the Clips of a Story beat in
+  filming order. Each video is looked at once, at the end of the analysis. Projects analyzed
+  earlier get this in the background when they are opened, without describing Scenes again.
 - The server makes the first draft and cuts the film from a story, so neither needs an open
   page. The first draft is saved as soon as the footage is analyzed. Changing the description or
   length later never changes it. Changes made while a story is being applied are kept for

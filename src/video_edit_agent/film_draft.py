@@ -11,6 +11,8 @@ import re
 from collections.abc import Callable, Iterable
 from typing import Any
 
+from .moments import Ratings, Stretch, best_moments, best_window
+
 NEW_CLIP_SECONDS = 8.0
 SHORTEST_CLIP_SECONDS = 1.5
 # When a project doesn't say how long its film should be.
@@ -41,25 +43,28 @@ def longest_film(length: str) -> float:
     return seconds[:2][-1]
 
 
-def first_draft(scenes: list[Scene], description: str, length: str) -> list[Clip]:
-    """Choose the Scenes whose words match the description best, in filming order.
+def first_draft(scenes: list[Scene], description: str, length: str, ratings: Ratings) -> list[Clip]:
+    """Cut the best moments of the Scenes that match the description best, in filming order.
 
     Scenes that couldn't be described are there too, but left out of the film.
     """
     chosen = _choose_scenes(
-        [scene for scene in scenes if not scene.get("problem")], description, length
+        [scene for scene in scenes if not scene.get("problem")], description, length, ratings
     )
     clips = []
     for scene in scenes:
         described = not scene.get("problem")
-        end = chosen.get(scene["scene_id"]) if described else scene["end_seconds"]
-        if end is not None and end > scene["start_seconds"]:
-            clips.append(_new_clip(len(clips) + 1, scene, end, included=described))
+        whole = (scene["start_seconds"], scene["end_seconds"])
+        for moment in chosen.get(scene["scene_id"], []) if described else [whole]:
+            if moment[1] > moment[0]:
+                clips.append(_new_clip(len(clips) + 1, scene, moment, included=described))
     return clips
 
 
-def _choose_scenes(scenes: list[Scene], description: str, length: str) -> dict[str, float]:
-    """Return where each chosen Scene's Clip ends, by the Scene's id."""
+def _choose_scenes(
+    scenes: list[Scene], description: str, length: str, ratings: Ratings
+) -> dict[str, list[Stretch]]:
+    """Return the moments to use from each chosen Scene, by the Scene's id."""
     words = re.findall(r"[a-z0-9]+", description.lower())
     terms = {word for word in words if len(word) > 2 and word not in _STOP_WORDS}
 
@@ -74,26 +79,27 @@ def _choose_scenes(scenes: list[Scene], description: str, length: str) -> dict[s
 
     asked = _seconds_in(length)[:2]
     left = max(1.0, sum(asked) / len(asked) if asked else USUAL_FILM_SECONDS)
-    ends: dict[str, float] = {}
+    chosen: dict[str, list[Stretch]] = {}
     for scene in sorted(scenes, key=score, reverse=True):  # Equal ones stay in filming order.
         if left <= 0.5:
             break
         start, end = scene["start_seconds"], scene["end_seconds"]
-        used = min(end - start, left)
-        if used <= 0:
+        if end <= start:
             continue
-        ends[scene["scene_id"]] = min(end, start + max(0.1, used))
-        left -= used
-    return ends
+        measured = ratings.get(scene["source_video_path"])
+        moments = best_moments(measured, start, end, min(end - start, left))
+        chosen[scene["scene_id"]] = moments
+        left -= sum(last - first for first, last in moments)
+    return chosen
 
 
-def _new_clip(number: int, scene: Scene, end: float, **choices: Any) -> Clip:
+def _new_clip(number: int, scene: Scene, moment: Stretch, **choices: Any) -> Clip:
     return {
         "clip_id": str(number),
         "scene_id": scene["scene_id"],
         "source_video_path": scene["source_video_path"],
-        "start_seconds": scene["start_seconds"],
-        "end_seconds": end,
+        "start_seconds": moment[0],
+        "end_seconds": moment[1],
         "included": True,
         "transition": "Cut",
         **choices,
@@ -122,11 +128,13 @@ def cut_story(
     *,
     length: str,
     trims: Trims,
+    ratings: Ratings,
     scene_of: Callable[[Clip], Scene | None],
 ) -> tuple[list[Clip], Trims]:
     """Put a film's Clips in the order of a story's usable beats.
 
-    A Scene that the film doesn't use yet gets a new Clip. Clips that the story leaves out go to
+    A Scene that the film doesn't use yet gives its best moments. Within a beat, Clips are in
+    filming order. Clips that the story leaves out go to
     the end, switched off, so that nothing is lost. Long Clips are shortened if the film would run
     over its length. Returns those trims too: give them back with the next story, so that it
     starts from the Clips as they were.
@@ -136,11 +144,16 @@ def cut_story(
         # Analyzing the footage again can move the Scenes under a saved Clip.
         clip["scene_id"] = (scene_of(clip) or clip)["scene_id"]
     by_id = {scene["scene_id"]: scene for scene in scenes}
+    filmed = {scene["scene_id"]: index for index, scene in enumerate(scenes)}
+    in_beats = {scene_id for beat in beats for scene_id in beat["scene_ids"]}
+    # A Clip can reach into another Scene. No moment is shown twice.
+    shown = [clip for clip in clips if clip["scene_id"] in in_beats]
     number = max((_number(clip) for clip in clips), default=0)
     in_story: list[Clip] = []
     for index, beat in enumerate(beats):
-        for scene_id in beat["scene_ids"]:
+        for scene_id in sorted(beat["scene_ids"], key=lambda scene_id: filmed[scene_id]):
             existing = [clip for clip in clips if clip["scene_id"] == scene_id]
+            existing.sort(key=lambda clip: clip["start_seconds"])
             if existing:
                 all_off = not any(clip["included"] for clip in existing)
                 in_story += [
@@ -148,19 +161,24 @@ def cut_story(
                     for clip in existing
                 ]
             else:
-                number += 1
                 scene = by_id[scene_id]
-                end = min(scene["end_seconds"], scene["start_seconds"] + NEW_CLIP_SECONDS)
-                in_story.append(_new_clip(number, scene, end, beat=index))
+                video = scene["source_video_path"]
+                taken = [_times(clip) for clip in shown if clip["source_video_path"] == video]
+                start, end = scene["start_seconds"], scene["end_seconds"]
+                for moment in best_moments(
+                    ratings.get(video), start, end, NEW_CLIP_SECONDS, taken=taken
+                ):
+                    number += 1
+                    in_story.append(_new_clip(number, scene, moment, beat=index))
     used = {clip["clip_id"] for clip in in_story}
     left_out = [
         {**{name: value for name, value in clip.items() if name != "beat"}, "included": False}
         for clip in clips
         if clip["clip_id"] not in used
     ]
-    fitted = _fit(in_story, longest_film(length))
+    fitted = _fit(in_story, longest_film(length), ratings)
     new_trims = {
-        after["clip_id"]: {"from": _times(before), "to": _times(after)}
+        after["clip_id"]: {"from": list(_times(before)), "to": list(_times(after))}
         for before, after in zip(in_story, fitted, strict=True)
         if _times(before) != _times(after)
     }
@@ -172,20 +190,20 @@ def _number(clip: Clip) -> int:
     return int(digits[0]) if digits else 0
 
 
-def _times(clip: Clip) -> list[float]:
-    return [clip["start_seconds"], clip["end_seconds"]]
+def _times(clip: Clip) -> Stretch:
+    return clip["start_seconds"], clip["end_seconds"]
 
 
 def _undo_trim(clip: Clip, trim: dict[str, list[float]] | None) -> Clip:
     """Return a Clip with the length it had, unless the person has trimmed it since."""
-    if trim is None or _times(clip) != trim["to"]:
+    if trim is None or list(_times(clip)) != trim["to"]:
         return dict(clip)
     start, end = trim["from"]
     return {**clip, "start_seconds": start, "end_seconds": end}
 
 
-def _fit(clips: list[Clip], longest_seconds: float) -> list[Clip]:
-    """Shorten the longest Clips until the film fits, keeping the middle of each."""
+def _fit(clips: list[Clip], longest_seconds: float, ratings: Ratings) -> list[Clip]:
+    """Shorten the longest Clips until the film fits, keeping the best part of each."""
 
     def length_of(clip: Clip) -> float:
         return clip["end_seconds"] - clip["start_seconds"]
@@ -202,9 +220,9 @@ def _fit(clips: list[Clip], longest_seconds: float) -> list[Clip]:
     longest = max(SHORTEST_CLIP_SECONDS, left / len(lengths))
     fitted = []
     for clip in clips:
-        spare = length_of(clip) - longest
-        if clip["included"] and spare > 0:
-            start = clip["start_seconds"] + spare / 2
-            clip = {**clip, "start_seconds": start, "end_seconds": start + longest}
+        if clip["included"] and length_of(clip) > longest:
+            measured = ratings.get(clip["source_video_path"])
+            start, end = best_window(measured, *_times(clip), longest)
+            clip = {**clip, "start_seconds": start, "end_seconds": end}
         fitted.append(clip)
     return fitted
