@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 
-DEFAULT_OLLAMA_MODEL = "qwen2.5vl:3b"
+DEFAULT_OLLAMA_MODEL = "qwen3-vl:2b-instruct"
 DEFAULT_TITLE_FONT = "Lato"
 DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434"
 DEFAULT_OLLAMA_KEEP_ALIVE = "5m"

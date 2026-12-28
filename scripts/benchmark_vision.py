@@ -1,4 +1,4 @@
-"""Compare Ollama and SmolVLM2 MLX on the same representative image files.
+"""Compare Ollama and SmolVLM2 MLX on the representative image files of one Scene.
 
 Run this script natively on Apple Silicon for MLX acceleration:
     python scripts/benchmark_vision.py frame-1.jpg frame-2.jpg --output benchmark.json
@@ -6,7 +6,6 @@ Run this script natively on Apple Silicon for MLX acceleration:
 
 import argparse
 import platform
-import statistics
 import time
 from pathlib import Path
 from typing import Any
@@ -17,31 +16,24 @@ from video_edit_agent.understanding.provider import create_vision_analyzer
 
 def run_provider(provider: str, model: str | None, frames: list[Path]) -> dict[str, Any]:
     analyzer = create_vision_analyzer(provider, model)
-    observations = []
-    durations = []
     try:
-        for frame in frames:
-            started = time.perf_counter()
-            observation = analyzer.analyze_frame(frame)
-            durations.append(time.perf_counter() - started)
-            observations.append({"frame": str(frame), "observation": observation})
-        temporal_started = time.perf_counter()
-        temporal = analyzer.analyze_scene(
+        started = time.perf_counter()
+        described = analyzer.describe_scene(
             [(float(index), frame) for index, frame in enumerate(frames)]
         )
-        temporal_seconds = time.perf_counter() - temporal_started
+        seconds = time.perf_counter() - started
     finally:
         analyzer.unload_model()
     return {
         "provider": provider,
         "model": model,
         "frame_count": len(frames),
-        "total_seconds": round(sum(durations), 3),
-        "mean_seconds_per_frame": round(statistics.mean(durations), 3),
-        "durations_seconds": [round(value, 3) for value in durations],
-        "observations": observations,
-        "temporal_analysis_seconds": round(temporal_seconds, 3),
-        "temporal_analysis": temporal,
+        "total_seconds": round(seconds, 3),
+        "observations": [
+            {"frame": str(frame), "observation": observation}
+            for frame, observation in zip(frames, described["observations"], strict=True)
+        ],
+        "temporal_analysis": described["dynamics"],
     }
 
 
@@ -50,7 +42,7 @@ def main() -> None:
     parser.add_argument(
         "frames", nargs="+", type=Path, help="Same representative frames for each provider"
     )
-    parser.add_argument("--ollama-model", default="qwen2.5vl:3b")
+    parser.add_argument("--ollama-model", default="qwen3-vl:2b-instruct")
     parser.add_argument("--mlx-model", default="mlx-community/SmolVLM2-2.2B-Instruct-mlx")
     parser.add_argument("--skip-ollama", action="store_true")
     parser.add_argument("--skip-mlx", action="store_true")
@@ -77,8 +69,7 @@ def main() -> None:
     for run in results["runs"]:
         print(
             f"{run['provider']} ({run['model']}): "
-            f"{run['mean_seconds_per_frame']:.2f}s/frame "
-            f"({run['total_seconds']:.2f}s total)"
+            f"{run['total_seconds']:.2f}s for {run['frame_count']} frame(s)"
         )
     print(f"Benchmark written to {args.output}")
 

@@ -121,29 +121,14 @@ def understand(
     if checkpoint.is_file() and not no_resume:
         console.print(f"[cyan]Resuming video understanding from {checkpoint}[/cyan]")
     console.print(f"[dim]Vision provider: {provider} · model: {selected_model}[/dim]")
-    console.print(
-        "[dim]Progress is saved after each analyzed frame; rerun this command to resume.[/dim]"
-    )
+    console.print("[dim]Progress is saved after each Scene; rerun this command to resume.[/dim]")
     try:
 
         def report_progress(event: str, details: dict) -> None:
-            if event == "frame_workload_ready":
+            if event == "scene_workload_ready":
                 console.print(
-                    f"[dim]Detected workload: {details['total_frames']} representative frame(s). "
-                    "ETA will appear after the first model response.[/dim]"
-                )
-            elif event == "frame_completed":
-                eta = details["estimated_remaining_seconds"]
-                console.print(
-                    f"  [green]Frame analyzed[/green] in {details['elapsed_seconds']:.1f}s · "
-                    f"{details['completed_frames']}/{details['total_frames']} frames · "
-                    f"frame-analysis ETA: {eta / 60:.1f} min"
-                )
-            elif event == "frame_cached":
-                console.print(
-                    f"  [dim]Reused cached frame {details['frame_index']}/"
-                    f"{details['frame_count']} · {details['completed_frames']}/"
-                    f"{details['total_frames']} total[/dim]"
+                    f"[dim]{details['total_scenes']} Scene(s) to describe. "
+                    "The time left appears after the first one.[/dim]"
                 )
             elif event == "scene_detection_started":
                 console.print(f"[cyan]Detecting scene boundaries:[/cyan] {details['video_path']}")
@@ -163,24 +148,18 @@ def understand(
                     f"  Prepared {details['frame_count']} representative frame(s) "
                     f"in {details['elapsed_seconds']:.1f}s"
                 )
-            elif event == "frame_started":
-                console.print(
-                    f"  Analyzing frame {details['frame_index']}/{details['frame_count']}..."
-                )
-            elif event == "temporal_analysis_started":
-                console.print("  Analyzing temporal action and camera movement...")
-            elif event == "temporal_analysis_completed":
-                console.print(
-                    f"  [green]Temporal analysis complete[/green] "
-                    f"in {details['elapsed_seconds']:.1f}s"
-                )
-            elif event == "temporal_analysis_cached":
-                console.print("  [dim]Reused cached temporal analysis[/dim]")
+            elif event == "scene_description_started":
+                console.print("  Describing the pictures and the movement...")
             elif event == "scene_completed":
-                console.print(
-                    "[green]Completed scene "
-                    f"{details['scene_index']}/{details['scene_count']}[/green]"
-                )
+                done = f"{details['completed_scenes']}/{details['total_scenes']} Scenes"
+                if details["reused"]:
+                    console.print(f"  [dim]Already described · {done}[/dim]")
+                else:
+                    console.print(
+                        f"  [green]Scene described[/green] in {details['elapsed_seconds']:.1f}s · "
+                        f"{done} · about "
+                        f"{details['estimated_remaining_seconds'] / 60:.1f} min left"
+                    )
 
         understanding = understand_folder(
             folder,

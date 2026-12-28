@@ -441,7 +441,9 @@ def plan_edit(
     ] = None,
     model: Annotated[
         str | None,
-        typer.Option("--model", help="Ollama model (default: OLLAMA_MODEL or qwen2.5vl:3b)."),
+        typer.Option(
+            "--model", help="Ollama model (default: OLLAMA_MODEL or qwen3-vl:2b-instruct)."
+        ),
     ] = None,
 ) -> None:
     """Convert a natural-language request into a validated, reviewable editing plan."""

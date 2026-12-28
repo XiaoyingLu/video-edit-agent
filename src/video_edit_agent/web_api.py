@@ -489,7 +489,7 @@ def _run_project_analysis(project_id: str, pause_point: Callable[[], None]) -> N
 
     def set_analysis(status: str, progress: dict, error: str | None = None) -> None:
         def change(project: dict) -> None:
-            if progress["event"] == "frame_completed":
+            if progress["event"] == "scene_completed" and not progress["reused"]:
                 made_progress(project, ANALYSIS.name)
             project["analysis_status"] = status
             project["analysis_progress"] = progress

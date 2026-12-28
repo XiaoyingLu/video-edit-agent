@@ -17,16 +17,16 @@ Projects and uploaded source files are stored under `./projects/<project-id>/` o
 On a Mac, the API uses the Ollama app running on the Mac. Before the first analysis, start Ollama and pull the configured vision model:
 
 ```bash
-ollama pull qwen2.5vl:3b
+ollama pull qwen3-vl:2b-instruct
 ```
 
 On Windows and Linux, Ollama runs in Docker. Copy `.env.example` to `.env` and uncomment `COMPOSE_PROFILES` and `COMPOSE_OLLAMA_URL`. Compose then starts Ollama with the API, and you pull the model with:
 
 ```bash
-docker compose exec ollama ollama pull qwen2.5vl:3b
+docker compose exec ollama ollama pull qwen3-vl:2b-instruct
 ```
 
-Create a project and upload your footage. Use **All projects** in the top bar to reopen or rename an existing project, and **New project** to start another. The finished analysis and your saved film are restored from that project folder. Go back to Create to change the open project's details. Analysis starts automatically as soon as the upload completes; Edit shows its progress, and the first draft when it finishes. If analysis fails, you can retry it there. A saved film stays open meanwhile, using the last analysis that finished, so you can keep editing and exporting it. The first run can take several minutes depending on video length and hardware. Compatible frame observations are checkpointed so interrupted runs can resume. Changes to the film, including its aspect ratio, save by themselves in `edit.json` in the project folder, and the top bar says when they are saved. If the same project was changed in another tab, the editor asks you to reload it instead of overwriting the newer version. In Export, choose a resolution, aspect ratio and frame rate, then render the included clips, with their transitions, into a new MP4 under the project's `exports/` directory. The API returns that file as a download; original source videos remain unchanged.
+Create a project and upload your footage. Use **All projects** in the top bar to reopen or rename an existing project, and **New project** to start another. The finished analysis and your saved film are restored from that project folder. Go back to Create to change the open project's details. Analysis starts automatically as soon as the upload completes; Edit shows its progress, and the first draft when it finishes. If analysis fails, you can retry it there. A saved film stays open meanwhile, using the last analysis that finished, so you can keep editing and exporting it. The first run can take several minutes depending on video length and hardware. Finished Scenes are saved as it goes, so interrupted runs can resume. Changes to the film, including its aspect ratio, save by themselves in `edit.json` in the project folder, and the top bar says when they are saved. If the same project was changed in another tab, the editor asks you to reload it instead of overwriting the newer version. In Export, choose a resolution, aspect ratio and frame rate, then render the included clips, with their transitions, into a new MP4 under the project's `exports/` directory. The API returns that file as a download; original source videos remain unchanged.
 
 To stop the services, press Ctrl+C or run `docker compose down`.
 

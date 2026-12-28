@@ -18,7 +18,7 @@ from .frame_sampler import extract_frame, extract_representative_frames
 from .provider import create_vision_analyzer
 from .scene_detection import detect_scenes
 from .schemas import FrameObservation, SceneDynamics, VideoScene, VideoUnderstanding
-from .visual_analyzer import OllamaVisionAnalyzer, VisionModelError
+from .visual_analyzer import OllamaVisionAnalyzer
 
 _CHECKPOINT_VERSION = 1
 _CHECKPOINT_NAME = "understanding-checkpoint.json"
@@ -127,6 +127,27 @@ def _save_checkpoint(path: Path, checkpoint: dict[str, Any]) -> None:
     write_json_atomic(path, checkpoint)
 
 
+def _saved_scene(
+    saved: object, key: dict[str, Any], frames: dict[str, dict[str, Any]]
+) -> tuple[list[FrameObservation], SceneDynamics | None] | None:
+    """Return what was saved about a finished Scene, unless the Scene or its pictures changed."""
+    if not isinstance(saved, dict) or not saved.get("complete"):
+        return None
+    if any(saved.get(name) != value for name, value in key.items()):
+        return None
+    seen = saved.get("frames")
+    if not isinstance(seen, dict) or set(seen) != set(frames):
+        return None
+    try:
+        if any(seen[name][part] != frames[name][part] for name in frames for part in frames[name]):
+            return None
+        observations = [FrameObservation.model_validate(seen[n]["observation"]) for n in frames]
+        dynamics = saved.get("dynamics")
+        return observations, SceneDynamics.model_validate(dynamics) if dynamics else None
+    except (KeyError, TypeError, ValidationError):
+        return None
+
+
 def _understand_detected_scenes(
     root: Path,
     videos: list[Path],
@@ -137,16 +158,24 @@ def _understand_detected_scenes(
     samples_per_scene: int,
     report: Callable[..., None],
 ) -> list[VideoScene]:
-    """Analyze detected scenes, reusing cached frames and checkpointing each request."""
+    """Describe detected Scenes, reusing finished ones and saving after each."""
     scenes: list[VideoScene] = []
-    total_frames = sum(len(intervals) * samples_per_scene for intervals in detected.values())
-    completed_frames = 0
-    frame_durations: list[float] = []
-    report(
-        "frame_workload_ready",
-        total_frames=total_frames,
-        cached_frames=0,
-    )
+    total = sum(len(intervals) for intervals in detected.values())
+    durations: list[float] = []
+
+    def report_scene(event: str, **details: Any) -> None:
+        """Report with how far the whole analysis is."""
+        left = total - len(scenes)
+        average = sum(durations) / len(durations) if durations else 0
+        report(
+            event,
+            completed_scenes=len(scenes),
+            total_scenes=total,
+            estimated_remaining_seconds=average * left,
+            **details,
+        )
+
+    report_scene("scene_workload_ready")
     for video_path in videos:
         relative_path = video_path.relative_to(root).as_posix()
         intervals = detected[video_path]
@@ -154,167 +183,70 @@ def _understand_detected_scenes(
         frame_root = root / ".video-agent" / "frames" / video_key
         for scene_index, (start, end) in enumerate(intervals, start=1):
             scene_id = f"{video_key}-scene-{scene_index:04d}"
-            report(
-                "scene_started",
-                video_path=relative_path,
-                scene_id=scene_id,
-                scene_index=scene_index,
-                scene_count=len(intervals),
-                start_seconds=start,
-                end_seconds=end,
-            )
+            place = {
+                "video_path": relative_path,
+                "scene_id": scene_id,
+                "scene_index": scene_index,
+                "scene_count": len(intervals),
+            }
+            report_scene("scene_started", start_seconds=start, end_seconds=end, **place)
             frame_dir = frame_root / _frame_folder(video_path, start, end, samples_per_scene)
             extraction_started = time.perf_counter()
             frames = extract_representative_frames(
                 video_path, start, end, frame_dir, samples_per_scene=samples_per_scene
             )
-            report(
+            report_scene(
                 "frame_extraction_completed",
-                scene_id=scene_id,
                 frame_count=len(frames),
                 elapsed_seconds=time.perf_counter() - extraction_started,
+                **place,
             )
-            existing = checkpoint["scenes"].get(scene_id, {})
-            if not isinstance(existing, dict):
-                existing = {}
-            if (
-                existing.get("video_path") != relative_path
-                or existing.get("start_seconds") != start
-                or existing.get("end_seconds") != end
-            ):
-                existing = {
-                    "video_path": relative_path,
-                    "start_seconds": start,
-                    "end_seconds": end,
-                    "frames": {},
-                    "dynamics": None,
-                    "complete": False,
+            key = {"video_path": relative_path, "start_seconds": start, "end_seconds": end}
+            pictures = {
+                path.relative_to(root).as_posix(): {
+                    "timestamp_seconds": timestamp,
+                    "fingerprint": _frame_fingerprint(path),
                 }
-                checkpoint["scenes"][scene_id] = existing
-
-            if not isinstance(existing.get("frames"), dict):
-                existing["frames"] = {}
-                existing["complete"] = False
-                existing["dynamics"] = None
-            expected_frame_keys = {
-                frame_path.relative_to(root).as_posix() for _, frame_path in frames
+                for timestamp, path in frames
             }
-            if set(existing["frames"]) != expected_frame_keys:
-                existing["frames"] = {
-                    key: frame
-                    for key, frame in existing["frames"].items()
-                    if key in expected_frame_keys
+            saved = _saved_scene(checkpoint["scenes"].get(scene_id), key, pictures)
+            elapsed = 0.0
+            if saved is not None:
+                observations, dynamics = saved
+            elif not frames:
+                observations, dynamics = [], None
+            else:
+                report_scene("scene_description_started", frame_count=len(frames), **place)
+                description_started = time.perf_counter()
+                described = analyzer.describe_scene(frames)
+                elapsed = time.perf_counter() - description_started
+                durations.append(elapsed)
+                observations = [
+                    FrameObservation(
+                        timestamp_seconds=picture["timestamp_seconds"], frame_path=name, **seen
+                    )
+                    for (name, picture), seen in zip(
+                        pictures.items(), described["observations"], strict=True
+                    )
+                ]
+                dynamics = (
+                    SceneDynamics.model_validate(described["dynamics"])
+                    if described["dynamics"]
+                    else None
+                )
+                checkpoint["scenes"][scene_id] = {
+                    **key,
+                    "frames": {
+                        seen.frame_path: {
+                            **pictures[seen.frame_path],
+                            "observation": seen.model_dump(mode="json"),
+                        }
+                        for seen in observations
+                    },
+                    "dynamics": dynamics.model_dump(mode="json") if dynamics else None,
+                    "complete": True,
                 }
-                existing["complete"] = False
-                existing["dynamics"] = None
-
-            observations_by_path: dict[str, FrameObservation] = {}
-            for frame_index, (timestamp, frame_path) in enumerate(frames, start=1):
-                frame_key = frame_path.relative_to(root).as_posix()
-                fingerprint = _frame_fingerprint(frame_path)
-                cached = existing["frames"].get(frame_key)
-                observation = None
-                if (
-                    isinstance(cached, dict)
-                    and cached.get("timestamp_seconds") == timestamp
-                    and cached.get("fingerprint") == fingerprint
-                ):
-                    try:
-                        observation = FrameObservation.model_validate(cached["observation"])
-                    except (KeyError, ValidationError):
-                        observation = None
-                if observation is None:
-                    existing["complete"] = False
-                    existing["dynamics"] = None
-                    report(
-                        "frame_started",
-                        scene_id=scene_id,
-                        frame_index=frame_index,
-                        frame_count=len(frames),
-                        frame_path=frame_key,
-                    )
-                    frame_started = time.perf_counter()
-                    result = analyzer.analyze_frame(frame_path)
-                    frame_elapsed = time.perf_counter() - frame_started
-                    observation = FrameObservation(
-                        timestamp_seconds=timestamp,
-                        frame_path=frame_key,
-                        **result,
-                    )
-                    existing["frames"][frame_key] = {
-                        "timestamp_seconds": timestamp,
-                        "fingerprint": fingerprint,
-                        "observation": observation.model_dump(mode="json"),
-                    }
-                    _save_checkpoint(checkpoint_file, checkpoint)
-                    frame_durations.append(frame_elapsed)
-                    completed_frames += 1
-                    average_seconds = sum(frame_durations) / len(frame_durations)
-                    report(
-                        "frame_completed",
-                        scene_id=scene_id,
-                        frame_index=frame_index,
-                        frame_count=len(frames),
-                        elapsed_seconds=frame_elapsed,
-                        completed_frames=completed_frames,
-                        total_frames=total_frames,
-                        estimated_remaining_seconds=average_seconds
-                        * max(total_frames - completed_frames, 0),
-                    )
-                else:
-                    completed_frames += 1
-                    report(
-                        "frame_cached",
-                        scene_id=scene_id,
-                        frame_index=frame_index,
-                        frame_count=len(frames),
-                        completed_frames=completed_frames,
-                        total_frames=total_frames,
-                    )
-                observations_by_path[frame_key] = observation
-
-            observations = [
-                observations_by_path[frame_path.relative_to(root).as_posix()]
-                for _, frame_path in frames
-            ]
-            dynamics = None
-            cached_dynamics = existing.get("dynamics") if existing.get("complete") else None
-            if cached_dynamics is not None:
-                try:
-                    dynamics = SceneDynamics.model_validate(cached_dynamics)
-                except ValidationError:
-                    dynamics = None
-            if dynamics is None and len(frames) >= 2:
-                report("temporal_analysis_started", scene_id=scene_id, frame_count=len(frames))
-                temporal_started = time.perf_counter()
-                try:
-                    dynamics = SceneDynamics.model_validate(analyzer.analyze_scene(frames))
-                    report(
-                        "temporal_analysis_completed",
-                        scene_id=scene_id,
-                        elapsed_seconds=time.perf_counter() - temporal_started,
-                    )
-                except (VisionModelError, ValidationError) as exc:
-                    warnings.warn(
-                        f"Temporal analysis failed for scene {scene_id}: {exc}",
-                        RuntimeWarning,
-                        stacklevel=2,
-                    )
-            elif dynamics is not None:
-                report("temporal_analysis_cached", scene_id=scene_id)
-            existing["dynamics"] = (
-                dynamics.model_dump(mode="json") if dynamics is not None else None
-            )
-            existing["complete"] = True
-            _save_checkpoint(checkpoint_file, checkpoint)
-            report(
-                "scene_completed",
-                scene_id=scene_id,
-                scene_index=scene_index,
-                scene_count=len(intervals),
-                frame_count=len(frames),
-            )
-
+                _save_checkpoint(checkpoint_file, checkpoint)
             scenes.append(
                 VideoScene(
                     scene_id=scene_id,
@@ -327,6 +259,9 @@ def _understand_detected_scenes(
                     observations=observations,
                     dynamics=dynamics,
                 )
+            )
+            report_scene(
+                "scene_completed", reused=saved is not None, elapsed_seconds=elapsed, **place
             )
 
     return scenes
@@ -343,9 +278,9 @@ def understand_folder(
     extend: VideoUnderstanding | None = None,
     progress_callback: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> VideoUnderstanding:
-    """Detect scenes and describe frames, checkpointing each completed vision request.
+    """Detect Scenes and describe them, saving after each one.
 
-    Existing compatible frame observations and temporal scene analysis are reused on reruns.
+    Scenes that were finished with the same model and settings are reused on reruns.
     Pass resume=False to intentionally discard prior progress and start over.
     Pass an earlier result as extend to keep its scenes and analyze only the other videos.
     """

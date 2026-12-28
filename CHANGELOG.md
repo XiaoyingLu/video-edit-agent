@@ -8,6 +8,12 @@ semantic-versioning history.
 
 ## Unreleased
 
+- Analyzing footage asks the vision model once for each Scene instead of four times, and
+  progress counts Scenes. Portrait videos no longer take longer than landscape ones. The new
+  default model is `qwen3-vl:2b-instruct`, which allows commercial use; get it with
+  `ollama pull qwen3-vl:2b-instruct`. A model set in `.env` is kept, including the earlier
+  default `qwen2.5vl:3b`, and so are finished analyses. The pictures of a Scene now share its
+  labels, such as mood and shot scale.
 - Analyzing footage and writing a story continue by themselves after the editor restarts,
   without repeating finished work. One project is worked on at a time and the others wait:
   a story goes first, then the project opened last. Work that stops the editor three times

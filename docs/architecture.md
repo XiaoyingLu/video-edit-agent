@@ -18,11 +18,12 @@ CLI (Typer)
 
 - PySceneDetect proposes temporal scene boundaries; it does not describe scene meaning.
 - FFmpeg extracts a small number of representative still frames per scene.
-- Ollama describes only visible evidence in each still frame and returns structured JSON.
+- Ollama describes each Scene in one request: only the visible evidence in each still frame, and what changes between them. It returns structured JSON.
 - Each observation retains its timestamp, frame path, and confidence.
-- The first iteration does not infer motion between frames or identify exact geographic locations.
+- The labels, such as mood and shot scale, are about the whole Scene, so its pictures share them.
+- Movement is inferred from the still frames. Exact geographic locations are not identified.
 
-The vision model is accessed through an adapter so other local or hosted providers can be added without changing the pipeline. The default Ollama model is qwen2.5vl:7b.
+The vision model is accessed through an adapter so other local or hosted providers can be added without changing the pipeline. The default Ollama model is `qwen3-vl:2b-instruct`.
 
 ## Speech transcription
 

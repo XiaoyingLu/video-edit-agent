@@ -10,7 +10,7 @@ Requirements: Docker Compose and a project folder containing video files. On a M
 
 ```bash
 cp .env.example .env
-ollama pull qwen2.5vl:3b
+ollama pull qwen3-vl:2b-instruct
 ollama pull qwen2.5:1.5b
 docker compose run --rm -it video-agent create-video ./my-video \
   --prompt "Create a concise, cinematic personal video"
@@ -20,7 +20,7 @@ On Windows and Linux, Ollama runs in Docker instead. Uncomment `COMPOSE_PROFILES
 
 ```bash
 docker compose up -d ollama
-docker compose exec ollama ollama pull qwen2.5vl:3b
+docker compose exec ollama ollama pull qwen3-vl:2b-instruct
 docker compose exec ollama ollama pull qwen2.5:1.5b
 ```
 
@@ -36,7 +36,7 @@ source .venv/bin/activate
 python -m pip install -e ".[dev,transcription]"
 cp .env.example .env
 set -a && source .env && set +a
-ollama pull qwen2.5vl:3b
+ollama pull qwen3-vl:2b-instruct
 ollama pull qwen2.5:1.5b
 video-agent --help
 video-agent create-video ./my-video \

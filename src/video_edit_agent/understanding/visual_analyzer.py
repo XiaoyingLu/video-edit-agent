@@ -15,101 +15,85 @@ class VisionModelError(RuntimeError):
     """Raised when the configured local vision model cannot analyze a frame."""
 
 
-_VISION_RESPONSE_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "description": {"type": "string", "maxLength": 200},
-        "objects": {"type": "array", "items": {"type": "string"}, "maxItems": 8},
-        "activities": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
-        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
-        "shot_scale": {
-            "type": "string",
-            "enum": [
-                "extreme_wide",
-                "wide",
-                "medium",
-                "close_up",
-                "extreme_close_up",
-                "aerial",
-                "unknown",
-            ],
-        },
-        "camera_angle": {
-            "type": "string",
-            "enum": ["eye_level", "low_angle", "high_angle", "birds_eye", "worms_eye", "unknown"],
-        },
-        "composition": {
-            "type": "string",
-            "enum": [
-                "centered",
-                "rule_of_thirds",
-                "leading_lines",
-                "symmetrical",
-                "layered_depth",
-                "negative_space",
-                "unknown",
-            ],
-        },
-        "lighting": {
-            "type": "string",
-            "enum": [
-                "golden_hour",
-                "blue_hour",
-                "daylight",
-                "overcast",
-                "low_light",
-                "artificial",
-                "backlit",
-                "mixed",
-                "unknown",
-            ],
-        },
-        "mood": {
-            "type": "string",
-            "enum": [
-                "serene",
-                "energetic",
-                "dramatic",
-                "romantic",
-                "mysterious",
-                "joyful",
-                "contemplative",
-                "tense",
-                "unknown",
-            ],
-        },
-        "visual_role": {
-            "type": "string",
-            "enum": [
-                "establishing",
-                "action",
-                "detail",
-                "reaction",
-                "transition",
-                "portrait",
-                "scenic_breath",
-                "unknown",
-            ],
-        },
-        "setting": {"type": "string", "maxLength": 100},
-        "primary_subject": {"type": "string", "maxLength": 100},
-    },
-    "required": [
-        "description",
-        "objects",
-        "activities",
-        "confidence",
-        "shot_scale",
-        "camera_angle",
-        "composition",
-        "lighting",
-        "mood",
-        "visual_role",
-        "setting",
-        "primary_subject",
-    ],
-    "additionalProperties": False,
+# The labels a Scene can have. The model must choose one of each.
+_LOOKS = {
+    "shot_scale": (
+        "extreme_wide",
+        "wide",
+        "medium",
+        "close_up",
+        "extreme_close_up",
+        "aerial",
+        "unknown",
+    ),
+    "camera_angle": ("eye_level", "low_angle", "high_angle", "birds_eye", "worms_eye", "unknown"),
+    "composition": (
+        "centered",
+        "rule_of_thirds",
+        "leading_lines",
+        "symmetrical",
+        "layered_depth",
+        "negative_space",
+        "unknown",
+    ),
+    "lighting": (
+        "golden_hour",
+        "blue_hour",
+        "daylight",
+        "overcast",
+        "low_light",
+        "artificial",
+        "backlit",
+        "mixed",
+        "unknown",
+    ),
+    "mood": (
+        "serene",
+        "energetic",
+        "dramatic",
+        "romantic",
+        "mysterious",
+        "joyful",
+        "contemplative",
+        "tense",
+        "unknown",
+    ),
+    "visual_role": (
+        "establishing",
+        "action",
+        "detail",
+        "reaction",
+        "transition",
+        "portrait",
+        "scenic_breath",
+        "unknown",
+    ),
 }
+_MOTION = {
+    "subject_motion": (
+        "approaching",
+        "receding",
+        "crossing",
+        "stationary",
+        "interacting",
+        "mixed",
+        "unknown",
+    ),
+    "camera_motion": (
+        "static",
+        "pan",
+        "tilt",
+        "zoom",
+        "tracking",
+        "handheld",
+        "mixed",
+        "unknown",
+    ),
+}
+
+# Room for the pictures, the question and the answer. Three pictures take about 3,400 tokens.
+_CONTEXT_TOKENS = 8192
+_PICTURES_PER_CONTEXT = 4
 
 
 _STORYBOARD_MATCH_SCHEMA: dict[str, Any] = {
@@ -126,7 +110,7 @@ _STORYBOARD_MATCH_SCHEMA: dict[str, Any] = {
 }
 
 
-def _enum_value(value: Any, allowed: set[str]) -> str:
+def _enum_value(value: Any, allowed: tuple[str, ...]) -> str:
     """Normalize optional editorial labels; unknown values never leak into artifacts."""
     return value if isinstance(value, str) and value in allowed else "unknown"
 
@@ -210,78 +194,115 @@ def _parse_observation(content: Any, frame_path: Path) -> dict[str, Any]:
         "objects": objects,
         "activities": activities,
         "confidence": float(confidence),
-        "shot_scale": _enum_value(
-            observation.get("shot_scale"),
-            {
-                "extreme_wide",
-                "wide",
-                "medium",
-                "close_up",
-                "extreme_close_up",
-                "aerial",
-                "unknown",
-            },
-        ),
-        "camera_angle": _enum_value(
-            observation.get("camera_angle"),
-            {"eye_level", "low_angle", "high_angle", "birds_eye", "worms_eye", "unknown"},
-        ),
-        "composition": _enum_value(
-            observation.get("composition"),
-            {
-                "centered",
-                "rule_of_thirds",
-                "leading_lines",
-                "symmetrical",
-                "layered_depth",
-                "negative_space",
-                "unknown",
-            },
-        ),
-        "lighting": _enum_value(
-            observation.get("lighting"),
-            {
-                "golden_hour",
-                "blue_hour",
-                "daylight",
-                "overcast",
-                "low_light",
-                "artificial",
-                "backlit",
-                "mixed",
-                "unknown",
-            },
-        ),
-        "mood": _enum_value(
-            observation.get("mood"),
-            {
-                "serene",
-                "energetic",
-                "dramatic",
-                "romantic",
-                "mysterious",
-                "joyful",
-                "contemplative",
-                "tense",
-                "unknown",
-            },
-        ),
-        "visual_role": _enum_value(
-            observation.get("visual_role"),
-            {
-                "establishing",
-                "action",
-                "detail",
-                "reaction",
-                "transition",
-                "portrait",
-                "scenic_breath",
-                "unknown",
-            },
-        ),
+        **{name: _enum_value(observation.get(name), labels) for name, labels in _LOOKS.items()},
         "setting": _short_text(observation.get("setting")),
         "primary_subject": _short_text(observation.get("primary_subject")),
     }
+
+
+def _object(properties: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(properties),
+        "additionalProperties": False,
+    }
+
+
+def _texts(longest: int, most: int) -> dict[str, Any]:
+    return {
+        "type": "array",
+        "items": {"type": "string", "maxLength": longest},
+        "maxItems": most,
+    }
+
+
+def _scene_schema(picture_count: int) -> dict[str, Any]:
+    """What the model answers about a Scene.
+
+    The labels are asked for once: the model gives every picture of a Scene the same ones, and
+    repeating them takes about 8 seconds.
+    """
+    picture = _object({"description": {"type": "string", "maxLength": 200}})
+    movement = {
+        "temporal_summary": {"type": "string", "maxLength": 200},
+        "action_progression": _texts(60, picture_count),
+        **{name: {"type": "string", "enum": list(kinds)} for name, kinds in _MOTION.items()},
+    }
+    return _object(
+        {
+            "setting": {"type": "string", "maxLength": 60},
+            "primary_subject": {"type": "string", "maxLength": 60},
+            "objects": _texts(40, 6),
+            "activities": _texts(40, 3),
+            **{name: {"type": "string", "enum": list(labels)} for name, labels in _LOOKS.items()},
+            "pictures": {
+                "type": "array",
+                "items": picture,
+                "minItems": picture_count,
+                "maxItems": picture_count,
+            },
+            **(movement if picture_count > 1 else {}),
+            "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        }
+    )
+
+
+def _scene_prompt(frames: list[tuple[float, Path]]) -> str:
+    times = ", ".join(f"{timestamp:.2f}s" for timestamp, _ in frames)
+    lines = [
+        f"These pictures are in order from one continuous shot in a travel or home video, at "
+        f"{times}. Describe the shot as a film editor, as JSON that fits the schema.",
+        "- Describe only what is visible. Never guess a place name, a person's identity or an "
+        "event.",
+        "- setting, primary_subject, objects and activities: one to three words each, like "
+        "'harbor', 'ferry' or 'waving'. Don't repeat any.",
+        "- The labels are about the whole shot. Choose the one that fits best. visual_role is "
+        "what the shot is good for in a film.",
+        "- pictures: one entry for each picture, in the same order. Its description is one "
+        "short factual sentence of at most 20 words. It must make sense without the "
+        "others, so don't mention the other pictures.",
+    ]
+    if len(frames) > 1:
+        lines.append(
+            "- temporal_summary is one short sentence, and action_progression a few words for each "
+            "step: only what changes between the pictures. Don't invent what happens in between. "
+            "subject_motion is how the subject moves, and "
+            "camera_motion how the camera moves. A different subject alone is not camera "
+            "movement, so use unknown unless the viewpoint clearly changes."
+        )
+    return "\n".join(lines)
+
+
+_SHORTER = (
+    "\nKeep it short: at most 100 characters for each description, 5 objects, 2 activities and "
+    "a few words for everything else."
+)
+
+
+def _parse_scene(answer: dict[str, Any], frames: list[tuple[float, Path]]) -> dict[str, Any]:
+    """Return the observation of each picture and the movement, or raise VisionModelError."""
+    pictures = answer.get("pictures")
+    if not isinstance(pictures, list) or len(pictures) != len(frames):
+        raise VisionModelError(f"The vision model did not describe all {len(frames)} pictures.")
+    observations = []
+    for picture, (_, path) in zip(pictures, frames, strict=True):
+        description = picture.get("description") if isinstance(picture, dict) else None
+        observations.append(
+            _parse_observation(json.dumps({**answer, "description": description}), path)
+        )
+    if len(frames) == 1:
+        return {"observations": observations, "dynamics": None}
+    summary, progression = answer.get("temporal_summary"), answer.get("action_progression")
+    if not isinstance(summary, str) or not isinstance(progression, list):
+        raise VisionModelError("The vision model did not describe the movement.")
+    dynamics = {
+        "temporal_summary": summary.strip()[:300],
+        "action_progression": [str(item).strip()[:100] for item in progression[:6]],
+        **{name: _enum_value(answer.get(name), kinds) for name, kinds in _MOTION.items()},
+        "confidence": observations[0]["confidence"],
+    }
+    return {"observations": observations, "dynamics": dynamics}
 
 
 class OllamaVisionAnalyzer:
@@ -301,65 +322,58 @@ class OllamaVisionAnalyzer:
         self._memory_checked = False
         self._model_used = False
 
-    def analyze_frame(self, frame_path: Path) -> dict[str, Any]:
-        """Return a normalized observation, retrying once if the model emits invalid JSON."""
-        if not self._memory_checked:
-            try:
-                ensure_memory_available(
-                    required_vision_memory_gb(self.model), f"Ollama vision model '{self.model}'"
-                )
-            except ResourceError as exc:
-                raise VisionModelError(str(exc)) from exc
-            self._memory_checked = True
-        image = base64.b64encode(frame_path.read_bytes()).decode("ascii")
-        prompts = (
-            "Analyze this travel-video frame as a professional travel-film editor. Return one JSON "
-            "object matching the supplied schema. Describe only visible evidence; never invent a "
-            "specific location, identity, event, or camera movement. Be concise: description must "
-            "be one short factual sentence (200 characters or fewer); list at most 8 important "
-            "objects and 4 visible activities. Classify shot scale, camera angle, composition, "
-            "lighting, mood, and likely editorial role (establishing/action/detail/reaction/"
-            "transition/portrait/scenic_breath). Use unknown when uncertain. Infer setting and "
-            "primary subject only at a broad visual level. A single still frame cannot reliably "
-            "prove camera movement, so do not infer it. Avoid generic praise and subjective "
-            "quality claims.",
-            "Return concise factual JSON matching the schema. Include one short description, at "
-            "most 5 objects and 2 activities. Classify shot scale, angle, composition, lighting, "
-            "mood, editorial role, broad setting, and primary subject. Use unknown whenever "
-            "uncertain; do not guess location or camera movement.",
-        )
-        previous_error: VisionModelError | None = None
+    def _check_memory(self) -> None:
+        if self._memory_checked:
+            return
+        try:
+            ensure_memory_available(
+                required_vision_memory_gb(self.model), f"Ollama vision model '{self.model}'"
+            )
+        except ResourceError as exc:
+            raise VisionModelError(str(exc)) from exc
+        self._memory_checked = True
 
-        for attempt, prompt in enumerate(prompts):
+    def describe_scene(self, frames: list[tuple[float, Path]]) -> dict[str, Any]:
+        """Describe a Scene's pictures and movement in one request.
+
+        Returns "observations", one for each picture, and "dynamics", which is None for a single
+        picture. An answer that can't be used is asked for once more, in fewer words.
+        """
+        self._check_memory()
+        images = [base64.b64encode(path.read_bytes()).decode("ascii") for _, path in frames]
+        prompt = _scene_prompt(frames)
+        options = {
+            "temperature": 0,
+            "num_ctx": _CONTEXT_TOKENS * math.ceil(len(frames) / _PICTURES_PER_CONTEXT),
+            "num_predict": 400 + 80 * len(frames),
+        }
+        problem: Exception | None = None
+        for question in (prompt, prompt + _SHORTER):
             try:
-                result = self.client.chat_json(
+                answer = self.client.chat_json(
                     self.model,
-                    [{"role": "user", "content": prompt, "images": [image]}],
-                    _VISION_RESPONSE_SCHEMA,
-                    options={"temperature": 0, "num_predict": 256 if attempt == 0 else 192},
+                    [{"role": "user", "content": question, "images": images}],
+                    _scene_schema(len(frames)),
+                    options=options,
                     timeout_seconds=self.timeout_seconds,
                 )
                 self._model_used = True
-            except ModelClientError as exc:
-                if attempt == 0 and "invalid structured chat response" in str(exc):
-                    previous_error = VisionModelError(str(exc))
-                    continue
-                raise VisionModelError(
-                    f"Ollama vision request failed for {frame_path}: {exc}"
-                ) from exc
-
-            try:
-                return _parse_observation(json.dumps(result), frame_path)
+                return _parse_scene(answer, frames)
             except VisionModelError as exc:
-                if attempt == 0:
-                    previous_error = exc
-                    continue
-                raise VisionModelError(
-                    f"The vision model returned invalid output for {frame_path} after one "
-                    f"short-output retry. First attempt: {previous_error}"
-                ) from exc
-
-        raise VisionModelError(f"The vision model could not analyze {frame_path}.")
+                problem = exc
+            except ModelClientError as exc:
+                if exc.status_code == 404:
+                    raise VisionModelError(
+                        f"Analysis needs the model {self.model}. "
+                        f"Install it with: ollama pull {self.model}"
+                    ) from exc
+                if not exc.is_bad_answer:
+                    raise VisionModelError(f"The Ollama vision request failed: {exc}") from exc
+                self._model_used = True
+                problem = exc
+        raise VisionModelError(
+            f"The vision model gave two answers that can't be used. {problem}"
+        ) from problem
 
     def compare_frame_to_storyboard(
         self,
@@ -372,14 +386,7 @@ class OllamaVisionAnalyzer:
         expected_scale: str = "unknown",
     ) -> dict[str, Any]:
         """Compare one rendered frame with its intended storyboard shot."""
-        if not self._memory_checked:
-            try:
-                ensure_memory_available(
-                    required_vision_memory_gb(self.model), f"Ollama vision model '{self.model}'"
-                )
-            except ResourceError as exc:
-                raise VisionModelError(str(exc)) from exc
-            self._memory_checked = True
+        self._check_memory()
         image = base64.b64encode(frame_path.read_bytes()).decode("ascii")
         prompt = (
             "Act as a careful travel-film continuity editor. Compare the supplied rendered "
@@ -440,148 +447,6 @@ class OllamaVisionAnalyzer:
             "confidence": float(confidence),
             "evidence": evidence.strip(),
             "suggestion": suggestion.strip(),
-        }
-
-    def analyze_scene(self, frames: list[tuple[float, Path]]) -> dict[str, Any]:
-        """Infer temporal action and camera movement from ordered scene frames."""
-        if len(frames) < 2:
-            return {
-                "temporal_summary": "",
-                "action_progression": [],
-                "subject_motion": "unknown",
-                "camera_motion": "unknown",
-                "confidence": 0.0,
-            }
-        if not self._memory_checked:
-            try:
-                ensure_memory_available(
-                    required_vision_memory_gb(self.model), f"Ollama vision model '{self.model}'"
-                )
-            except ResourceError as exc:
-                raise VisionModelError(str(exc)) from exc
-            self._memory_checked = True
-
-        selected = frames
-        if len(selected) > 6:
-            indices = [round(index * (len(selected) - 1) / 5) for index in range(6)]
-            selected = [selected[index] for index in indices]
-        images = [
-            base64.b64encode(frame_path.read_bytes()).decode("ascii") for _, frame_path in selected
-        ]
-        timestamps = ", ".join(f"{timestamp:.2f}s" for timestamp, _ in selected)
-        response_schema = {
-            "type": "object",
-            "properties": {
-                "temporal_summary": {"type": "string", "maxLength": 300},
-                "action_progression": {
-                    "type": "array",
-                    "items": {"type": "string", "maxLength": 100},
-                    "maxItems": 6,
-                },
-                "subject_motion": {
-                    "type": "string",
-                    "enum": [
-                        "approaching",
-                        "receding",
-                        "crossing",
-                        "stationary",
-                        "interacting",
-                        "mixed",
-                        "unknown",
-                    ],
-                },
-                "camera_motion": {
-                    "type": "string",
-                    "enum": [
-                        "static",
-                        "pan",
-                        "tilt",
-                        "zoom",
-                        "tracking",
-                        "handheld",
-                        "mixed",
-                        "unknown",
-                    ],
-                },
-                "confidence": {"type": "number", "minimum": 0, "maximum": 1},
-            },
-            "required": [
-                "temporal_summary",
-                "action_progression",
-                "subject_motion",
-                "camera_motion",
-                "confidence",
-            ],
-            "additionalProperties": False,
-        }
-        prompt = (
-            "Analyze these ordered frames from one continuous travel-video scene. "
-            f"Frame timestamps: {timestamps}. Describe only changes supported by the sequence. "
-            "Distinguish subject movement from camera movement. Use camera_motion 'unknown' "
-            "unless viewpoint changes clearly support pan, tilt, zoom, tracking, or handheld "
-            "movement. Changing subjects alone is not camera motion. Do not invent events "
-            "between sampled frames. Return concise JSON matching the schema."
-        )
-        try:
-            dynamics = self.client.chat_json(
-                self.model,
-                [{"role": "user", "content": prompt, "images": images}],
-                response_schema,
-                options={"temperature": 0, "num_predict": 220},
-                timeout_seconds=self.timeout_seconds,
-            )
-            self._model_used = True
-        except ModelClientError as exc:
-            raise VisionModelError(
-                f"Ollama temporal scene analysis failed at {self.base_url}: {exc}"
-            ) from exc
-
-        if not isinstance(dynamics, dict):
-            raise VisionModelError("Temporal scene analysis must be a JSON object.")
-        summary = dynamics.get("temporal_summary")
-        progression = dynamics.get("action_progression")
-        confidence = dynamics.get("confidence")
-        if (
-            not isinstance(summary, str)
-            or len(summary) > 300
-            or not isinstance(progression, list)
-            or len(progression) > 6
-            or any(not isinstance(item, str) or len(item) > 100 for item in progression)
-            or isinstance(confidence, bool)
-            or not isinstance(confidence, (int, float))
-            or not math.isfinite(confidence)
-            or not 0 <= confidence <= 1
-        ):
-            raise VisionModelError("Ollama returned invalid temporal scene analysis fields.")
-        return {
-            "temporal_summary": summary.strip(),
-            "action_progression": [item.strip() for item in progression],
-            "subject_motion": _enum_value(
-                dynamics.get("subject_motion"),
-                {
-                    "approaching",
-                    "receding",
-                    "crossing",
-                    "stationary",
-                    "interacting",
-                    "mixed",
-                    "unknown",
-                },
-            ),
-            "camera_motion": _enum_value(
-                dynamics.get("camera_motion"),
-                {
-                    "static",
-                    "pan",
-                    "tilt",
-                    "zoom",
-                    "tracking",
-                    "handheld",
-                    "mixed",
-                    "unknown",
-                },
-            ),
-            "confidence": float(confidence),
         }
 
     def unload_model(self) -> bool:

@@ -6,7 +6,7 @@ at any time:
     with FakeOllama() as ollama:
         ollama.delay_seconds = 5                    # slow
         ollama.stop()                               # stopped; start() brings it back
-        ollama.missing_models.add("qwen2.5vl:3b")   # model not pulled
+        ollama.missing_models.add("granite4.2:3b")  # model not pulled
         ollama.answer = "not JSON"                  # a bad answer
 """
 
@@ -16,7 +16,7 @@ import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-INSTALLED_MODELS = ("qwen2.5vl:3b", "granite4.2:3b")
+INSTALLED_MODELS = ("qwen3-vl:2b-instruct", "granite4.2:3b")
 
 
 def _example(schema: dict) -> object:
@@ -43,6 +43,8 @@ class FakeOllama:
         self.missing_models: set[str] = set()
         # The model's reply to every chat. None makes up one that fits the requested schema.
         self.answer: str | None = None
+        # Replies to give first, one for each chat.
+        self.first_answers: list[str] = []
         # Every request received, as (path, payload).
         self.requests: list[tuple[str, dict]] = []
         self._port = 0
@@ -92,12 +94,13 @@ class FakeOllama:
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
 
     def stop(self) -> None:
-        if self._server is None:
+        # Two threads can stop it at once.
+        server, self._server = self._server, None
+        if server is None:
             return
         self._stopping.set()
-        self._server.shutdown()
-        self._server.server_close()
-        self._server = None
+        server.shutdown()
+        server.server_close()
 
     def __enter__(self) -> FakeOllama:
         self.start()
@@ -111,7 +114,7 @@ class FakeOllama:
         if model in self.missing_models:
             return 404, {"error": f"model '{model}' not found"}
         if path == "/api/chat":
-            answer = self.answer
+            answer = self.first_answers.pop(0) if self.first_answers else self.answer
             if answer is None:
                 answer = json.dumps(_example(payload["format"]))
             message = {"role": "assistant", "content": answer}

@@ -47,7 +47,8 @@ def extract_frame(video_path: Path, timestamp: float, destination: Path) -> bool
         "-frames:v",
         "1",
         "-vf",
-        "scale=1024:-2:force_original_aspect_ratio=decrease",
+        # Taller portrait pictures would take the vision model much longer.
+        "scale=1024:1024:force_original_aspect_ratio=decrease:force_divisible_by=2",
         "-pix_fmt",
         "yuvj420p",
         "-threads",

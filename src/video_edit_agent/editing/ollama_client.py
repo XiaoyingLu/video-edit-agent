@@ -31,10 +31,13 @@ class ModelClientError(RuntimeError):
         *,
         status_code: int | None = None,
         endpoint: str | None = None,
+        is_bad_answer: bool = False,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.endpoint = endpoint
+        # The model answered, but not with the JSON that was asked for.
+        self.is_bad_answer = is_bad_answer
 
 
 # Kept as an alias for callers that name the concrete Ollama implementation.
@@ -176,11 +179,13 @@ class OllamaClient:
                 f"Ollama returned an invalid structured chat response: {exc}. "
                 f"Response preview: {preview!r}",
                 endpoint="/api/chat",
+                is_bad_answer=True,
             ) from exc
         if not isinstance(result, dict):
             raise ModelClientError(
                 "Ollama returned structured JSON, but it was not an object.",
                 endpoint="/api/chat",
+                is_bad_answer=True,
             )
         return result
 

@@ -2,6 +2,7 @@
 
 import gc
 import json
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -208,6 +209,17 @@ class SmolVLM2MLXAnalyzer:
                     f"{self.provider_name} returned invalid temporal output after retry. "
                     f"First attempt: {first_error} Retry attempt: {retry_error}"
                 ) from retry_error
+
+    def describe_scene(self, frames: list[tuple[float, Path]]) -> dict[str, Any]:
+        """Describe each picture, then the movement, which is left out if that fails."""
+        observations = [self.analyze_frame(path) for _, path in frames]
+        dynamics = None
+        if len(frames) > 1:
+            try:
+                dynamics = self.analyze_scene(frames)
+            except VisionModelError as exc:
+                warnings.warn(f"Temporal analysis failed: {exc}", RuntimeWarning, stacklevel=2)
+        return {"observations": observations, "dynamics": dynamics}
 
     def unload_model(self) -> bool:
         """Release model references and clear the MLX Metal cache."""

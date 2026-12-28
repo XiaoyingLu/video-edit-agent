@@ -4,17 +4,15 @@ const phaseOf = (event: string) => {
   if (event === "waiting") return { title: "Waiting for its turn", detail: "The computer is working on something else first. This continues by itself.", stage: 0 };
   if (event === "queued" || event === "starting") return { title: "Getting analysis ready", detail: "Preparing your footage and vision model.", stage: 0 };
   if (event.startsWith("scene_detection")) return { title: "Finding scene boundaries", detail: "Scanning the video for meaningful cuts and changes. This step can take a while on long footage.", stage: 0 };
-  if (event === "frame_workload_ready" || event === "scene_started") return { title: "Extracting key frames", detail: "Selecting representative moments from each detected scene.", stage: 1 };
-  if (event === "frame_extraction_completed") return { title: "Key frames extracted", detail: "Representative frames are ready for the vision model to describe.", stage: 2 };
-  if (event.startsWith("frame_")) return { title: "Understanding what happens", detail: "The vision model is describing each representative frame.", stage: 2 };
-  if (event.startsWith("temporal_analysis")) return { title: "Understanding scene movement", detail: "Comparing frames to understand motion and continuity.", stage: 3 };
-  if (event === "scene_completed") return { title: "Scene analysis completed", detail: "This scene is finished. Moving on to the next one.", stage: 3 };
-  if (event === "completed") return { title: "Analysis completed", detail: "Your footage has been analyzed.", stage: 4 };
+  if (event === "scene_workload_ready" || event === "scene_started") return { title: "Extracting key frames", detail: "Selecting representative moments from each detected scene.", stage: 1 };
+  if (event === "frame_extraction_completed" || event === "scene_description_started") return { title: "Understanding what happens", detail: "The vision model is describing this scene's key frames and movement.", stage: 2 };
+  if (event === "scene_completed") return { title: "Scene analysis completed", detail: "This scene is finished. Moving on to the next one.", stage: 2 };
+  if (event === "completed") return { title: "Analysis completed", detail: "Your footage has been analyzed.", stage: 3 };
   if (event === "failed") return { title: "Analysis needs attention", detail: "The analysis stopped before it could finish.", stage: 0 };
   return { title: "Analyzing footage", detail: "Working through your video.", stage: 0 };
 };
 
-const steps = ["Detect scene boundaries", "Extract representative frames", "Describe frames with AI", "Understand movement and continuity", "Get your film ready"];
+const steps = ["Detect scene boundaries", "Extract representative frames", "Describe scenes with AI", "Get your film ready"];
 
 type Props = {
   status: string;
@@ -49,12 +47,12 @@ function AnalysisProgress({ queued, progress }: { queued: boolean; progress: Rec
   const event = String(progress.event ?? "starting");
   const phase = phaseOf(event);
   const numberOf = (name: string) => typeof progress[name] === "number" ? progress[name] as number : 0;
-  const total = numberOf("total_frames");
-  const scanning = event === "scene_detection_progress" && total > 0;
-  const done = numberOf(scanning ? "frames_processed" : "completed_frames");
+  const scanning = event === "scene_detection_progress" && numberOf("total_frames") > 0;
+  const total = numberOf(scanning ? "total_frames" : "total_scenes");
+  const done = numberOf(scanning ? "frames_processed" : "completed_scenes");
   const percent = total > 0 ? Math.min(100, Math.round(done / total * 100)) : null;
   const label = scanning ? done.toLocaleString() + " of " + total.toLocaleString() + " frames scanned"
-    : event === "waiting" ? "Nothing is lost while it waits" : percent === null ? "Preparing workload…" : done + " of " + total + " frames analyzed";
+    : event === "waiting" ? "Nothing is lost while it waits" : percent === null ? "Preparing workload…" : done + " of " + total + (total === 1 ? " scene" : " scenes") + " described";
   const remaining = numberOf("estimated_remaining_seconds");
 
   return <section className="analysis-card panel" aria-live="polite">
@@ -67,10 +65,9 @@ function AnalysisProgress({ queued, progress }: { queued: boolean; progress: Rec
       const state = index < phase.stage ? "done" : index === phase.stage ? "active" : "";
       return <div key={name} className={"analysis-step " + state}><span className="analysis-step-icon">{state === "done" ? <Check size={12}/> : state === "active" ? <span className="analysis-step-dot"/> : index + 1}</span><span>{name}</span></div>;
     })}</div>
-    {Boolean(progress.video_path || progress.scene_index || progress.frame_index) && <div className="analysis-current">
+    {Boolean(progress.video_path || progress.scene_index) && <div className="analysis-current">
       {typeof progress.video_path === "string" && <span><b>Video</b> {progress.video_path}</span>}
       {typeof progress.scene_index === "number" && <span><b>Scene</b> {progress.scene_index}{typeof progress.scene_count === "number" ? " of " + progress.scene_count : ""}</span>}
-      {typeof progress.frame_index === "number" && <span><b>Frame</b> {progress.frame_index}{typeof progress.frame_count === "number" ? " of " + progress.frame_count : ""}</span>}
     </div>}
     {remaining > 0 && <p className="analysis-eta">Estimated time remaining: about {Math.max(1, Math.ceil(remaining / 60))} min</p>}
     <p className="analysis-reassurance">You can close this tab. Keep your computer awake, and Docker and Ollama open. If the computer sleeps or the editor restarts, the analysis continues by itself.</p>

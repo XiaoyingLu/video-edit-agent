@@ -5,6 +5,7 @@ from video_edit_agent import resource_manager as resources
 
 def test_vision_model_memory_estimates_and_override(monkeypatch):
     monkeypatch.delenv("OLLAMA_MIN_MEMORY_GB", raising=False)
+    assert resources.required_vision_memory_gb("qwen3-vl:2b-instruct") == 3.0
     assert resources.required_vision_memory_gb("qwen2.5vl:3b") == 6.0
     assert resources.required_vision_memory_gb("qwen2.5vl:7b") == 12.0
 
@@ -18,6 +19,7 @@ def test_ollama_text_and_vision_model_memory_estimates(monkeypatch):
     assert resources.required_ollama_memory_gb("qwen2.5:1.5b") == 2.5
     assert resources.required_ollama_memory_gb("qwen2.5:3b") == 4.0
     assert resources.required_ollama_memory_gb("qwen2.5vl:3b") == 6.0
+    assert resources.required_ollama_memory_gb("qwen3-vl:2b-instruct") == 3.0
 
     monkeypatch.setenv("VIDEO_PLANNER_MIN_MEMORY_GB", "2.0")
     assert resources.required_ollama_memory_gb("qwen2.5:1.5b", "VIDEO_PLANNER_MIN_MEMORY_GB") == 2.0
