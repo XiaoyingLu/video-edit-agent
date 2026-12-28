@@ -27,7 +27,7 @@ export const problemIn = async (response: Response, otherwise: string) => {
 };
 
 /** Send something to save, and return what the API answers. Throws a SaveError. */
-export const sendToSave = async (url: string, method: "PUT" | "PATCH", body: object) => {
+export const sendToSave = async (url: string, method: "PUT" | "PATCH" | "POST", body: object) => {
   const unanswered = () => { throw new SaveError(notResponding, "unanswered"); };
   const response = await fetch(url, {
     method,
@@ -85,6 +85,26 @@ export abstract class AutoSaver<T> {
     if (this.status.state === "outdated") return Promise.reject(new Error(this.status.problem));
     this.saving ??= this.sendAll().finally(() => { this.saving = undefined; });
     return this.saving;
+  }
+
+  /** Let the API change what is saved, after saving what is waiting. Changes made meanwhile wait until it is done. */
+  protected async insteadOfSaving<Result>(work: () => Promise<Result>): Promise<Result> {
+    await this.finish();
+    clearTimeout(this.timer);
+    if (this.status.state === "outdated") throw new Error(this.status.problem);
+    this.report({ state: "saving" });
+    const done = work().finally(() => { this.saving = undefined; });
+    this.saving = done.then(() => undefined, () => undefined);
+    try {
+      const result = await done;
+      this.everSaved = true;
+      return result;
+    } catch (error) {
+      if (error instanceof SaveError && error.reason === "outdated") this.report({ state: "outdated", problem: error.message });
+      throw error;
+    } finally {
+      this.change(this.latest);
+    }
   }
 
   /** Save what is still waiting, before the page shows something else. */

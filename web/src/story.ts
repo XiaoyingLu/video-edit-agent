@@ -5,84 +5,8 @@ export type StoryDraft = { title: string; idea: string; /** Why the director cho
 /** The story in use, in the person's own words. */
 export type AcceptedStory = { title: string; idea: string; beats: { name: string; line: string }[] };
 
-const NEW_CLIP_SECONDS = 8;
-const SHORTEST_CLIP_SECONDS = 1.5;
-
-/** The shortest and longest film a length such as "60–90 seconds" asks for. */
-export const targetSeconds = (label: string): { min: number; max: number } | null => {
-  const numbers = label.match(/\d+(?:\.\d+)?/g)?.map(Number);
-  if (!numbers) return null;
-  const unit = /min/i.test(label) ? 60 : 1;
-  return { min: numbers[0] * unit, max: label.includes("+") ? Infinity : (numbers[1] ?? numbers[0]) * unit };
-};
-
-/** Shorten the longest clips until the film is no longer than asked, keeping the middle of each. */
-export const fitClips = (clips: any[], maxSeconds: number): any[] => {
-  const lengthOf = (clip: any) => clip.end_seconds - clip.start_seconds;
-  const lengths = clips.filter(clip => clip.included).map(lengthOf).sort((a, b) => a - b);
-  if (lengths.reduce((total, length) => total + length, 0) <= maxSeconds) return clips;
-  // Short clips keep their length, and the rest share what is left equally.
-  let left = maxSeconds;
-  let index = 0;
-  while (index < lengths.length && lengths[index] <= left / (lengths.length - index)) left -= lengths[index++];
-  const longest = Math.max(SHORTEST_CLIP_SECONDS, left / (lengths.length - index));
-  return clips.map(clip => {
-    if (!clip.included || lengthOf(clip) <= longest) return clip;
-    const start = clip.start_seconds + (lengthOf(clip) - longest) / 2;
-    return { ...clip, start_seconds: start, end_seconds: start + longest };
-  });
-};
-
-/**
- * Put saved clips in a story's order. A scene the film doesn't use yet gets a new clip.
- * Clips the story leaves out go to the end, switched off, so nothing is lost.
- */
-export const clipsForStory = (clips: any[], scenes: any[], draft: StoryDraft): any[] => {
-  let nextId = Math.max(0, ...clips.map(clip => Number.parseInt(clip.clip_id, 10) || 0)) + 1;
-  const inStory = draft.beats.flatMap((beat, index) => beat.scene_ids.flatMap(sceneId => {
-    const existing = clips.filter(clip => clip.scene_id === sceneId);
-    if (existing.length) {
-      const allOff = existing.every(clip => !clip.included);
-      return existing.map(clip => ({ ...clip, beat: index, included: allOff || clip.included }));
-    }
-    const scene = scenes.find(item => item.scene_id === sceneId);
-    if (!scene) return [];
-    return [{
-      clip_id: String(nextId++),
-      scene_id: sceneId,
-      source_video_path: scene.source_video_path,
-      start_seconds: scene.start_seconds,
-      end_seconds: Math.min(scene.end_seconds, scene.start_seconds + NEW_CLIP_SECONDS),
-      included: true,
-      transition: "Cut",
-      beat: index,
-    }];
-  }));
-  const used = new Set(inStory.map(clip => clip.clip_id));
-  const leftOut = clips.filter(clip => !used.has(clip.clip_id)).map(clip => ({ ...clip, beat: undefined, included: false }));
-  return [...inStory, ...leftOut];
-};
-
-/** What a story did to a clip's in and out points, by clip id. */
-export type Trims = Map<string, { from: [number, number]; to: [number, number] }>;
-
-export const findTrims = (before: any[], after: any[]): Trims => {
-  const trims: Trims = new Map();
-  for (const clip of after) {
-    const old = before.find(item => item.clip_id === clip.clip_id);
-    if (old && (old.start_seconds !== clip.start_seconds || old.end_seconds !== clip.end_seconds)) {
-      trims.set(clip.clip_id, { from: [old.start_seconds, old.end_seconds], to: [clip.start_seconds, clip.end_seconds] });
-    }
-  }
-  return trims;
-};
-
-/** Give shortened clips their length back, except those the person has trimmed since. */
-export const undoTrims = (clips: any[], trims: Trims): any[] => clips.map(clip => {
-  const trim = trims.get(clip.clip_id);
-  if (!trim || clip.start_seconds !== trim.to[0] || clip.end_seconds !== trim.to[1]) return clip;
-  return { ...clip, start_seconds: trim.from[0], end_seconds: trim.from[1] };
-});
+/** The shortest film a length such as "60–90 seconds" asks for, in seconds. */
+export const shortestFilm = (length: string): number => Number(length.match(/\d+(?:\.\d+)?/)?.[0] ?? 0) * (/min/i.test(length) ? 60 : 1);
 
 /**
  * Move a clip past the next one that is in the film, joining its part of the story.

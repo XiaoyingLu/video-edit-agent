@@ -142,13 +142,13 @@ def test_a_saved_film_still_works_after_footage_is_added(footage) -> None:
     footage.scenes = {"old.mp4": [(0, 3), (3, 6)], "new.mp4": [(0, 6)]}
     footage.add("old.mp4")
     assert footage.analyze() == "completed"
-    _save_and_export(footage, revision=0, end=2)
+    _save_and_export(footage, revision=1, end=2)  # The first draft was revision 1.
     before = footage.found()
 
     assert footage.add("new.mp4")["analysis_status"] == "not_started"
 
     assert footage.found() == before
-    _save_and_export(footage, revision=1, end=1.5)
+    _save_and_export(footage, revision=2, end=1.5)
 
 
 def test_only_added_footage_is_analyzed(footage) -> None:

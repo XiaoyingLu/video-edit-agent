@@ -1,37 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildShots, toEditClips, type Shot } from "./edits.ts";
-import { clipsForStory, filmParts, findTrims, fitClips, moveInFilm, targetSeconds, undoTrims, type StoryDraft } from "./story.ts";
-
-const scenes = [0, 1, 2, 3].map(index => ({ scene_id: "s" + index, source_video_path: "source/a.mp4", start_seconds: index * 20, end_seconds: index * 20 + 20 }));
-const clip = (id: number, scene: number, included = true) => ({ clip_id: String(id), scene_id: "s" + scene, source_video_path: "source/a.mp4", start_seconds: scene * 20, end_seconds: scene * 20 + 5, included, transition: "Cut" });
-const draft = (...beats: string[][]): StoryDraft => ({ title: "T", idea: "I", why: "W", why_scene_ids: [], beats: beats.map((scene_ids, index) => ({ name: "Part " + index, line: "Line", scene_ids })) });
-const outline = (clips: any[]) => clips.map(item => [item.clip_id, item.scene_id, item.beat, item.included]);
-
-test("a story orders the clips, and those it leaves out wait at the end, switched off", () => {
-  const clips = [clip(1, 0), clip(2, 1), clip(3, 2)];
-  assert.deepEqual(outline(clipsForStory(clips, scenes, draft(["s2"], ["s0"]))), [
-    ["3", "s2", 0, true], ["1", "s0", 1, true], ["2", "s1", undefined, false],
-  ]);
-});
-
-test("a split clip stays together with its trims, and a switched-off half stays off", () => {
-  const clips = [clip(1, 0), clip(2, 1), clip(3, 0, false)];
-  assert.deepEqual(outline(clipsForStory(clips, scenes, draft(["s1"], ["s0"]))), [
-    ["2", "s1", 0, true], ["1", "s0", 1, true], ["3", "s0", 1, false],
-  ]);
-});
-
-test("a scene that was switched off or unused comes back for the story", () => {
-  const result = clipsForStory([clip(4, 0, false)], scenes, draft(["s0", "s3"]));
-  assert.deepEqual(outline(result), [["4", "s0", 0, true], ["5", "s3", 0, true]]);
-  assert.deepEqual([result[1].start_seconds, result[1].end_seconds], [60, 68]);
-});
+import { filmParts, moveInFilm, shortestFilm } from "./story.ts";
 
 test("story parts survive saving and reopening", () => {
-  const build = (clips: any[]) => buildShots("p", scenes, clips, "", "60 seconds");
-  const shots = build(clipsForStory([clip(1, 0), clip(2, 1)], scenes, draft(["s1"])));
-  const reopened = build(JSON.parse(JSON.stringify(toEditClips(shots))).map((item: any) => ({ ...item, beat: item.beat ?? null })));
+  const clip = { scene_id: "s0", source_video_path: "source/a.mp4", start_seconds: 0, end_seconds: 5 };
+  const build = (clips: any[]) => buildShots("p", [], clips);
+  const shots = build([{ ...clip, clip_id: "2", beat: 0 }, { ...clip, clip_id: "1", included: false }]);
+  const reopened = build(JSON.parse(JSON.stringify(toEditClips(shots))));
   assert.deepEqual(reopened, shots);
   assert.deepEqual(reopened.map(shot => shot.beat), [0, undefined]);
 });
@@ -81,40 +57,6 @@ test("a clip can move into a part of the story that has no clips in the film", (
   assert.deepEqual(outlineOf(moveInFilm(list([1, 0], [2, undefined]), 2, -1, 2)), [[1, 0], [2, 1]]);
 });
 
-test("the target length is read from the project's label", () => {
-  assert.deepEqual(targetSeconds("60–90 seconds"), { min: 60, max: 90 });
-  assert.deepEqual(targetSeconds("2–3 minutes"), { min: 120, max: 180 });
-  assert.deepEqual(targetSeconds("30 seconds"), { min: 30, max: 30 });
-  assert.deepEqual(targetSeconds("5+ minutes"), { min: 300, max: Infinity });
-  assert.equal(targetSeconds("As long as it needs"), null);
-});
-
-const timed = (...seconds: number[]) => seconds.map((length, index) => ({ clip_id: String(index), start_seconds: 10, end_seconds: 10 + length, included: true }));
-const lengths = (clips: any[]) => clips.map(item => Math.round((item.end_seconds - item.start_seconds) * 1000) / 1000);
-
-test("a story that is too long has its longest clips shortened, around their middle", () => {
-  const result = fitClips(timed(30, 4, 20), 24);
-  assert.deepEqual(lengths(result), [10, 4, 10]);
-  assert.deepEqual([result[0].start_seconds, result[0].end_seconds], [20, 30]);
-});
-
-test("a story that fits is left alone, and switched-off clips don't count", () => {
-  const clips = timed(5, 5);
-  assert.deepEqual(fitClips(clips, 10), clips);
-  const withOff = [...clips, { ...timed(60)[0], included: false }];
-  assert.deepEqual(fitClips(withOff, 10), withOff);
-});
-
-test("clips are never cut shorter than a second and a half", () => {
-  assert.deepEqual(lengths(fitClips(timed(9, 9, 1), 2)), [1.5, 1.5, 1]);
-});
-
-test("another story starts from the clips as they were before the last one shortened them", () => {
-  const clips = timed(30, 4, 20);
-  const fitted = fitClips(clips, 24);
-  const trims = findTrims(clips, fitted);
-  assert.deepEqual(undoTrims(fitted, trims), clips);
-  // A clip the person has trimmed since keeps their trim.
-  const edited = fitted.map((item, index) => index === 0 ? { ...item, end_seconds: 25 } : item);
-  assert.deepEqual(lengths(undoTrims(edited, trims)), [5, 4, 20]);
+test("the shortest film is read from the length asked for", () => {
+  assert.deepEqual(["60–90 seconds", "2–3 minutes", "30 seconds", "5+ minutes", "As long as it needs"].map(shortestFilm), [60, 120, 30, 300, 0]);
 });

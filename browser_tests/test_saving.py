@@ -309,7 +309,7 @@ def test_a_film_can_be_exported_during_an_analysis_that_then_fails(
 def test_a_failed_analysis_without_a_saved_film_only_offers_a_retry(
     film: Page, fail_analysis: Callable[[], Path]
 ) -> None:
-    fail_analysis()
+    (fail_analysis() / "edit.json").unlink()
 
     _open_project(film)
 

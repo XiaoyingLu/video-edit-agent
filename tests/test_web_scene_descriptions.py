@@ -300,6 +300,23 @@ def test_a_stopped_ollama_fails_the_analysis_and_not_the_scenes_left(trip) -> No
     assert [scene["problem"] for scene in trip.found()["scenes"]] == [None, None]
 
 
+def test_a_finished_analysis_saves_the_first_draft_without_an_open_page(trip) -> None:
+    trip.ollama.first_answers = [BAD, BAD]
+    trip.add_footage()
+    assert trip.analyze()["analysis_status"] == "completed"
+
+    drafted = trip.client.get(f"{trip.url}/edit").json()
+    scenes = trip.found()["scenes"]
+    assert [clip["scene_id"] for clip in drafted["clips"]] == [
+        scene["scene_id"] for scene in scenes
+    ]
+    assert [clip["included"] for clip in drafted["clips"]] == [False, True]
+
+    # Describing the other Scene later leaves the film as it is.
+    assert trip.analyze()["analysis_status"] == "completed"
+    assert trip.client.get(f"{trip.url}/edit").json() == drafted
+
+
 def test_portrait_pictures_are_no_bigger_than_landscape_ones(trip) -> None:
     trip.add_footage(size="180x320")
     trip.analyze()

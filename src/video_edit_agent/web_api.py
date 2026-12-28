@@ -38,6 +38,7 @@ from .config import get_setting
 from .editing.ollama_client import ModelClientError, OllamaClient
 from .editing.timeline_schemas import DraftTimelineClip, ProjectDraftTimeline
 from .editing.web_transitions import plan_transitions
+from .film_draft import cut_story, first_draft, usable_beats
 from .film_story import FilmStoryError, StoryIdea, choose_models, write_film_story
 from .jobs import JobKind, Jobs, made_progress
 from .media import discover_videos, probe_video
@@ -168,8 +169,26 @@ class Edit(BaseModel):
 
 
 class EditSave(Edit):
+    # A page without Clips leaves them out, so that it can't remove a draft it doesn't know about.
+    clips: list[EditClip] = Field(default=[], max_length=2000)
     # The saved revision these changes were made to. 0 means nothing was saved yet.
     revision: int = Field(ge=0)
+
+
+class DirectorBeat(AcceptedBeat):
+    scene_ids: list[str] = Field(max_length=2000)
+
+
+class DirectorStory(AcceptedStory):
+    """A story that the AI director wrote, with the Scenes of each beat."""
+
+    beats: list[DirectorBeat] = Field(max_length=20)
+
+
+class DraftRequest(BaseModel):
+    # The saved revision that the draft replaces.
+    revision: int = Field(ge=0)
+    story: DirectorStory
 
 
 class ExportRequest(BaseModel):
@@ -453,6 +472,9 @@ def open_project(project_id: str) -> dict:
     with _project_lock:
         project = {**_read_project(path), "opened_at": datetime.now(UTC).isoformat()}
         _write_project(path, project)  # Opening isn't a change, so updated_at stays.
+    if project.get("analysis_status") == "completed":
+        # Earlier editors saved a first draft only once the person changed it.
+        _save_first_draft(path)
     _jobs.open_project(project_id)
     return project
 
@@ -518,6 +540,7 @@ def _run_project_analysis(project_id: str, pause_point: Callable[[], None]) -> N
         write_json_atomic(artifact, result.model_dump(mode="json"))
         (path / ".video-agent" / "understanding-checkpoint.json").unlink(missing_ok=True)
         remove_unused_frames(path)
+        _save_first_draft(path)
         set_analysis(
             "completed",
             {
@@ -785,16 +808,110 @@ def save_edit(project_id: str, request: EditSave) -> dict:
         # A save can arrive twice, when the answer to the first one was lost.
         if saved["revision"] and all(saved[name] == value for name, value in changes.items()):
             return saved
-        _check_revision(saved, request.revision)
+        # The app saves the first draft by itself. A page that doesn't know yet can still save
+        # its other choices, because the person can't have changed the draft.
+        missed_draft = (
+            saved.get("is_first_draft")
+            and "clips" not in changes
+            and request.revision == saved["revision"] - 1
+        )
+        if not missed_draft:
+            _check_revision(saved, request.revision)
         _check_clips(path, request.clips)
-        edit = {
-            "format_version": EDIT_FORMAT_VERSION,
-            "revision": request.revision + 1,
-            "story": saved["story"],
-            "previous": saved["previous"],
-            **changes,
-        }
-        write_json_atomic(path / EDIT, edit)
+        edit = _write_edit(path, saved, changes)
+        _update_project(path, lambda _project: None)  # Refresh updated_at.
+    return edit
+
+
+def _write_edit(path: Path, saved: dict, changes: dict) -> dict:
+    """Save changes to the Edit as its next revision. Hold the lock since reading it."""
+    edit = {
+        **saved,
+        "format_version": EDIT_FORMAT_VERSION,
+        "revision": saved["revision"] + 1,
+        "is_first_draft": False,
+        **changes,
+    }
+    write_json_atomic(path / EDIT, edit)
+    return edit
+
+
+def _found_scenes(path: Path) -> list[dict]:
+    """Return the Scenes of the last analysis that finished."""
+    understanding = path / ".video-agent" / "understanding.json"
+    return json.loads(understanding.read_text(encoding="utf-8")).get("scenes", [])
+
+
+def _as_saved(clips: list[dict]) -> list[dict]:
+    checked = [EditClip.model_validate(clip) for clip in clips]
+    return [clip.model_dump(mode="json", exclude_none=True) for clip in checked]
+
+
+def _save_first_draft(path: Path) -> None:
+    """Give a project its first film, chosen from the description, if it has never had one."""
+    try:
+        with _project_lock:
+            saved = _read_edit(path)
+            if saved["clips"]:
+                return
+            project = _read_project(path)
+            clips = first_draft(
+                _found_scenes(path),
+                project.get("brief") or "",
+                project.get("target_duration") or "",
+            )
+            if clips:
+                _write_edit(path, saved, {"clips": _as_saved(clips), "is_first_draft": True})
+    except HTTPException as exc:
+        _LOGGER.info("Project %s gets no first draft: %s", path.name, exc.detail)
+    except Exception:
+        # The analysis is still good, and opening the project tries again.
+        _LOGGER.exception("Could not make a first draft for project %s", path.name)
+
+
+@app.post("/api/projects/{project_id}/draft")
+def use_story(project_id: str, request: DraftRequest) -> dict:
+    """Cut the film from a story. "Go back" returns to the film that was saved before it."""
+    path = _project_path(project_id)
+    with _project_lock:
+        project = _read_project(path)
+        saved = _read_edit(path)
+        _check_revision(saved, request.revision)
+        try:
+            scenes = _found_scenes(path)
+        except FileNotFoundError as exc:
+            raise HTTPException(
+                status_code=409, detail="Analyze the footage before using a story"
+            ) from exc
+        story = request.story.model_dump(mode="json")
+        beats = usable_beats(story["beats"], scenes)
+        if not beats:
+            raise HTTPException(
+                status_code=409,
+                detail="None of this story's Scenes can be used any more. Ask the AI director "
+                "for another story.",
+            )
+        clips, trims = cut_story(
+            saved["clips"],
+            scenes,
+            beats,
+            length=project.get("target_duration") or "",
+            trims=saved.get("story_trims") or {},
+            scene_of=lambda clip: _scene_of(EditClip.model_validate(clip), scenes),
+        )
+        _check_clips(path, [EditClip.model_validate(clip) for clip in clips])
+        words = [{"name": beat["name"], "line": beat["line"]} for beat in beats]
+        before = {"clips": saved["clips"], "story": saved["story"]} if saved["clips"] else None
+        edit = _write_edit(
+            path,
+            saved,
+            {
+                "clips": _as_saved(clips),
+                "story": {**story, "beats": words},
+                "previous": before,
+                "story_trims": trims,
+            },
+        )
         _update_project(path, lambda _project: None)  # Refresh updated_at.
     return edit
 

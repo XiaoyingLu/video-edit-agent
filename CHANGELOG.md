@@ -8,6 +8,10 @@ semantic-versioning history.
 
 ## Unreleased
 
+- The server makes the first draft and cuts the film from a story, so neither needs an open
+  page. The first draft is saved as soon as the footage is analyzed. Changing the description or
+  length later never changes it. Changes made while a story is being applied are kept for
+  "Go back", and a story that can't be used leaves the film as it was.
 - One video or Scene that fails no longer stops the analysis. A Scene that can't be described
   says "No description": the first draft and the AI director leave it out, and it can still be
   used by hand. A video that can't be read is named, with the reason. "Try again" does only
