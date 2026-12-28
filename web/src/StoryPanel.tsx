@@ -70,6 +70,8 @@ type Props = {
   /** Missing when the last analysis has not finished, because the director needs it. */
   onAsk?: () => void;
   onUse: (draft: StoryDraft) => void;
+  /** The film is being cut from the story. */
+  using: boolean;
   onEdit: (story: AcceptedStory) => void;
   /** Swap the film with the one before it. Missing when there is none. */
   onGoBack?: () => void;
@@ -77,7 +79,7 @@ type Props = {
   tooShort?: string;
 };
 
-export function StoryPanel({ stories, draftOpen, onDraftOpen, story, pictureOf, onAsk, onUse, onEdit, onGoBack, tooShort }: Props) {
+export function StoryPanel({ stories, draftOpen, onDraftOpen, story, pictureOf, onAsk, onUse, using, onEdit, onGoBack, tooShort }: Props) {
   const { status, progress, error } = stories;
   const idle = status !== "running";
   const draft = idle && (draftOpen ?? !story) ? stories.draft : null;
@@ -103,7 +105,7 @@ export function StoryPanel({ stories, draftOpen, onDraftOpen, story, pictureOf, 
         <div><b>{beat.name}</b><p>{beat.line}</p></div>
       </li>)}</ol>
       <div className="story-actions">
-        <button className="primary-button" onClick={() => { onUse(draft); onDraftOpen(false); }}>Use this story</button>
+        <button className="primary-button" disabled={using} onClick={() => onUse(draft)}>Use this story</button>
         {status !== "failed" && askAgain}
         <button className="story-quiet" onClick={() => onDraftOpen(false)}>{story ? "Keep my story" : "Not now"}</button>
       </div>

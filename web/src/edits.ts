@@ -120,56 +120,11 @@ export const toEditClips = (shots: Shot[]) => shots.filter(shot => shot.sceneId 
   beat: shot.beat,
 }));
 
-/** The first draft's scenes. Those the AI couldn't describe are there too, but left out of the film. */
-const firstDraft = (scenes: any[], brief: string, duration: string) => {
-  const chosen = new Map(selectScenesForBrief(scenes.filter(scene => !scene.problem), brief, duration).map(scene => [scene.scene_id, scene]));
-  return scenes.flatMap(scene => scene.problem ? [{ ...scene, included: false }] : chosen.get(scene.scene_id) ?? []);
-};
-
-const selectScenesForBrief = (scenes: any[], briefText: string, durationLabel: string) => {
-  if (scenes.length === 0) return scenes;
-  const stopWords = new Set(["the", "and", "for", "with", "from", "that", "this", "into", "your", "film", "video", "some", "few", "make", "want", "about", "then", "than", "over", "under", "while", "there", "their", "have", "keep", "more", "less"]);
-  const terms = [...new Set((briefText.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter(word => word.length > 2 && !stopWords.has(word)))];
-  const durationNumbers = durationLabel.match(/\d+(?:\.\d+)?/g)?.map(Number) ?? [];
-  const durationUnit = /min/i.test(durationLabel) ? 60 : 1;
-  const targetSeconds = durationNumbers.length > 1
-    ? (durationNumbers[0] + durationNumbers[1]) / 2 * durationUnit
-    : durationNumbers.length === 1 ? durationNumbers[0] * durationUnit : 75;
-  const ranked = scenes.map((scene, index) => {
-    const summary = String(scene.summary ?? "").toLowerCase();
-    const details = [scene.story_function, scene.dominant_mood, scene.primary_subject, scene.temporal_summary, scene.setting]
-      .filter(Boolean).join(" ").toLowerCase();
-    const score = terms.reduce((total, term) => total + (summary.includes(term) ? 3 : details.includes(term) ? 1 : 0), 0);
-    const confidence = (scene.observations ?? []).reduce((sum: number, item: any) => sum + Number(item.confidence ?? 0), 0)
-      / Math.max(1, (scene.observations ?? []).length);
-    return { scene, index, score: score || confidence };
-  });
-  ranked.sort((a, b) => b.score - a.score || a.index - b.index);
-  const selected: Array<{ scene: any; index: number; used: number }> = [];
-  let remaining = Math.max(1, targetSeconds);
-  for (const item of ranked) {
-    if (remaining <= 0.5) break;
-    const available = Math.max(0, Number(item.scene.end_seconds) - Number(item.scene.start_seconds));
-    if (!available) continue;
-    const used = Math.min(available, remaining);
-    selected.push({ ...item, used });
-    remaining -= used;
-  }
-  return selected
-    .sort((a, b) => a.index - b.index)
-    .map(({ scene, used }) => ({
-      ...scene,
-      end_seconds: Math.min(Number(scene.end_seconds), Number(scene.start_seconds) + Math.max(0.1, used)),
-    }));
-};
-
 /**
  * Build the film from detected scenes and the Clips of the saved Edit.
  * Saved clips keep their exact footage, even if analyzing it again has moved the scenes.
- * Only a project without any gets a first draft, chosen from the brief.
  */
-export const buildShots = (projectId: string, scenes: any[], savedClips: any[], brief: string, duration: string): Shot[] => {
-  const clips = savedClips.length ? savedClips : firstDraft(scenes, brief, duration);
+export const buildShots = (projectId: string, scenes: any[], clips: any[]): Shot[] => {
   let nextId = 1;
   const shots = clips.map((clip): Shot => {
     const savedId = Number.parseInt(clip.clip_id ?? "", 10);

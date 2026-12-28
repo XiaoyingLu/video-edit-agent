@@ -11,19 +11,11 @@ const scene = (index: number, summary: string) => ({
   summary,
 });
 const scenes = [scene(0, "city"), scene(1, "lake"), scene(2, "lake mountain")];
-const build = (savedClips: any[], duration = "60-90 seconds") => buildShots("p", scenes, savedClips, "lake mountain", duration);
-
-test("a new project uses scenes in detection order", () => {
-  assert.deepEqual(build([]).map(shot => [shot.id, shot.sceneId]), [[1, "s0"], [2, "s1"], [3, "s2"]]);
-});
-
-test("a short target length picks the scenes that best match the brief", () => {
-  const picked = build([], "15 seconds").map(shot => [shot.sceneId, shot.end - shot.start]);
-  assert.deepEqual(picked, [["s1", 5], ["s2", 10]]);
-});
+const build = (savedClips: any[]) => buildShots("p", scenes, savedClips);
+const film = [0, 1, 2].map(index => ({ clip_id: String(index + 1), scene_id: "s" + index, source_video_path: "source/a.mp4", start_seconds: index * 10, end_seconds: index * 10 + 10 }));
 
 test("order, splits, exclusions and transitions survive saving and reopening", () => {
-  const [first, second, third] = build([]);
+  const [first, second, third] = build(film);
   const saved = toEditClips([
     { ...third, transition: "Wipe" },
     { ...first, end: 5, duration: 5 },
@@ -31,7 +23,7 @@ test("order, splits, exclusions and transitions survive saving and reopening", (
     { ...first, id: 4, start: 5, duration: 5 },
   ]);
   const reloaded = JSON.parse(JSON.stringify(saved));
-  assert.deepEqual(toEditClips(build(reloaded, "15 seconds")), saved);
+  assert.deepEqual(toEditClips(build(reloaded)), saved);
 });
 
 test("older saves default to a cut", () => {
@@ -39,16 +31,11 @@ test("older saves default to a cut", () => {
   assert.deepEqual([shot.id, shot.sceneId, shot.transition, shot.selected], [3, "s2", "Cut", true]);
 });
 
-test("a scene without a description waits outside the first draft, and can be put back", () => {
-  const found = [scene(0, "lake"), { ...scene(1, ""), problem: "No answer." }, scene(2, "lake mountain")];
-  const draft = buildShots("p", found, [], "lake", "60-90 seconds");
-  assert.deepEqual(draft.map(shot => [shot.id, shot.sceneId, shot.selected, shot.undescribed]), [[1, "s0", true, false], [2, "s1", false, true], [3, "s2", true, false]]);
-  assert.equal(draft[1].title, "No description");
-  assert.deepEqual([draft[1].start, draft[1].end], [10, 20]);
-  // A short film leaves out other scenes, but this one is still offered.
-  assert.deepEqual(buildShots("p", found, [], "lake", "5 seconds").map(shot => shot.sceneId), ["s0", "s1"]);
-  // It is described once trying again has worked.
-  assert.deepEqual(describeShots("p", [scene(1, "a river")], [draft[1]]).map(shot => [shot.title, shot.undescribed, shot.selected]), [["a river", false, false]]);
+test("a scene without a description says so until trying again has worked", () => {
+  const failed = { ...scene(1, ""), problem: "No answer." };
+  const [clip] = buildShots("p", [failed], [film[1]]);
+  assert.deepEqual([clip.title, clip.undescribed], ["No description", true]);
+  assert.deepEqual(describeShots("p", [scene(1, "a river")], [clip]).map(shot => [shot.title, shot.undescribed]), [["a river", false]]);
 });
 
 const sceneExamples: { name: string; scenes: [string, number, number][]; clip: [string, number, number]; scene: number | null; limits: [number, number] }[] = JSON.parse(
@@ -61,7 +48,7 @@ for (const example of sceneExamples) {
     }));
     const [video, start, end] = example.clip;
     const saved = { clip_id: "7", scene_id: "old", source_video_path: video, start_seconds: start, end_seconds: end, included: true, transition: "Wipe" };
-    const shots = buildShots("p", moved, [saved], "", "60 seconds");
+    const shots = buildShots("p", moved, [saved]);
     assert.equal(shots.length, 1);
     assert.deepEqual([shots[0].id, shots[0].sourceVideoPath, shots[0].start, shots[0].end], [7, video, start, end]);
     assert.equal(shots[0].title, example.scene === null ? "No description" : "Scene " + example.scene);
@@ -85,7 +72,7 @@ const examples: { name: string; clips: [number, string][]; overlaps: number[]; s
 );
 for (const example of examples) {
   test("film length matches the export: " + example.name, () => {
-    const [template] = build([]);
+    const [template] = build(film);
     const shots = example.clips.map(([duration, transition], index) => ({ ...template, id: index + 1, duration, transition }));
     assert.deepEqual(transitionOverlaps(shots), example.overlaps);
     assert.ok(Math.abs(filmSeconds(shots) - example.film_seconds) < 1e-6);
@@ -96,7 +83,7 @@ for (const example of examples) {
 }
 
 test("excluded clips are skipped when finding the first clip and the film length", () => {
-  const [first, second, third] = build([]);
+  const [first, second, third] = build(film);
   const shots = [{ ...first, selected: false }, { ...second, transition: "Wipe" }, { ...third, transition: "Slide" }];
   assert.equal(filmPlaces(shots)[0].shot.id, second.id);
   assert.equal(filmSeconds(shots), 19.5);
@@ -104,7 +91,7 @@ test("excluded clips are skipped when finding the first clip and the film length
 });
 
 test("splitting keeps the transition on the first half only", () => {
-  const [first, second, third] = build([]);
+  const [first, second, third] = build(film);
   const shots = splitShot([first, { ...second, transition: "Wipe" }, third], second.id);
   assert.deepEqual(
     shots.map(shot => [shot.id, shot.start, shot.end, shot.duration, shot.transition]),

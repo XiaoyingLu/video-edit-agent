@@ -17,7 +17,7 @@ export class DetailsSaver extends AutoSaver<Details> {
   private kept: Partial<Details>;
   savedName: string;
 
-  constructor(private projectId: string, opened: Details, /** Keep the film as it is before a detail that a first draft is made from changes. */ private keepFilm: () => Promise<void>) {
+  constructor(private projectId: string, opened: Details) {
     super(opened, false);
     this.kept = opened;
     this.savedName = opened.name;
@@ -33,7 +33,6 @@ export class DetailsSaver extends AutoSaver<Details> {
   protected async send() {
     const changes = this.changes();
     if (changes.name === "") throw new Error("A project needs a name.");
-    if (changes.brief !== undefined || changes.target_duration !== undefined) await this.keepFilm();
     try {
       await sendToSave("/api/projects/" + this.projectId, "PATCH", changes);
       this.kept = { ...this.kept, ...changes };

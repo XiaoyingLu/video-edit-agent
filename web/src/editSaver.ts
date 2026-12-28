@@ -1,6 +1,6 @@
 import { AutoSaver, problemIn, SaveError, sendToSave } from "./autoSaver";
 import type { toEditClips } from "./edits";
-import type { AcceptedStory } from "./story";
+import type { AcceptedStory, StoryDraft } from "./story";
 
 export const shapes = ["16:9", "9:16", "1:1"] as const;
 export type Shape = typeof shapes[number];
@@ -30,7 +30,7 @@ export class EditSaver extends AutoSaver<Edit> {
   /** Sent without getting an answer, so it may or may not be saved. */
   private unanswered?: Edit;
 
-  constructor(private projectId: string, private savedRevision: number, opened: Edit, /** Whether the saved film has Clips. Without them, opening the project makes a first draft. */ private clipsSaved: boolean) {
+  constructor(private projectId: string, private savedRevision: number, opened: Edit) {
     super(opened, savedRevision > 0);
     this.kept = contentOf(opened);
   }
@@ -38,12 +38,17 @@ export class EditSaver extends AutoSaver<Edit> {
   /** The last saved revision. */
   get revision() { return this.savedRevision; }
 
-  /** Save a first draft that isn't saved yet, because opening the project would make it again from the project's details. */
-  async keepDraft() {
-    if (this.clipsSaved || !this.latest.clips.length || this.getStatus().state === "outdated") return;
-    await this.save().catch(error => {
-      // Another tab has saved the film, so it is kept.
-      if (this.getStatus().state !== "outdated") throw error;
+  /** Have the film cut from a story, and return the Edit to show. The film as it is now becomes the one before it. */
+  useStory(story: StoryDraft): Promise<Edit> {
+    return this.insteadOfSaving(async () => {
+      const { revision, shape, story: words, previous, clips }: SavedEdit = await sendToSave("/api/projects/" + this.projectId + "/draft", "POST", { revision: this.savedRevision, story });
+      const cut: Edit = { shape, story: words, previous, clips };
+      // What the person changed while waiting isn't in the film that the API kept.
+      const now = this.latest;
+      this.latest = this.hasChanges() ? { ...cut, shape: now.shape, previous: { clips: now.clips, story: now.story } } : cut;
+      this.savedRevision = revision;
+      this.kept = contentOf(cut);
+      return this.latest;
     });
   }
 
@@ -54,11 +59,12 @@ export class EditSaver extends AutoSaver<Edit> {
     const edit = this.unanswered ?? this.latest;
     if (edit.clips.some(clip => clip.end_seconds <= clip.start_seconds)) throw new Error("A Clip must end after it starts.");
     try {
-      const saved = await sendToSave("/api/projects/" + this.projectId + "/edit", "PUT", { ...edit, revision: this.savedRevision });
+      // Without Clips, leave them out: the first draft may have been saved since.
+      const clips = edit.clips.length ? edit.clips : undefined;
+      const saved = await sendToSave("/api/projects/" + this.projectId + "/edit", "PUT", { ...edit, clips, revision: this.savedRevision });
       this.unanswered = undefined;
       this.savedRevision = saved.revision;
       this.kept = contentOf(edit);
-      this.clipsSaved = edit.clips.length > 0;
     } catch (error) {
       this.unanswered = error instanceof SaveError && error.reason === "unanswered" ? edit : undefined;
       throw error;

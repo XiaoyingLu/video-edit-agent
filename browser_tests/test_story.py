@@ -6,7 +6,7 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Page, Route, expect
 
 from tests.fake_ollama import FakeOllama
 
@@ -24,6 +24,10 @@ def _lengths(page: Page) -> list[str]:
     return page.locator(".strip-clip small").all_inner_texts()
 
 
+def _expect_lengths(page: Page, lengths: list[str]) -> None:
+    expect(page.locator(".strip-clip small")).to_have_text(lengths)
+
+
 def test_use_a_story_change_its_words_and_go_back(
     page: Page, ollama: FakeOllama, make_footage, create_project
 ) -> None:
@@ -39,14 +43,14 @@ def test_use_a_story_change_its_words_and_go_back(
     expect(page.get_by_text("I noticed Nap.")).to_be_visible()
     expect(page.get_by_text("Try another story")).to_have_count(0)
     # Nothing changes until the story is used.
-    assert _lengths(page) == first_order
+    _expect_lengths(page, first_order)
 
     page.get_by_role("button", name="Use this story").click()
     left_out = page.get_by_role("list", name="Left out").get_by_role("listitem")
     expect(left_out).to_have_count(1)
     expect(left_out).to_contain_text(first_order[1].replace("s", " sec"))
     story_order = [first_order[index] for index in (2, 0, 3)]
-    assert _lengths(page) == story_order
+    _expect_lengths(page, story_order)
 
     # The person's own words are kept with the project.
     line = page.get_by_role("textbox", name="Part line").first
@@ -58,18 +62,18 @@ def test_use_a_story_change_its_words_and_go_back(
     page.get_by_role("button", name="All projects").click()
     page.locator("button", has_text="Tiny film").last.click()
     expect(page.get_by_role("textbox", name="Part line").first).to_have_value("My own words")
-    assert _lengths(page) == story_order
+    _expect_lengths(page, story_order)
 
     # Asking again gives another story. The film stays until it is used, and that can be undone.
     ollama.answer = _story("Lunch", 4, 2, 1)
     page.get_by_role("button", name="Ask for another story").click()
     expect(page.get_by_role("heading", name="Lunch", exact=True)).to_be_visible(timeout=30_000)
-    assert _lengths(page) == story_order
+    _expect_lengths(page, story_order)
     page.get_by_role("button", name="Use this story").click()
     expect(page.get_by_role("textbox", name="Part line").first).to_have_value("Line 4.")
     expect(page.get_by_text("All changes saved")).to_be_visible()
     second_order = [first_order[index] for index in (3, 1, 0)]
-    assert _lengths(page) == second_order
+    _expect_lengths(page, second_order)
 
     # The film before it is still there after a reload, and going back again returns.
     page.reload()
@@ -78,10 +82,10 @@ def test_use_a_story_change_its_words_and_go_back(
     go_back = page.get_by_role("button", name="Go back")
     go_back.click()
     expect(page.get_by_role("textbox", name="Part line").first).to_have_value("My own words")
-    assert _lengths(page) == story_order
+    _expect_lengths(page, story_order)
     go_back.click()
     expect(page.get_by_role("textbox", name="Part line").first).to_have_value("Line 4.")
-    assert _lengths(page) == second_order
+    _expect_lengths(page, second_order)
 
 
 def test_going_back_keeps_the_shape_and_changes_made_just_before(
@@ -104,12 +108,48 @@ def test_going_back_keeps_the_shape_and_changes_made_just_before(
 
     page.get_by_role("button", name="Go back").click()
 
-    assert _lengths(page)[0] == "1.5s"
+    expect(page.locator(".strip-clip small").first).to_have_text("1.5s")
     expect(page.get_by_role("textbox", name="Part line")).to_have_count(0)
     expect(page.get_by_text("All changes saved")).to_be_visible()
     page.get_by_role("button", name="Export Preview & export").click()
     shape = page.get_by_role("combobox").filter(has_text="9:16")
     expect(shape.locator("option:checked")).to_have_text("9:16")
+
+
+def test_changes_made_while_the_film_is_cut_are_kept_for_go_back(
+    page: Page, ollama: FakeOllama, make_footage, open_edit
+) -> None:
+    open_edit(*[make_footage(f"{seconds}.mp4", ["red"], seconds) for seconds in (2, 3, 4)])
+    page.get_by_role("button", name="Story", exact=True).click()
+    ollama.answer = _story("Nap", 3, 2, 1)
+    page.get_by_role("button", name="Ask the director").click()
+    use = page.get_by_role("button", name="Use this story")
+    expect(use).to_be_visible(timeout=30_000)
+
+    # A cut that fails leaves the film as it is, and the story can be used again.
+    page.route("**/api/projects/*/draft", lambda route: route.abort())
+    use.click()
+    expect(page.get_by_role("alert")).to_contain_text("Your film stays as it was")
+    _expect_lengths(page, ["2.0s", "3.0s", "4.0s"])
+    page.unroute("**/api/projects/*/draft")
+
+    waiting: list[Route] = []
+    page.route("**/api/projects/*/draft", waiting.append)
+    with page.expect_request("**/api/projects/*/draft"):
+        use.click()
+    expect(use).to_be_disabled()
+    page.get_by_role("button", name="Clips", exact=True).click()
+    page.get_by_role("spinbutton", name="OUT").fill("1.5")
+    _expect_lengths(page, ["1.5s", "3.0s", "4.0s"])
+    waiting[0].continue_()
+
+    _expect_lengths(page, ["4.0s", "3.0s", "2.0s"])
+    expect(page.get_by_text("All changes saved")).to_be_visible()
+    page.reload()
+    page.get_by_role("button", name="All projects").click()
+    page.locator("button", has_text="Tiny film").last.click()
+    page.get_by_role("button", name="Go back").click()
+    _expect_lengths(page, ["1.5s", "3.0s", "4.0s"])
 
 
 def test_a_stopped_ollama_is_explained_and_can_be_tried_again(
@@ -131,12 +171,12 @@ def test_a_story_keeps_to_the_length_asked_for(
     page.get_by_role("combobox").filter(has_text="2–3 minutes").select_option("2–3 minutes")
     create_project(*footage)
     expect(page.locator(".strip-clip")).to_have_count(3, timeout=ANALYSIS_TIMEOUT_MS)
-    assert _lengths(page) == ["28.0s", "40.0s", "5.0s"]  # In the order of the file names.
+    _expect_lengths(page, ["28.0s", "40.0s", "5.0s"])  # In the order of the file names.
 
     ollama.answer = _story("Nap", 3, 2, 1)
     page.get_by_role("button", name="Ask the director").click()
     page.get_by_role("button", name="Use this story").click(timeout=30_000)
-    assert _lengths(page) == ["5.0s", "40.0s", "28.0s"]
+    _expect_lengths(page, ["5.0s", "40.0s", "28.0s"])
     expect(page.get_by_text("You asked for 2–3 minutes")).to_be_visible()
 
     # Ask for a shorter film.
@@ -146,7 +186,7 @@ def test_a_story_keeps_to_the_length_asked_for(
     for _ in range(2):  # Using it again must not shorten the Clips again.
         page.get_by_role("button", name="See the director's story").click()
         page.get_by_role("button", name="Use this story").click()
-        assert _lengths(page) == ["5.0s", "27.5s", "27.5s"]
+        _expect_lengths(page, ["5.0s", "27.5s", "27.5s"])
 
 
 def test_a_story_stays_during_an_analysis(
@@ -181,5 +221,5 @@ def test_a_story_stays_during_an_analysis(
     page.wait_for_timeout(1000)  # The stories are loaded again.
     expect(line).to_have_value("My own words")
     expect(line).to_be_focused()
-    assert _lengths(page) == first_order[::-1]
+    _expect_lengths(page, first_order[::-1])
     expect(page.get_by_role("button", name="Go back")).to_be_visible()
