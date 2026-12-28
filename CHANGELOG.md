@@ -8,6 +8,10 @@ semantic-versioning history.
 
 ## Unreleased
 
+- One video or Scene that fails no longer stops the analysis. A Scene that can't be described
+  says "No description": the first draft and the AI director leave it out, and it can still be
+  used by hand. A video that can't be read is named, with the reason. "Try again" does only
+  what failed. If nothing worked, the analysis says so.
 - Analyzing footage asks the vision model once for each Scene instead of four times, and
   progress counts Scenes. Portrait videos no longer take longer than landscape ones. The new
   default model is `qwen3-vl:2b-instruct`, which allows commercial use; get it with

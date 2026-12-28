@@ -416,7 +416,7 @@ def test_analysis_keeps_project_changes_made_while_running(tmp_path: Path, monke
 
     def fake_understand_folder(_folder, *, provider, extend, progress_callback):
         web_api._update_project(path, lambda saved: saved.update(name="Renamed"))
-        progress_callback("scene_completed", {"reused": False})
+        progress_callback("scene_completed", {"reused": False, "described": True})
         return SimpleNamespace(video_count=1, scene_count=0, model_dump=lambda mode: {})
 
     monkeypatch.setattr(

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, Check, Clapperboard, Film, FolderOpen, Scissors, Sparkles, X } from "lucide-react";
-import { AnalysisStatus } from "./AnalysisStatus";
+import { AnalysisStatus, type FailedVideo } from "./AnalysisStatus";
 import { notResponding, problemIn, sendToSave } from "./autoSaver";
 import { CreatePage } from "./CreatePage";
 import { detailsOf, DetailsSaver, emptyDetails, type Details } from "./detailsSaver";
@@ -17,14 +17,16 @@ import { ProjectLibrary } from "./ProjectLibrary";
 import { StoryPanel, useStories } from "./StoryPanel";
 import { TopBar } from "./TopBar";
 
-type LoadedFilm = { scenes: any[]; shots: Shot[]; saver: EditSaver };
+type Analysis = { scenes: any[]; failedVideos: FailedVideo[] };
+type LoadedFilm = Analysis & { shots: Shot[]; saver: EditSaver };
 
-/** The Scenes from the last analysis that finished, or null when there isn't one. */
-const loadScenes = async (projectId: string): Promise<any[] | null> => {
+/** What the last analysis that finished has found, or null when there isn't one. */
+const loadAnalysis = async (projectId: string): Promise<Analysis | null> => {
   const response = await fetch("/api/projects/" + projectId + "/analysis");
   if (response.status === 404) return null;
   if (!response.ok) throw new Error("Could not load the analysis");
-  return (await response.json()).scenes ?? [];
+  const { scenes, failed_videos } = await response.json();
+  return { scenes: scenes ?? [], failedVideos: failed_videos ?? [] };
 };
 
 type Stage = "Create" | "Edit" | "Export";
@@ -55,7 +57,9 @@ export default function App() {
   const [projectId, setProjectId] = useState<string | null>(null);
   const openName = projectId ? details.name.trim() || (detailsSaver?.savedName ?? "") : "";
   const [hasMedia, setHasMedia] = useState(false);
+  const [failedVideos, setFailedVideos] = useState<FailedVideo[]>([]);
   const [analysisStatus, setAnalysisStatus] = useState("not_started");
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [analysisProgress, setAnalysisProgress] = useState<Record<string, unknown>>({});
   const [startingAnalysis, setStartingAnalysis] = useState(false);
   const [previewVolume, setPreviewVolume] = useState(1);
@@ -114,16 +118,17 @@ export default function App() {
   const loadFilm = async (id: string, analyzed: boolean, { brief, target_duration }: Details): Promise<LoadedFilm> => {
     const saved = await loadEdit(id);
     // Saved Clips open with the last analysis that finished, even if a later one failed or is still running.
-    const found = analyzed || saved.clips.length ? await loadScenes(id) : null;
+    const found = analyzed || saved.clips.length ? await loadAnalysis(id) : null;
     if (analyzed && !found) throw new Error("Could not load the analysis");
-    const scenes = found ?? [];
+    const { scenes, failedVideos } = found ?? { scenes: [], failedVideos: [] };
     const shots = found ? buildShots(id, scenes, saved.clips, brief, target_duration) : [];
     const { shape, story, previous } = saved;
     const opened = { shape, story, previous, clips: shots.length ? toEditClips(shots) : saved.clips };
-    return { scenes, shots, saver: new EditSaver(id, saved.revision, opened, saved.clips.length > 0) };
+    return { scenes, failedVideos, shots, saver: new EditSaver(id, saved.revision, opened, saved.clips.length > 0) };
   };
-  const showFilm = ({ scenes, shots, saver }: LoadedFilm) => {
+  const showFilm = ({ scenes, failedVideos, shots, saver }: LoadedFilm) => {
     setScenes(scenes);
+    setFailedVideos(failedVideos);
     setShots(shots);
     setShape(saver.opened.shape);
     setSaver(saver);
@@ -173,6 +178,7 @@ export default function App() {
     const analysis = await fetch("/api/projects/" + id + "/analyze", { method: "POST" }).catch(() => null);
     const project = analysis?.ok ? await analysis.json().catch(() => null) : null;
     setAnalysisStatus(project?.analysis_status ?? "failed");
+    setAnalysisError(null);
     setAnalysisProgress(project?.analysis_progress ?? {});
     return project !== null;
   };
@@ -192,7 +198,7 @@ export default function App() {
       created = true;
       // Open it before the upload, so that a failed upload can be tried again without making another project.
       showDetails(project.id, detailsOf(project));
-      showFilm({ scenes: [], shots: [], saver: new EditSaver(project.id, 0, { shape, clips: [], story: null, previous: null }, false) });
+      showFilm({ scenes: [], failedVideos: [], shots: [], saver: new EditSaver(project.id, 0, { shape, clips: [], story: null, previous: null }, false) });
       if (selectedFiles.length) {
         const started = await uploadFootage(project.id);
         announce("Project created with " + selectedFiles.length + " video file(s). " + analysisNotice(started));
@@ -237,6 +243,7 @@ export default function App() {
       setSelectedFiles([]);
       setHasMedia((project.media ?? []).length > 0);
       setAnalysisStatus(project.analysis_status ?? "not_started");
+      setAnalysisError(project.analysis_error ?? null);
       setAnalysisProgress(project.analysis_progress ?? {});
       setStage(openStage);
       setShowProjectLibrary(false);
@@ -259,12 +266,14 @@ export default function App() {
     setSaver(null);
     setDetailsSaver(null);
     setScenes([]);
+    setFailedVideos([]);
     setShots([]);
     setSavedStory(null);
     setPrevious(null);
     storyTrims.current = new Map();
     setHasMedia(false);
     setAnalysisStatus("not_started");
+    setAnalysisError(null);
     setAnalysisProgress({});
     setDetails(emptyDetails);
     setShape("16:9");
@@ -334,12 +343,12 @@ export default function App() {
         const project = await response.json();
         // Load the film first: changing the status ends this polling effect.
         let loaded: LoadedFilm | null = null;
-        let newScenes: any[] | null = null;
+        let found: Analysis | null = null;
         let unsaved = false;
         if (project.analysis_status === "completed" && shots.length) {
           // The film on the page stays, with everything the person is doing. Only its descriptions change.
-          newScenes = await loadScenes(projectId);
-          if (!newScenes) throw new Error("Could not load the analysis");
+          found = await loadAnalysis(projectId);
+          if (!found) throw new Error("Could not load the analysis");
         } else if (project.analysis_status === "completed") {
           await saver?.finish().catch(() => undefined);
           // Keep changes that can't be saved on the page. The save status says what to do.
@@ -349,11 +358,13 @@ export default function App() {
         if (cancelled) return;
         setAnalysisStatus(project.analysis_status);
         setAnalysisProgress(project.analysis_progress ?? {});
-        if (newScenes) {
-          const found = newScenes;
-          setScenes(found);
-          setShots(prev => describeShots(projectId, found, prev));
-          announce("Analysis complete. Your film stays as it was.", false);
+        setAnalysisError(project.analysis_error ?? null);
+        if (found) {
+          const { scenes, failedVideos } = found;
+          setScenes(scenes);
+          setFailedVideos(failedVideos);
+          setShots(prev => describeShots(projectId, scenes, prev));
+          announce(failedVideos.length || scenes.some(scene => scene.problem) ? "Analysis finished, but not for all of your footage. Your film stays as it was." : "Analysis complete. Your film stays as it was.", false);
         } else if (loaded) {
           showFilm(loaded);
           announce("Analysis complete. Your first draft is ready.");
@@ -449,8 +460,8 @@ export default function App() {
         {stage === "Create" && <CreatePage details={details} onChange={changeDetails} shape={shape} onShape={setShape} open={projectId !== null} hasMedia={hasMedia} files={selectedFiles} onFiles={setSelectedFiles} onProblem={message => announce(message, true)} busy={busy} onCreate={createProject} onAddFootage={addFootage} onContinue={() => setStage("Edit")}/>}
 
         {stage === "Edit" && <>
-          <AnalysisStatus status={analysisStatus} progress={analysisProgress} hasFilm={shots.length > 0} hasMedia={hasMedia} starting={startingAnalysis} onRetry={startAnalysis} onAddFootage={() => setStage("Create")}/>
-          {shots.length > 0 && <EditWorkspace key={projectId} tool={tool} onTool={setTool} story={{ description: details.brief, onChangeDescription: () => setStage("Create"), drafts: storyDrafts, story, onEdit: setSavedStory }} shots={shots} scenes={scenes} film={film} shape={shape} urlOf={mediaUrl} copies={copies} volume={previewVolume} onVolume={setPreviewVolume} active={active} onActive={setActive} onChange={recut} onAnnounce={message => announce(message, false)} onExport={() => setStage("Export")}/>}
+          <AnalysisStatus status={analysisStatus} error={analysisError} scenes={scenes} failedVideos={failedVideos} progress={analysisProgress} hasFilm={shots.length > 0} hasMedia={hasMedia} starting={startingAnalysis} onRetry={startAnalysis} onAddFootage={() => setStage("Create")}/>
+          {shots.length > 0 && <EditWorkspace key={projectId} tool={tool} onTool={setTool} story={{ description: details.brief, onChangeDescription: () => setStage("Create"), drafts: storyDrafts, story, onEdit: setSavedStory }} shots={shots} scenes={scenes} film={film} shape={shape} urlOf={mediaUrl} copies={copies} volume={previewVolume} onVolume={setPreviewVolume} active={active} onActive={setActive} onChange={recut} onDescribeAgain={analysisStatus === "completed" && !startingAnalysis ? startAnalysis : undefined} onAnnounce={message => announce(message, false)} onExport={() => setStage("Export")}/>}
         </>}
 
         {stage === "Export" && <ExportPage name={openName} film={film} shots={shots} shape={shape} onShape={setShape} onChangePart={changePart} settings={exportSettings} onSettings={setExportSettings} exporting={exporting} onExport={exportVideo}

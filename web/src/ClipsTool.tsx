@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import { Scissors, Trash2 } from "lucide-react";
+import { RefreshCw, Scissors, Trash2 } from "lucide-react";
 import { ClipPicture, LeftOutClips, useOpenRow } from "./ClipList";
 import { MoveButtons } from "./ClipStrip";
 import { filmShots, transitions, trimLimits, type Shot } from "./edits";
@@ -19,10 +19,12 @@ type Props = {
   onSplit: () => void;
   onLeaveOut: () => void;
   onPutBack: (id: number) => void;
+  /** Try again to describe the Scenes without a description. Missing while that can't start. */
+  onDescribeAgain?: () => void;
 };
 
 /** Every Clip in the film, with the selected one open to change, and those left out below. */
-export function ClipsTool({ panel, shots, scenes, open, onSelect, onTrim, onTransition, canMove, onMove, onSplit, onLeaveOut, onPutBack }: Props) {
+export function ClipsTool({ panel, shots, scenes, open, onSelect, onTrim, onTransition, canMove, onMove, onSplit, onLeaveOut, onPutBack, onDescribeAgain }: Props) {
   const inFilm = filmShots(shots);
   const index = inFilm.findIndex(shot => shot.id === open?.id);
   const openRow = useOpenRow<HTMLLIElement>(panel, open?.id, index);
@@ -30,6 +32,10 @@ export function ClipsTool({ panel, shots, scenes, open, onSelect, onTrim, onTran
   const settings = (shot: Shot) => {
     const first = index === 0;
     return <div className="clip-settings">
+      {shot.undescribed && <>
+        <p>The AI couldn't describe this Scene, so its stories leave it out. You can still use it.</p>
+        <div className="clip-actions"><button className="secondary-button" disabled={!onDescribeAgain} onClick={onDescribeAgain}><RefreshCw size={14}/> Try again</button></div>
+      </>}
       <TrimFields key={shot.id} shot={shot} limits={trimLimits(scenes, shot)} onTrim={onTrim}/>
       <label>Transition into this Clip
         <select className="text-input" disabled={first} value={first ? "Cut" : shot.transition} onChange={event => onTransition(event.target.value)}>{transitions.map(name => <option key={name}>{name}</option>)}</select>

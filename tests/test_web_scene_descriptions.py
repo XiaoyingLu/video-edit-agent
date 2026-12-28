@@ -47,14 +47,17 @@ class Trip:
         project_id = client.post("/api/projects", json={"name": "Trip"}).json()["id"]
         self.url, self.root = f"/api/projects/{project_id}", projects / project_id
 
-    def add_footage(self, size: str = "320x180") -> None:
-        video = self._folder / "footage.mp4"
+    def add_footage(self, size: str = "320x180", name: str = "footage.mp4") -> None:
+        video = self._folder / name
         command = ["ffmpeg", "-v", "error"]
         for color in ("red", "blue"):
             command += ["-f", "lavfi", "-i", f"color={color}:size={size}:rate=30:duration=3"]
         command += ["-filter_complex", "concat=n=2[v]", "-map", "[v]", "-pix_fmt", "yuv420p"]
         subprocess.run([*command, str(video)], check=True)
-        files = [("files", ("footage.mp4", video.read_bytes(), "video/mp4"))]
+        self.add_file(name, video.read_bytes())
+
+    def add_file(self, name: str, content: bytes) -> None:
+        files = [("files", (name, content, "video/mp4"))]
         assert self.client.post(f"{self.url}/media", files=files).status_code == 201
 
     def analyze(self) -> dict:
@@ -67,6 +70,19 @@ class Trip:
                 return project
             assert time.monotonic() < deadline, "The analysis took too long"
             time.sleep(0.02)
+
+    def analyze_until_ollama_stops(self) -> dict:
+        """Stop Ollama while it is asked about the second Scene, and return the project."""
+        self.ollama.delay_seconds = 0.3
+        assert self.client.post(f"{self.url}/analyze").status_code == 202
+        while len(self.questions()) < 2:
+            time.sleep(0.02)
+        self.ollama.stop()
+        while (project := self.client.get(self.url).json())["analysis_status"] == "running":
+            time.sleep(0.02)
+        self.ollama.start()
+        self.ollama.requests.clear()
+        return project
 
     def found(self) -> dict:
         return self.client.get(f"{self.url}/analysis").json()
@@ -169,15 +185,119 @@ def test_a_bad_answer_is_asked_for_once_more(trip, bad) -> None:
     assert first["messages"][0]["content"] != again["messages"][0]["content"]
 
 
-def test_two_bad_answers_fail_the_analysis_and_say_why(trip) -> None:
-    trip.ollama.answer = "I would rather not."
+BAD = "I would rather not."
+
+
+def test_a_scene_without_a_description_leaves_the_others_alone(trip) -> None:
+    trip.ollama.first_answers = [BAD, BAD]
+    trip.add_footage()
+
+    assert trip.analyze()["analysis_status"] == "completed"
+
+    failed, described = trip.found()["scenes"]
+    assert BAD in failed["problem"]
+    assert failed["summary"] == ""
+    assert (described["problem"], described["dominant_mood"]) == (None, "joyful")
+    # It can still be used by hand, so its times and pictures are there.
+    assert failed["end_seconds"] == described["start_seconds"]
+    for picture in failed["observations"]:
+        assert picture["description"] == ""
+        assert trip.client.get(f"{trip.url}/frames/{picture['frame_path']}").status_code == 200
+    assert len(failed["observations"]) == 3
+
+
+def test_trying_again_describes_only_the_scene_without_a_description(trip) -> None:
+    trip.ollama.first_answers = [BAD, BAD]
+    trip.add_footage()
+    trip.analyze()
+    failed, described = trip.found()["scenes"]
+    trip.ollama.requests.clear()
+
+    # It can fail again, and the others stay.
+    trip.ollama.answer = BAD
+    assert trip.analyze()["analysis_status"] == "completed"
+    assert trip.found()["scenes"] == [failed, described]
+    assert len(trip.questions()) == 2
+
+    trip.ollama.answer = json.dumps(ANSWER)
+    assert trip.analyze()["analysis_status"] == "completed"
+    assert len(trip.questions()) == 3
+    fixed, same = trip.found()["scenes"]
+    assert same == described
+    assert (fixed["scene_id"], fixed["problem"]) == (failed["scene_id"], None)
+    assert fixed["summary"].startswith("A penguin stands on a rock.")
+
+
+def test_a_video_that_cannot_be_read_is_named_and_the_others_are_analyzed(trip) -> None:
+    trip.add_file("broken.mp4", b"This is not a video.")
+    trip.add_footage()
+
+    project = trip.analyze()
+
+    assert project["analysis_status"] == "completed"
+    found = trip.found()
+    assert (found["video_count"], found["scene_count"]) == (1, 2)
+    [failed] = found["failed_videos"]
+    assert failed["path"] == "source/broken.mp4"
+    assert failed["reason"] == "The file is damaged, or it isn't a video."
+
+    # Trying again looks only at the video that failed.
+    trip.ollama.requests.clear()
+    good = (trip.root / "source" / "footage.mp4").read_bytes()
+    (trip.root / "source" / "broken.mp4").write_bytes(good)
+    assert trip.analyze()["analysis_status"] == "completed"
+    assert len(trip.questions()) == 2
+    fixed = trip.found()
+    assert (fixed["video_count"], fixed["scene_count"], fixed["failed_videos"]) == (2, 4, [])
+
+
+def test_a_file_with_only_sound_says_so(trip) -> None:
+    sound = trip.root / "sound.mp4"
+    command = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=2", str(sound)]
+    subprocess.run(command, check=True)
+    content = sound.read_bytes()
+    sound.unlink()
+    trip.add_file("sound.mp4", content)
+    trip.add_footage()
+
+    trip.analyze()
+
+    [failed] = trip.found()["failed_videos"]
+    assert (failed["path"], failed["reason"]) == ("source/sound.mp4", "It has no picture.")
+
+
+def test_an_analysis_where_every_scene_fails_says_so(trip) -> None:
+    trip.ollama.answer = BAD
     trip.add_footage()
 
     project = trip.analyze()
 
     assert project["analysis_status"] == "failed"
-    assert "I would rather not." in project["analysis_error"]
-    assert len(trip.questions()) == 2
+    assert "None of the 2 Scenes could be described" in project["analysis_error"]
+    assert BAD in project["analysis_error"]
+    assert trip.client.get(f"{trip.url}/analysis").status_code == 404
+
+
+def test_an_analysis_where_every_video_fails_names_them(trip) -> None:
+    trip.add_file("one.mp4", b"This is not a video.")
+    trip.add_file("two.mp4", b"Neither is this.")
+
+    project = trip.analyze()
+
+    assert project["analysis_status"] == "failed"
+    for part in ("None of the videos could be read", "one.mp4", "two.mp4", "damaged"):
+        assert part in project["analysis_error"]
+
+
+def test_a_stopped_ollama_fails_the_analysis_and_not_the_scenes_left(trip) -> None:
+    trip.add_footage()
+    project = trip.analyze_until_ollama_stops()
+    assert project["analysis_status"] == "failed"
+    assert "Ollama" in project["analysis_error"]
+
+    assert trip.analyze()["analysis_status"] == "completed"
+    assert len(trip.questions()) == 1
+    assert [scene["problem"] for scene in trip.found()["scenes"]] == [None, None]
 
 
 def test_portrait_pictures_are_no_bigger_than_landscape_ones(trip) -> None:
@@ -251,12 +371,9 @@ def test_an_analysis_interrupted_with_the_old_default_model_can_still_finish(
 ) -> None:
     trip.add_footage()
     monkeypatch.setenv("OLLAMA_MODEL", "qwen2.5vl:3b")
-    trip.ollama.first_answers = [json.dumps(ANSWER)]
-    trip.ollama.answer = "I would rather not."
-    assert trip.analyze()["analysis_status"] == "failed"
+    assert trip.analyze_until_ollama_stops()["analysis_status"] == "failed"
 
     monkeypatch.delenv("OLLAMA_MODEL")
-    trip.ollama.answer = json.dumps(ANSWER)
     assert trip.analyze()["analysis_status"] == "completed"
 
     found = trip.found()

@@ -74,7 +74,7 @@ class FakeModel:
 def _write(root: Path, model: FakeModel, **options):
     return write_film_story(
         root,
-        _scenes(root),
+        options.pop("scenes", None) or _scenes(root),
         film_name="Penguins",
         description=options.pop("description", ""),
         client=model,
@@ -197,3 +197,25 @@ def test_too_few_scenes_is_explained_without_asking_the_model(tmp_path) -> None:
             writer_model="write",
         )
     assert model.pictures == 0
+
+
+def test_scenes_without_a_description_are_left_out(tmp_path) -> None:
+    scenes = _scenes(tmp_path)
+    scenes[1] = scenes[1].model_copy(update={"summary": "", "problem": "No answer."})
+    model = FakeModel([_draft("One", [1], [2], [3, 4])])
+
+    story = _write(tmp_path, model, scenes=scenes)
+
+    assert [beat.scene_ids for beat in story.beats] == [
+        ["scene-1"],
+        ["scene-3"],
+        ["scene-4", "scene-5"],
+    ]
+    assert model.pictures == 8
+
+
+def test_too_few_described_scenes_is_an_error(tmp_path) -> None:
+    scenes = [scene.model_copy(update={"problem": "No answer."}) for scene in _scenes(tmp_path)]
+
+    with pytest.raises(FilmStoryError, match="at least 3 Scenes with a description"):
+        _write(tmp_path, FakeModel([]), scenes=scenes)

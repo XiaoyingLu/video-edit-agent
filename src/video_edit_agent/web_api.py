@@ -464,9 +464,10 @@ def change_project(project_id: str, request: ProjectChange) -> dict:
 
 
 def _analysis_to_extend(path: Path) -> VideoUnderstanding | None:
-    """Return the last finished analysis if footage was added since, so only that is analyzed.
+    """Return the last finished analysis if some footage isn't in it, so only that is analyzed.
 
-    Without new footage the person asked for all of it to be analyzed again.
+    The footage may have been added since, or have failed. Otherwise the person asked for all of
+    it to be analyzed again.
     """
     try:
         finished = VideoUnderstanding.model_validate_json(
@@ -479,7 +480,7 @@ def _analysis_to_extend(path: Path) -> VideoUnderstanding | None:
         return None
     known = {scene.source_video_path for scene in finished.scenes}
     videos = {video.relative_to(path).as_posix() for video in discover_videos(path)}
-    return finished if videos - known else None
+    return finished if videos - known or not finished.is_complete else None
 
 
 @_copies.paused()
@@ -489,7 +490,8 @@ def _run_project_analysis(project_id: str, pause_point: Callable[[], None]) -> N
 
     def set_analysis(status: str, progress: dict, error: str | None = None) -> None:
         def change(project: dict) -> None:
-            if progress["event"] == "scene_completed" and not progress["reused"]:
+            done = progress["event"] == "scene_completed"
+            if done and progress["described"] and not progress["reused"]:
                 made_progress(project, ANALYSIS.name)
             project["analysis_status"] = status
             project["analysis_progress"] = progress

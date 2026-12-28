@@ -139,6 +139,12 @@ def write_film_story(
             f"The AI director needs at least {MIN_BEATS} Scenes for a story. "
             "Add more footage first."
         )
+    scenes = [scene for scene in scenes if scene.problem is None]
+    if len(scenes) < MIN_BEATS:
+        raise FilmStoryError(
+            f"The AI director needs at least {MIN_BEATS} Scenes with a description. "
+            "Try describing the others again, or add more footage."
+        )
     if len(scenes) > _MAX_SCENES:
         step = len(scenes) / _MAX_SCENES
         scenes = [scenes[int(index * step)] for index in range(_MAX_SCENES)]

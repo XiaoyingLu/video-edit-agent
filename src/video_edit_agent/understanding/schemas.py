@@ -128,6 +128,17 @@ class VideoScene(BaseModel):
     ] = "unknown"
     observations: list[FrameObservation] = Field(default_factory=list)
     dynamics: SceneDynamics | None = None
+    # Why the Scene has no description. Its pictures and times can still be used.
+    problem: str | None = None
+
+
+class FailedVideo(BaseModel):
+    """A video that couldn't be read, so it has no Scenes."""
+
+    model_config = ConfigDict(extra="forbid")
+    path: str
+    reason: str
+    detail: str = ""
 
 
 class VideoUnderstanding(BaseModel):
@@ -139,7 +150,13 @@ class VideoUnderstanding(BaseModel):
     scene_count: int = Field(ge=0)
     scenes: list[VideoScene] = Field(default_factory=list)
     model: str
+    failed_videos: list[FailedVideo] = Field(default_factory=list)
     context_signal: ContextSignal | None = None
+
+    @property
+    def is_complete(self) -> bool:
+        """Whether every video was read and every Scene described."""
+        return not self.failed_videos and all(scene.problem is None for scene in self.scenes)
 
     @model_validator(mode="after")
     def attach_context_signal(self) -> "VideoUnderstanding":
@@ -155,7 +172,7 @@ class VideoUnderstanding(BaseModel):
                         visual_role=scene.story_function,
                         mood=scene.dominant_mood,
                     )
-                    for scene in self.scenes[:300]
+                    for scene in [item for item in self.scenes if item.problem is None][:300]
                 ]
             )
         return self

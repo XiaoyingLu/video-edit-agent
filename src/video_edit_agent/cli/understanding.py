@@ -152,7 +152,9 @@ def understand(
                 console.print("  Describing the pictures and the movement...")
             elif event == "scene_completed":
                 done = f"{details['completed_scenes']}/{details['total_scenes']} Scenes"
-                if details["reused"]:
+                if not details["described"]:
+                    console.print(f"  [yellow]No description[/yellow] · {done}")
+                elif details["reused"]:
                     console.print(f"  [dim]Already described · {done}[/dim]")
                 else:
                     console.print(
@@ -192,7 +194,8 @@ def understand(
             "samples_per_scene": samples_per_scene,
         },
     )
-    checkpoint.unlink(missing_ok=True)
+    if understanding.is_complete:  # Otherwise running it again does only the failed work.
+        checkpoint.unlink(missing_ok=True)
     # Saved elsewhere, it doesn't replace the analysis that the project's pictures belong to.
     if destination == project_root / ".video-agent" / "understanding.json":
         remove_unused_frames(project_root)
@@ -223,6 +226,13 @@ def understand(
         f"Analyzed [bold]{understanding.video_count}[/bold] video(s), "
         f"found [bold]{understanding.scene_count}[/bold] scene(s)."
     )
+    for scene in understanding.scenes:
+        if scene.problem is not None:
+            console.print(f"[yellow]No description for {scene.scene_id}:[/yellow] {scene.problem}")
+    for video in understanding.failed_videos:
+        console.print(f"[yellow]Could not read {video.path}:[/yellow] {video.reason}")
+    if not understanding.is_complete:
+        console.print("Run this command again to try only what failed.")
     console.print(f"Understanding saved to [green]{destination}[/green]")
     console.print(
         "Extracted frames are saved under "

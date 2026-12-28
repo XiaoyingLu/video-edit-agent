@@ -1,6 +1,6 @@
 import { projectFileUrl } from "./projectFiles.ts";
 
-export type Shot = { id: number; title: string; duration: number; start: number; end: number; image: string; note: string; transition: string; selected: boolean; sceneId?: string; sourceVideoPath?: string; /** Which part of the accepted story it belongs to, from 0. */ beat?: number };
+export type Shot = { id: number; title: string; duration: number; start: number; end: number; image: string; note: string; transition: string; selected: boolean; sceneId?: string; sourceVideoPath?: string; /** The AI couldn't describe its Scene. */ undescribed?: boolean; /** Which part of the accepted story it belongs to, from 0. */ beat?: number };
 
 export const formatTime = (seconds: number) => `${Math.floor(seconds / 60).toString().padStart(2, "0")}:${Math.floor(seconds % 60).toString().padStart(2, "0")}`;
 
@@ -70,10 +70,11 @@ export const describeShots = (projectId: string, scenes: any[], shots: Shot[]): 
   const firstFrame = scene.observations?.[0]?.frame_path;
   return {
     ...shot,
-    title: scene.summary || "Scene " + (scenes.indexOf(scene) + 1),
+    title: scene.problem ? "No description" : scene.summary || "Scene " + (scenes.indexOf(scene) + 1),
+    undescribed: Boolean(scene.problem),
     image: firstFrame ? projectFileUrl(projectId, "frames", firstFrame) : "",
     sceneId: scene.scene_id,
-    note: [scene.story_function, scene.dominant_mood].filter(Boolean).join(" · "),
+    note: scene.problem ? "" : [scene.story_function, scene.dominant_mood].filter(Boolean).join(" · "),
   };
 });
 
@@ -119,6 +120,12 @@ export const toEditClips = (shots: Shot[]) => shots.filter(shot => shot.sceneId 
   beat: shot.beat,
 }));
 
+/** The first draft's scenes. Those the AI couldn't describe are there too, but left out of the film. */
+const firstDraft = (scenes: any[], brief: string, duration: string) => {
+  const chosen = new Map(selectScenesForBrief(scenes.filter(scene => !scene.problem), brief, duration).map(scene => [scene.scene_id, scene]));
+  return scenes.flatMap(scene => scene.problem ? [{ ...scene, included: false }] : chosen.get(scene.scene_id) ?? []);
+};
+
 const selectScenesForBrief = (scenes: any[], briefText: string, durationLabel: string) => {
   if (scenes.length === 0) return scenes;
   const stopWords = new Set(["the", "and", "for", "with", "from", "that", "this", "into", "your", "film", "video", "some", "few", "make", "want", "about", "then", "than", "over", "under", "while", "there", "their", "have", "keep", "more", "less"]);
@@ -162,7 +169,7 @@ const selectScenesForBrief = (scenes: any[], briefText: string, durationLabel: s
  * Only a project without any gets a first draft, chosen from the brief.
  */
 export const buildShots = (projectId: string, scenes: any[], savedClips: any[], brief: string, duration: string): Shot[] => {
-  const clips = savedClips.length ? savedClips : selectScenesForBrief(scenes, brief, duration);
+  const clips = savedClips.length ? savedClips : firstDraft(scenes, brief, duration);
   let nextId = 1;
   const shots = clips.map((clip): Shot => {
     const savedId = Number.parseInt(clip.clip_id ?? "", 10);

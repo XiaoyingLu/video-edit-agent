@@ -39,6 +39,18 @@ test("older saves default to a cut", () => {
   assert.deepEqual([shot.id, shot.sceneId, shot.transition, shot.selected], [3, "s2", "Cut", true]);
 });
 
+test("a scene without a description waits outside the first draft, and can be put back", () => {
+  const found = [scene(0, "lake"), { ...scene(1, ""), problem: "No answer." }, scene(2, "lake mountain")];
+  const draft = buildShots("p", found, [], "lake", "60-90 seconds");
+  assert.deepEqual(draft.map(shot => [shot.id, shot.sceneId, shot.selected, shot.undescribed]), [[1, "s0", true, false], [2, "s1", false, true], [3, "s2", true, false]]);
+  assert.equal(draft[1].title, "No description");
+  assert.deepEqual([draft[1].start, draft[1].end], [10, 20]);
+  // A short film leaves out other scenes, but this one is still offered.
+  assert.deepEqual(buildShots("p", found, [], "lake", "5 seconds").map(shot => shot.sceneId), ["s0", "s1"]);
+  // It is described once trying again has worked.
+  assert.deepEqual(describeShots("p", [scene(1, "a river")], [draft[1]]).map(shot => [shot.title, shot.undescribed, shot.selected]), [["a river", false, false]]);
+});
+
 const sceneExamples: { name: string; scenes: [string, number, number][]; clip: [string, number, number]; scene: number | null; limits: [number, number] }[] = JSON.parse(
   readFileSync(new URL("../../tests/fixtures/web_scenes.json", import.meta.url), "utf8"),
 );
