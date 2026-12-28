@@ -26,9 +26,9 @@ class Footage:
         self.root, self.client, self.url, self._folder = root, client, url, folder
         # Each video's Scenes, by its name.
         self.scenes: dict[str, list[tuple[float, float]]] = {}
-        # The pictures the model was asked about since the last analysis started.
-        self.described: list[Path] = []
-        # The model stops working after describing this many pictures.
+        # The pictures of each Scene the model described since the last analysis started.
+        self.described: list[list[Path]] = []
+        # The model stops working after describing this many Scenes.
         self.works_for: int | None = None
         self.during = lambda: None
 
@@ -93,15 +93,16 @@ def _make_footage(client: TestClient, projects: Path, tmp_path: Path, monkeypatc
         def __init__(self, model: str) -> None:
             self.model = model
 
-        def analyze_frame(self, frame: Path) -> dict:
+        def describe_scene(self, frames: list[tuple[float, Path]]) -> dict:
             footage.during()
             if len(footage.described) == footage.works_for:
                 raise VisionModelError("The model stopped")
-            footage.described.append(frame)
-            return {"description": f"Picture {len(footage.described)}"}
-
-        def analyze_scene(self, _frames) -> dict:
-            return {"temporal_summary": "It moves."}
+            footage.described.append([path for _, path in frames])
+            description = f"Scene {len(footage.described)}"
+            return {
+                "observations": [{"description": description} for _ in frames],
+                "dynamics": {"temporal_summary": "It moves."},
+            }
 
         def unload_model(self) -> bool:
             return True
@@ -160,13 +161,13 @@ def test_only_added_footage_is_analyzed(footage) -> None:
     footage.scenes["b.mp4"] = [(0, 6)]
 
     footage.add("a.mp4", "c.mp4")
-    # The first new video takes 3 pictures, and the model stops during the second.
-    assert footage.analyze(works_for=4) == "failed"
+    # The model stops at the second new video.
+    assert footage.analyze(works_for=1) == "failed"
     assert footage.found() == before
     assert footage.pictures() == pictures
 
     assert footage.analyze() == "completed"
-    assert len(footage.described) == 2
+    assert len(footage.described) == 1
     found = footage.found()
     assert [scene["source_video_path"] for scene in found] == [
         "source/a.mp4",
@@ -181,15 +182,15 @@ def test_only_added_footage_is_analyzed(footage) -> None:
 
 
 def test_footage_added_to_an_unfinished_analysis_keeps_its_finished_work(footage) -> None:
-    footage.scenes = {"a.mp4": [(0, 6)], "b.mp4": [(0, 6)]}
+    footage.scenes = {"a.mp4": [(0, 6)], "b.mp4": [(0, 3), (3, 6)]}
     footage.add("b.mp4")
-    assert footage.analyze(works_for=2) == "failed"
+    assert footage.analyze(works_for=1) == "failed"
 
     footage.add("a.mp4")
 
     assert footage.analyze() == "completed"
-    # Each video has 3 pictures, and 2 were already described.
-    assert len(footage.described) == 4
+    # One of the three Scenes was already described.
+    assert len(footage.described) == 2
 
 
 def test_a_retry_that_moves_the_scenes_leaves_the_pictures_until_it_finishes(footage) -> None:
@@ -203,7 +204,7 @@ def test_a_retry_that_moves_the_scenes_leaves_the_pictures_until_it_finishes(foo
     while_running = []
     footage.during = lambda: while_running.append(footage.pictures() == pictures)
     # It fails in the last Scene, after taking new pictures of all three.
-    assert footage.analyze(works_for=7) == "failed"
+    assert footage.analyze(works_for=2) == "failed"
 
     assert while_running and all(while_running)
     assert footage.found() == before
@@ -211,7 +212,7 @@ def test_a_retry_that_moves_the_scenes_leaves_the_pictures_until_it_finishes(foo
 
     # Trying again continues where it stopped.
     assert footage.analyze() == "completed"
-    assert len(footage.described) == 2
+    assert len(footage.described) == 1
     assert [scene["end_seconds"] for scene in footage.found()] == [2, 4, 6]
     after = footage.pictures()
     assert len(after) == 9
@@ -240,7 +241,8 @@ def test_pictures_no_analysis_uses_are_removed(footage) -> None:
     for scenes in ([(0, 2), (2, 4), (4, 6)], [(0, 1), (1, 6)]):
         footage.scenes = {"a.mp4": scenes}
         assert footage.analyze(works_for=1) == "failed"
-        described = {path.relative_to(footage.root).as_posix() for path in footage.described}
+        [frames] = footage.described
+        described = {path.relative_to(footage.root).as_posix() for path in frames}
         assert footage.stored() == first | described
 
     assert footage.analyze() == "completed"
@@ -261,7 +263,7 @@ def test_adding_footage_brings_back_pictures_that_were_cleaned_up(footage) -> No
     footage.add("b.mp4")
     assert footage.analyze() == "completed"
 
-    assert len(footage.described) == 3
+    assert len(footage.described) == 1
     assert footage.found()[:2] == before
     assert pictures.items() <= footage.pictures().items()
 
@@ -272,12 +274,12 @@ def test_footage_can_be_added_after_a_retry_failed(footage) -> None:
     assert footage.analyze() == "completed"
     before, pictures = footage.found(), footage.pictures()
     footage.scenes["a.mp4"] = [(0, 2), (2, 6)]
-    assert footage.analyze(works_for=2) == "failed"
+    assert footage.analyze(works_for=1) == "failed"
 
     footage.add("b.mp4")
     assert footage.analyze() == "completed"
 
-    assert len(footage.described) == 3
+    assert len(footage.described) == 1
     assert footage.found()[:2] == before
     assert pictures.items() <= footage.pictures().items()
     assert footage.stored() == set(footage.pictures())

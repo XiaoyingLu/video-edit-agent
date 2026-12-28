@@ -48,8 +48,8 @@ def test_understand_create_plan_suggest_footage_smoke(tmp_path: Path, monkeypatc
         def __init__(self, model: str) -> None:
             self.model = model
 
-        def analyze_frame(self, frame_path: Path) -> dict:
-            return {
+        def describe_scene(self, frames: list) -> dict:
+            seen = {
                 "description": "A hiker walks beside a turquoise alpine lake.",
                 "objects": ["hiker", "lake", "mountains"],
                 "activities": ["walking"],
@@ -59,6 +59,7 @@ def test_understand_create_plan_suggest_footage_smoke(tmp_path: Path, monkeypatc
                 "setting": "mountain lake",
                 "primary_subject": "hiker",
             }
+            return {"observations": [seen for _ in frames], "dynamics": None}
 
         def unload_model(self) -> bool:
             return True

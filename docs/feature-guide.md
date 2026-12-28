@@ -55,9 +55,9 @@ This is a deterministic first-pass matcher, not semantic embedding search or an 
 
 ## Cinematic scene understanding
 
-The `understand` command analyzes representative frames with the local Ollama vision model and stores both factual descriptions and bounded editorial attributes in `.video-agent/understanding.json`. Each observation includes shot scale, camera angle, composition, lighting, mood, likely editorial role (such as establishing, action, detail, or scenic breath), broad setting, and primary subject. Scene-level story function and dominant mood are aggregated from frame labels. During processing, the CLI reports scene-detection duration, detected scene counts, frame extraction time, per-frame inference time, temporal-analysis time, cache hits, and completed-scene counts. PySceneDetect progress is enabled for interactive CLI runs. This telemetry does not reduce samples, skip temporal analysis, or change model settings.
+The `understand` command analyzes representative frames with the local Ollama vision model and stores both factual descriptions and bounded editorial attributes in `.video-agent/understanding.json`. Each observation includes shot scale, camera angle, composition, lighting, mood, likely editorial role (such as establishing, action, detail, or scenic breath), broad setting, and primary subject. The Ollama model describes a Scene's frames and movement in one request and labels the Scene once, so its frames share the labels. The MLX providers label each frame, and the Scene gets the most common labels. During processing, the CLI reports scene-detection duration, detected scene counts, frame extraction time, the time to describe each Scene, reused Scenes, and completed-scene counts. PySceneDetect progress is enabled for interactive CLI runs. This telemetry does not reduce samples, skip temporal analysis, or change model settings.
 
-Understanding is resumable. After each successful frame-analysis request (and after each scene's temporal analysis), progress is atomically saved to `.video-agent/understanding-checkpoint.json`. Rerunning `understand` automatically reuses compatible frame observations and temporal results, so an interruption does not require repeating completed vision work. Extracted frames are also reused when their recorded sample timestamps still match the current sampling settings. The checkpoint is tied to the source-video size/modified time, vision model, and samples-per-scene setting; changing any of these starts a fresh run. Use `understand ./travel-test --no-resume` to deliberately discard saved progress and start over. The checkpoint is removed after the final `understanding.json` has been written successfully.
+Understanding is resumable. After each Scene, progress is atomically saved to `.video-agent/understanding-checkpoint.json`. Rerunning `understand` automatically reuses finished Scenes, so an interruption repeats at most one. Extracted frames are also reused when their recorded sample timestamps still match the current sampling settings. The checkpoint is tied to the source-video size/modified time, vision model, and samples-per-scene setting; changing any of these starts a fresh run. Use `understand ./travel-test --no-resume` to deliberately discard saved progress and start over. The checkpoint is removed after the final `understanding.json` has been written successfully.
 
 These are model-assisted visual classifications, not ground truth. The prompt explicitly avoids guessing precise locations or inferring camera movement from a still frame; uncertain classifications are recorded as `unknown`. New fields have defaults so older understanding artifacts remain readable. The attributes are intended to improve later sequence planning and human review; they do not automatically change clip selection or rendering in this step.
 
@@ -91,12 +91,12 @@ To compare both backends on the exact same extracted representative frames:
 
 ```bash
 python scripts/benchmark_vision.py frame-1.jpg frame-2.jpg frame-3.jpg \
-  --ollama-model qwen2.5vl:3b \
+  --ollama-model qwen3-vl:2b-instruct \
   --mlx-model mlx-community/SmolVLM2-2.2B-Instruct-mlx \
   --output .video-agent/vision-benchmark.json
 ```
 
-The benchmark records per-frame and temporal-analysis latency plus normalized observations for human quality review.
+The benchmark records how long each backend takes for the Scene, plus normalized observations for human quality review.
 It does not claim semantic equivalence or automatically select a winner. Run it on a small,
 representative set first. The MLX adapter also attempts multi-image temporal analysis; verify
 that your installed model conversion supports multiple images before using it for full projects.
@@ -304,7 +304,7 @@ docker compose build video-agent
 On a Mac, download the models with Ollama (one-time download):
 
 ```bash
-ollama pull qwen2.5vl:3b
+ollama pull qwen3-vl:2b-instruct
 ollama pull qwen2.5:1.5b
 ```
 
@@ -312,12 +312,12 @@ On Windows, Linux and Codespaces, copy `.env.example` to `.env` and uncomment `C
 
 ```bash
 docker compose up -d ollama
-docker compose exec ollama ollama pull qwen2.5vl:3b
+docker compose exec ollama ollama pull qwen3-vl:2b-instruct
 docker compose exec ollama ollama pull qwen2.5:1.5b
 docker compose exec ollama ollama list
 ```
 
-For the first Codespaces test, use `qwen2.5vl:3b` for vision and `qwen2.5:1.5b` for planning. On a machine with more available memory, pull `qwen2.5vl:7b` and run vision analysis with `OLLAMA_MODEL=qwen2.5vl:7b`. Planning remains on its separate text model unless `VIDEO_PLANNER_MODEL` is changed.
+For the first Codespaces test, use `qwen3-vl:2b-instruct` for vision and `qwen2.5:1.5b` for planning. On a machine with more available memory, pull `qwen2.5vl:7b` and run vision analysis with `OLLAMA_MODEL=qwen2.5vl:7b`. Planning remains on its separate text model unless `VIDEO_PLANNER_MODEL` is changed.
 
 ### Run the CLI
 
@@ -338,7 +338,7 @@ The default workflow uses an AI-generated narrative storyboard and semantic foot
 
 The workflow then generates `.video-agent/storyboard.html` so you can inspect the selected assignments before the final confirmation. Only after confirmation does it approve the storyboard, build the timeline, and render the first draft. If you decline, the unapproved storyboard and footage assignments remain available; nothing is rendered. The exported selections are tied to the exact suggestions artifact, so stale exports are rejected. If any shot is left unassigned, the storyboard cannot proceed to rendering until that shot is mapped. Use `--highlights` to opt into the legacy highlight-ranked workflow. The advanced `propose-story`, `suggest-footage`, and `review-footage` commands remain available for choosing story angles and curating individual matches.
 
-Tune local resource usage with `--model qwen2.5vl:3b`, `--whisper-model tiny`, or `--samples-per-scene 1`. The workflow writes inspectable artifacts under `.video-agent/`. Quick mode is intended to produce a first draft, not a final editorial decision: use the advanced `draft-edit`, `review-timeline`, and `render-draft` commands when you want to curate or reject individual shots before rendering. Source videos remain unchanged.
+Tune local resource usage with `--model qwen3-vl:2b-instruct`, `--whisper-model tiny`, or `--samples-per-scene 1`. The workflow writes inspectable artifacts under `.video-agent/`. Quick mode is intended to produce a first draft, not a final editorial decision: use the advanced `draft-edit`, `review-timeline`, and `render-draft` commands when you want to curate or reject individual shots before rendering. Source videos remain unchanged.
 
 
 Put a short travel clip in a folder in the repository, for example `travel-test/`, then run:
@@ -400,11 +400,11 @@ Each transcript segment contains start/end timestamps, recognized text, and opti
 
 ### Configuration and resources
 
-The Compose service defaults to `qwen2.5vl:3b`. Override it for a command with `-e OLLAMA_MODEL=...`. Ollama is configured for one loaded model and one parallel inference request. Intent parsing and frame understanding explicitly unload their model when each phase ends; the end-to-end workflow therefore releases Qwen before starting CPU-heavy Whisper transcription. Whisper releases its CTranslate2 model references and runs garbage collection when transcription completes. These are best-effort release operations and do not discard successful artifacts if the Ollama unload request fails.
+The Compose service defaults to `qwen3-vl:2b-instruct`. Override it for a command with `-e OLLAMA_MODEL=...`. Ollama is configured for one loaded model and one parallel inference request. Intent parsing and frame understanding explicitly unload their model when each phase ends; the end-to-end workflow therefore releases Qwen before starting CPU-heavy Whisper transcription. Whisper releases its CTranslate2 model references and runs garbage collection when transcription completes. These are best-effort release operations and do not discard successful artifacts if the Ollama unload request fails.
 
 Before loading a model, the CLI checks available host/container memory against conservative model-size estimates. Whisper CUDA mode also checks free NVIDIA VRAM when `nvidia-smi` is available. If memory cannot be measured, the check is skipped rather than blocking execution. These estimates are guardrails, not guarantees: actual usage depends on quantization, context size, concurrent applications, and backend configuration. In the default Compose setup, containers share the host memory pool; if you add separate memory limits to the Ollama service, ensure the configured budget reflects that service's limit.
 
-Default estimates are 6 GB for Qwen 2.5 VL 3B, 12 GB for 7B, 3 GB for Whisper small, and 3 GB VRAM for Whisper small on CUDA. Adjust them when your hardware/model quantization differs:
+Default estimates are 3 GB for Qwen3-VL 2B, 6 GB for Qwen 2.5 VL 3B, 12 GB for 7B, 3 GB for Whisper small, and 3 GB VRAM for Whisper small on CUDA. Adjust them when your hardware/model quantization differs:
 
 ```bash
 # Lower or raise the preflight thresholds in GB (use only when you know the real budget).

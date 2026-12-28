@@ -41,7 +41,7 @@ class Editor:
                 "VIDEO_PROJECTS_DIR": str(self.projects),
                 "VISION_PROVIDER": "ollama",
                 "OLLAMA_BASE_URL": ollama.url,
-                "OLLAMA_MODEL": "qwen2.5vl:3b",
+                "OLLAMA_MODEL": "qwen3-vl:2b-instruct",
                 "OLLAMA_MIN_MEMORY_GB": "0.01",
             },
         }
@@ -103,7 +103,7 @@ def editor(tmp_path: Path) -> Iterator[Editor]:
 
 @pytest.fixture
 def footage(tmp_path: Path) -> Path:
-    """A video with two Scenes. The model is asked about 3 pictures of each, then its movement."""
+    """A video with two Scenes. The model is asked about each once."""
     if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
         pytest.skip("FFmpeg and ffprobe are required to analyze videos")
     video = tmp_path / "footage.mp4"
@@ -115,14 +115,14 @@ def footage(tmp_path: Path) -> Path:
     return video
 
 
-QUESTIONS = 8
+QUESTIONS = 2
 
 
 @pytest.mark.parametrize("how", [signal.SIGKILL, signal.SIGTERM], ids=["killed", "stopped"])
 def test_an_analysis_continues_after_a_restart(editor, footage, how) -> None:
     editor.ollama.delay_seconds = 0.3
     project_id = editor.add("Trip", footage)
-    wait_until(lambda: editor.questions() == 6)
+    wait_until(lambda: editor.questions() == 2)
 
     editor.end(how)
     editor.start()
@@ -162,7 +162,7 @@ def test_a_story_continues_after_a_restart(editor, footage) -> None:
 
 
 def test_work_that_keeps_stopping_the_server_is_given_up(editor, footage) -> None:
-    editor.ollama.delay_seconds = 60  # No picture is ever finished.
+    editor.ollama.delay_seconds = 60  # No Scene is ever finished.
     project_id = editor.add("Trip", footage)
     # Stopping the editor on purpose isn't the work's fault.
     ends = [signal.SIGTERM] * 3 + [signal.SIGKILL] * 3

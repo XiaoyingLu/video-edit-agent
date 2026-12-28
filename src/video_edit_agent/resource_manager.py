@@ -22,7 +22,7 @@ class MemorySnapshot:
     source: str
 
 
-_VISION_MEMORY_GB = {"3": 6.0, "7": 12.0, "32": 48.0, "72": 96.0}
+_VISION_MEMORY_GB = {"2": 3.0, "3": 6.0, "7": 12.0, "32": 48.0, "72": 96.0}
 _WHISPER_MEMORY_GB = {
     "tiny": 1.0,
     "base": 1.5,
@@ -100,7 +100,7 @@ def required_vision_memory_gb(model: str) -> float:
         if not math.isfinite(value) or value <= 0:
             raise ResourceError("OLLAMA_MIN_MEMORY_GB must be a positive number.")
         return value
-    match = re.search(r"(?<![0-9.])(3|7|32|72)b(?:$|[-_:])", model.lower())
+    match = re.search(r"(?<![0-9.])(2|3|7|32|72)b(?:$|[-_:])", model.lower())
     return _VISION_MEMORY_GB.get(match.group(1), 8.0) if match else 8.0
 
 
@@ -118,7 +118,7 @@ def required_ollama_memory_gb(model: str, override_env: str = "OLLAMA_MIN_MEMORY
 
     normalized = model.lower()
     if "vl" in normalized or "vision" in normalized:
-        match = re.search(r"(?<![0-9.])(3|7|32|72)b(?:$|[-_:])", normalized)
+        match = re.search(r"(?<![0-9.])(2|3|7|32|72)b(?:$|[-_:])", normalized)
         return _VISION_MEMORY_GB.get(match.group(1), 8.0) if match else 8.0
     match = re.search(r"(?<![0-9.])(0.5|1.5|3|7|14|32)b(?:$|[-_:])", normalized)
     estimates = {
