@@ -5,8 +5,12 @@ export type StoryDraft = { title: string; idea: string; /** Why the director cho
 /** The story in use, in the person's own words. */
 export type AcceptedStory = { title: string; idea: string; beats: { name: string; line: string }[] };
 
-/** The shortest film a length such as "60–90 seconds" asks for, in seconds. */
-export const shortestFilm = (length: string): number => Number(length.match(/\d+(?:\.\d+)?/)?.[0] ?? 0) * (/min/i.test(length) ? 60 : 1);
+/** Say that the footage was too short for the length asked for, while the film is still as the draft made it. */
+export const shortFilmNote = (short: { seconds: number; asked: string } | null, filmSeconds: number): string | undefined => {
+  if (!short || short.seconds !== filmSeconds) return undefined;
+  const article = /^(8|11$|18$)/.test(String(short.seconds)) ? "an" : "a";
+  return "Your footage makes " + article + " " + short.seconds + "-second film. You asked for " + short.asked + ".";
+};
 
 /**
  * Move a clip past the next one that is in the film, joining its part of the story.

@@ -99,11 +99,11 @@ def test_details_are_shown_and_save_by_themselves(
 def test_a_new_description_or_length_does_not_change_the_film(
     page: Page, make_footage: Callable[..., Path], open_edit: Callable[..., None]
 ) -> None:
-    # The first draft takes 75 of the 80 seconds. A shorter film would take fewer.
+    # The first draft takes about 56 of the 80 seconds. A shorter film would take 45.
     open_edit(make_footage("footage.mp4", ["red", "blue"], seconds=40))
     clips = page.locator(".strip-clip small")
     before = clips.all_inner_texts()
-    assert sum(float(text.rstrip("s")) for text in before) > 70
+    assert sum(float(text.rstrip("s")) for text in before) > 50
 
     _show_create(page)
     _length(page).select_option("30–60 seconds")
@@ -133,8 +133,8 @@ def test_a_first_draft_is_kept_when_only_the_shape_was_saved_before_it(
     _shape(page).select_option("9:16")
     expect(page.get_by_text("All changes saved")).to_be_visible()
     page.get_by_role("button", name="Edit Polish your film").click()
-    expect(page.locator(".strip-clip")).to_have_count(2, timeout=120_000)
     clips = page.locator(".strip-clip small")
+    expect(clips.first).to_be_visible(timeout=120_000)
     before = clips.all_inner_texts()
 
     _show_create(page)

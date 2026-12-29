@@ -58,6 +58,9 @@ class FakeModel:
         self.pictures = 0
         self.blind = False
         self.prompts: list[str] = []
+        # The answer to the request for names. Without one, that request fails.
+        self.names: list[str] | None = None
+        self.name_prompts: list[str] = []
 
     def chat_json(self, model, messages, schema, **_options) -> dict:
         message = messages[-1]
@@ -67,6 +70,11 @@ class FakeModel:
                 raise ModelClientError("no answer")
             self.pictures += 1
             return {"moment": f"Moment {self.pictures}."}
+        if "names" in schema["properties"]:
+            self.name_prompts.append(message["content"])
+            if self.names is None:
+                raise ModelClientError("no answer")
+            return {"names": self.names}
         self.prompts.append(message["content"])
         return self.drafts.pop(0)
 
@@ -124,13 +132,34 @@ def test_repeated_and_invented_clips_are_removed_and_so_are_empty_beats(tmp_path
     assert [beat.name for beat in story.beats] == ["Beat 1", "Beat 2", "Beat 4"]
 
 
-def test_a_beat_named_with_punctuation_gets_a_plain_name(tmp_path) -> None:
+@pytest.mark.parametrize("name", [" }, { ", "Too few beats? The prompt says " * 5])
+def test_a_beat_without_a_real_name_gets_a_plain_one(tmp_path, name) -> None:
     draft = _draft("One", *GOOD)
-    draft["beats"][1]["name"] = " }, { "
+    draft["beats"][1]["name"] = name
 
     story = _write(tmp_path, FakeModel([draft]))
 
     assert [beat.name for beat in story.beats] == ["Beat 1", "Part 2", "Beat 3"]
+
+
+def test_beats_are_named_after_the_scenes_they_ended_up_with(tmp_path) -> None:
+    model = FakeModel([_draft("One", [1, 2], [2, 99], [3], [4, 5])])
+    model.names = ["Two arrive", " A cold  swim ", "Nap time"]
+
+    story = _write(tmp_path, model)
+
+    assert [beat.name for beat in story.beats] == ["Two arrive", "A cold swim", "Nap time"]
+    [prompt] = model.name_prompts
+    parts = [line for line in prompt.splitlines() if line.startswith("Part ")]
+    assert parts[1] == "Part 2: Penguin 3. At the start: Moment 5. At the end: Moment 6."
+    assert len(parts) == 3
+
+
+@pytest.mark.parametrize("names", [["One"], ["Same", "same", "Other"], ["A", "B", ", {"], None])
+def test_a_story_keeps_its_own_names_if_the_new_ones_are_unusable(tmp_path, names) -> None:
+    model = FakeModel([_draft("One", *GOOD)])
+    model.names = names
+    assert [b.name for b in _write(tmp_path, model).beats] == ["Beat 1", "Beat 2", "Beat 3"]
 
 
 def test_an_unusable_story_is_tried_once_more(tmp_path) -> None:
@@ -159,6 +188,35 @@ def test_the_director_is_given_the_notes_and_the_description(tmp_path) -> None:
 
     assert "Make it about my grandmother" in model.prompts[0]
     assert "Moment 1: Penguin 1. At the start: Moment 1. At the end: Moment 2." in model.prompts[0]
+
+
+def test_beats_can_be_in_any_order(tmp_path) -> None:
+    model = FakeModel([_draft("A", [4, 5], [1], [3, 2])])
+    story = _write(tmp_path, model, description="A funny film about naps, in any order you like")
+    assert [beat.name for beat in story.beats] == ["Beat 1", "Beat 2", "Beat 3"]
+    assert "they can go in any order" in model.prompts[0]
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        "Tell it in the order things happened",
+        "Our day, in chronological order.",
+        "The race from start to finish",
+    ],
+)
+def test_the_description_can_ask_for_the_order_things_happened(tmp_path, description) -> None:
+    # Moment 2 is in a beat with later ones, so it moves to the beat that it falls in.
+    model = FakeModel([_draft("A", [4, 5, 2], [1], [3])])
+
+    story = _write(tmp_path, model, description=description)
+
+    assert [(beat.name, beat.scene_ids) for beat in story.beats] == [
+        ("Beat 2", ["scene-1", "scene-2"]),
+        ("Beat 3", ["scene-3"]),
+        ("Beat 1", ["scene-4", "scene-5"]),
+    ]
+    assert "any order" not in model.prompts[0]
 
 
 def test_footage_is_only_looked_at_once(tmp_path) -> None:

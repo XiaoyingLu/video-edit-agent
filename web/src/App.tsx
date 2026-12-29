@@ -10,7 +10,7 @@ import { planFilm } from "./film";
 import { EditWorkspace, type Tool } from "./EditWorkspace";
 import { ExportPage, type ExportSettings, type FilmPart } from "./ExportPage";
 import { FilmPreview } from "./FilmPreview";
-import { shortestFilm, type AcceptedStory, type StoryDraft } from "./story";
+import { shortFilmNote, type AcceptedStory, type StoryDraft } from "./story";
 import { usePreviewCopies } from "./previewCopies";
 import { projectFileUrl } from "./projectFiles";
 import { ProjectLibrary } from "./ProjectLibrary";
@@ -134,7 +134,7 @@ export default function App() {
     const shots = found ? buildShots(id, scenes, saved.clips) : [];
     const { shape, story, previous } = saved;
     const opened = { shape, story, previous, clips: shots.length ? toEditClips(shots) : saved.clips };
-    return { scenes, failedVideos, shots, saver: new EditSaver(id, saved.revision, opened) };
+    return { scenes, failedVideos, shots, saver: new EditSaver(id, saved.revision, opened, saved.short_of_footage) };
   };
   const showFilm = ({ scenes, failedVideos, shots, saver }: LoadedFilm) => {
     setScenes(scenes);
@@ -448,7 +448,7 @@ export default function App() {
     setStage(part === "shape" ? "Create" : "Edit");
   };
 
-  const tooShort = total < shortestFilm(details.target_duration) ? "This makes a film of about " + total + " seconds. You asked for " + details.target_duration + "." : undefined;
+  const tooShort = shortFilmNote(saver?.shortOfFootage ?? null, total);
   const storyDrafts = stories && <StoryPanel stories={stories} draftOpen={draftOpen} onDraftOpen={openDraft} story={story} pictureOf={scenePicture} onAsk={analysisStatus === "completed" ? askDirector : undefined} onUse={applyStory} using={cutting} onEdit={setSavedStory} onGoBack={previous ? goBack : undefined} tooShort={tooShort}/>;
 
   const stages: { name: Stage; detail: string; icon: typeof Film }[] = [

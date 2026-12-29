@@ -123,8 +123,6 @@ def test_the_first_draft_avoids_a_bad_part(trip, fault) -> None:
     assert len(clips) == 2
     assert _avoid(clips, 4, 7)
     assert sum(end - start for start, end in clips) > 7.5
-    assert clips[0][0] == 0
-    assert clips[1][1] == 12
 
 
 @pytest.mark.parametrize("fault", FAULTS)
@@ -147,7 +145,7 @@ def test_a_long_scene_supplies_several_clips_without_repeating_a_moment(trip) ->
     assert len(clips) >= 2
     assert _avoid(clips, 5, 8) and _avoid(clips, 14, 17)
     assert all(end <= start for (_, end), (start, _) in zip(clips, clips[1:], strict=False))
-    assert sum(end - start for start, end in clips) == pytest.approx(15, abs=1.5)
+    assert sum(end - start for start, end in clips) == pytest.approx(13, abs=2)
     assert len({clip["clip_id"] for clip in trip.edit()["clips"]}) == len(clips)
 
 
@@ -169,7 +167,7 @@ def test_a_scene_without_a_good_moment_still_gets_a_clip(trip) -> None:
     assert trip.drafted()
 
 
-def test_a_story_uses_the_best_moments_for_new_and_shortened_clips(trip) -> None:
+def test_a_story_uses_the_best_moments_for_all_the_clips_it_cuts(trip) -> None:
     trip.film(30, ("blurred", 0, 4), ("shaking", 18, 24))
     trip.analyzed((0, 12), (12, 30))
     trip.measured()
@@ -180,7 +178,7 @@ def test_a_story_uses_the_best_moments_for_new_and_shortened_clips(trip) -> None
 
     cut = trip.use(["s0"], ["s1"])
 
-    # "s0" had no Clip. The one from "s1" was too long, and shaking in the middle.
+    # "s0" had no Clip. The one from "s1" was the whole Scene, which shakes in the middle.
     assert {clip["scene_id"] for clip in cut["clips"]} == {"s0", "s1"}
     assert _avoid(_times(cut), 0, 4) and _avoid(_times(cut), 18, 24)
 
@@ -198,7 +196,7 @@ def test_clips_of_a_beat_stay_in_filming_order_and_repeat_nothing(trip) -> None:
     cut = trip.use(["s2", "s0", "s1"])
 
     assert [clip["scene_id"] for clip in cut["clips"]] == ["s0", "s1", "s2"]
-    assert _times(cut)[0] == (0, 4)
+    assert _times(cut)[:2] == [(0, 4), (4, 11)]
 
 
 def test_moments_are_worked_out_once_and_again_for_a_replaced_video(trip, monkeypatch) -> None:
@@ -230,6 +228,7 @@ def test_a_project_analyzed_earlier_gets_its_moments_when_it_is_opened(trip) -> 
         assert time.monotonic() < deadline, "The moments were never rated"
         time.sleep(0.02)
     while trip.client.get(trip.url).json().get("moments_status") == "running":
+        assert time.monotonic() < deadline, "Rating the moments never ended"
         time.sleep(0.02)
     # Opening a project isn't a change, so it keeps its place in the list.
     assert trip.client.get(trip.url).json()["updated_at"] == changed
@@ -239,5 +238,5 @@ def test_a_video_that_cannot_be_measured_still_gets_a_draft(trip) -> None:
     (trip.root / VIDEO).write_bytes(b"This is not a video.")
     trip.analyzed((0, 100))
     trip.measured()
-    assert trip.drafted("30 seconds") == [(0, 30)]
+    assert sum(end - start for start, end in trip.drafted("30 seconds")) == pytest.approx(30)
     assert json.loads((trip.root / moments.MOMENTS).read_text())["videos"][VIDEO]["times"] == []

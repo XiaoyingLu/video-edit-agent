@@ -38,7 +38,7 @@ from .config import get_setting
 from .editing.ollama_client import ModelClientError, OllamaClient
 from .editing.timeline_schemas import DraftTimelineClip, ProjectDraftTimeline
 from .editing.web_transitions import plan_transitions
-from .film_draft import cut_story, first_draft, usable_beats
+from .film_draft import Cut, cut_of, cut_story, first_draft, short_of_footage, usable_beats
 from .film_story import FilmStoryError, StoryIdea, choose_models, write_film_story
 from .jobs import JobKind, Jobs, made_progress
 from .media import discover_videos, probe_video
@@ -909,6 +909,27 @@ def _as_saved(clips: list[dict]) -> list[dict]:
     return [clip.model_dump(mode="json", exclude_none=True) for clip in checked]
 
 
+def _drafted(clips: list[dict], length: str) -> dict:
+    """Return what to save of a draft."""
+    return {"clips": _as_saved(clips), "short_of_footage": short_of_footage(clips, length)}
+
+
+def _own_cuts(edit: dict, scenes: list[dict]) -> set[Cut]:
+    """Return the footage of the Clips that the app cut, unlike those that the person changed."""
+    if "own_cuts" in edit:
+        return {(video, start, end) for video, start, end in edit["own_cuts"]}
+    # Earlier editors didn't save this, but they used whole Scenes, and noted what they trimmed.
+    if edit.get("is_first_draft"):
+        return {cut_of(clip) for clip in edit["clips"]}
+    trims = edit.get("story_trims") or {}
+    trimmed = {
+        cut_of(clip)
+        for clip in edit["clips"]
+        if [clip["start_seconds"], clip["end_seconds"]] == trims.get(clip["clip_id"], {}).get("to")
+    }
+    return trimmed | {cut_of(scene) for scene in scenes}
+
+
 def _save_first_draft(path: Path) -> None:
     """Give a project its first film, chosen from the description, if it has never had one."""
     try:
@@ -924,7 +945,9 @@ def _save_first_draft(path: Path) -> None:
                 read_ratings(path),
             )
             if clips:
-                _write_edit(path, saved, {"clips": _as_saved(clips), "is_first_draft": True})
+                changes = _drafted(clips, project.get("target_duration") or "")
+                own_cuts = sorted(map(cut_of, clips))
+                _write_edit(path, saved, {**changes, "own_cuts": own_cuts, "is_first_draft": True})
     except HTTPException as exc:
         _LOGGER.info("Project %s gets no first draft: %s", path.name, exc.detail)
     except Exception:
@@ -954,12 +977,16 @@ def use_story(project_id: str, request: DraftRequest) -> dict:
                 detail="None of this story's Scenes can be used any more. Ask the AI director "
                 "for another story.",
             )
-        clips, trims = cut_story(
+        length = project.get("target_duration") or ""
+        own_cuts = _own_cuts(saved, scenes)
+        cuts_before = set(map(cut_of, saved["clips"]))
+        clips = cut_story(
             saved["clips"],
             scenes,
             beats,
-            length=project.get("target_duration") or "",
-            trims=saved.get("story_trims") or {},
+            description=project.get("brief") or "",
+            length=length,
+            own_cuts=own_cuts,
             ratings=read_ratings(path),
             scene_of=lambda clip: _scene_of(EditClip.model_validate(clip), scenes),
         )
@@ -970,10 +997,11 @@ def use_story(project_id: str, request: DraftRequest) -> dict:
             path,
             saved,
             {
-                "clips": _as_saved(clips),
+                **_drafted(clips, length),
+                # "Go back" can bring back the film before it, so its cuts are kept too.
+                "own_cuts": sorted(set(map(cut_of, clips)) - cuts_before | cuts_before & own_cuts),
                 "story": {**story, "beats": words},
                 "previous": before,
-                "story_trims": trims,
             },
         )
         _update_project(path, lambda _project: None)  # Refresh updated_at.

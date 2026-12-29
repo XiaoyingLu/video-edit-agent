@@ -11,8 +11,11 @@ export type SavedFilm = { clips: ReturnType<typeof toEditClips>; story: Accepted
 /** What the person chose for the film, and the film that "Go back" returns to. */
 export type Edit = SavedFilm & { shape: Shape; previous: SavedFilm | null };
 
+/** How long the last draft was, and the length asked for, if there was too little footage for it. */
+export type ShortOfFootage = { seconds: number; asked: string };
+
 /** An Edit as the API returns it. Revision 0 means the project has no saved Edit yet. */
-export type SavedEdit = Edit & { revision: number };
+export type SavedEdit = Edit & { revision: number; short_of_footage?: ShortOfFootage | null };
 
 /** An Edit's content, to tell whether it has changed. The Scene only describes a Clip, and analyzing the footage again can change it. */
 const contentOf = (edit: Edit) => JSON.stringify(edit, (key, value) => key === "scene_id" ? undefined : value);
@@ -30,7 +33,7 @@ export class EditSaver extends AutoSaver<Edit> {
   /** Sent without getting an answer, so it may or may not be saved. */
   private unanswered?: Edit;
 
-  constructor(private projectId: string, private savedRevision: number, opened: Edit) {
+  constructor(private projectId: string, private savedRevision: number, opened: Edit, private short: ShortOfFootage | null = null) {
     super(opened, savedRevision > 0);
     this.kept = contentOf(opened);
   }
@@ -38,15 +41,18 @@ export class EditSaver extends AutoSaver<Edit> {
   /** The last saved revision. */
   get revision() { return this.savedRevision; }
 
+  get shortOfFootage() { return this.short; }
+
   /** Have the film cut from a story, and return the Edit to show. The film as it is now becomes the one before it. */
   useStory(story: StoryDraft): Promise<Edit> {
     return this.insteadOfSaving(async () => {
-      const { revision, shape, story: words, previous, clips }: SavedEdit = await sendToSave("/api/projects/" + this.projectId + "/draft", "POST", { revision: this.savedRevision, story });
+      const { revision, shape, story: words, previous, clips, short_of_footage }: SavedEdit = await sendToSave("/api/projects/" + this.projectId + "/draft", "POST", { revision: this.savedRevision, story });
       const cut: Edit = { shape, story: words, previous, clips };
       // What the person changed while waiting isn't in the film that the API kept.
       const now = this.latest;
       this.latest = this.hasChanges() ? { ...cut, shape: now.shape, previous: { clips: now.clips, story: now.story } } : cut;
       this.savedRevision = revision;
+      this.short = short_of_footage ?? null;
       this.kept = contentOf(cut);
       return this.latest;
     });

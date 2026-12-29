@@ -109,14 +109,14 @@ export function StoryPanel({ stories, draftOpen, onDraftOpen, story, pictureOf, 
         {status !== "failed" && askAgain}
         <button className="story-quiet" onClick={() => onDraftOpen(false)}>{story ? "Keep my story" : "Not now"}</button>
       </div>
-      <small>Using a story puts your Clips in its order, and shortens long ones if the film would run over. The words stay here for now and don't appear in the film.</small>
+      <small>Using a story cuts a new film from it, at the length you asked for. Clips you changed stay as they are. The words stay here for now and don't appear in the film.</small>
     </div>}
 
     {!draft && idle && story && <div className="story-accepted">
       <input aria-label="Story title" className="story-title" maxLength={120} value={story.title} onChange={event => onEdit({ ...story, title: event.target.value })}/>
       <textarea aria-label="Story idea" rows={2} maxLength={500} value={story.idea} onChange={event => onEdit({ ...story, idea: event.target.value })}/>
-      {tooShort && <p>{tooShort}</p>}
     </div>}
+    {!draft && idle && tooShort && <p className="story-short">{tooShort}</p>}
     {!draft && idle && (story || stories.draft || onGoBack) && <div className="story-actions">
       {stories.draft && <button className="secondary-button" onClick={() => onDraftOpen(true)}>See the director's story</button>}
       {story && status !== "failed" && askAgain}
