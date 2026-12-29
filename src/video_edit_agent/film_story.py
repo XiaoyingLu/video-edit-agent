@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field, ValidationError
 from .atomic_io import write_json_atomic
 from .config import get_setting
 from .editing.ollama_client import ModelClient, ModelClientError, OllamaClient
+from .film_pace import asks_for_filming_order
 from .understanding.schemas import VideoScene
 
 NOTES_PATH = Path(".video-agent") / "story-notes.json"
@@ -40,7 +41,7 @@ Don't mention the picture, the light or the scenery."""
 # Without examples on purpose: small models copy them into every story.
 _STORY_PROMPT = """You are the director of a short home film called "{film}". Find the one best \
 story in it and write its narration.{description} These are the only \
-moments in it, and they can go in any order:
+moments in it, {order}:
 
 {moments}
 
@@ -66,10 +67,18 @@ keep to what they agree on.
 - Use each moment only once.
 - Concrete, everyday words. Never say "clip", "camera", "footage" or "tank".{earlier}"""
 
+_NAME_PROMPT = """A short home film called "{film}" has {count} parts. This is what is seen in each:
+
+{parts}
+
+Give each part a name, as on a chapter list: 2 to 4 ordinary words with spaces between them, that \
+say what is seen in that part and not in the others. No two names are the same."""
+
 # Models like to point at moments by number, which means nothing to the person reading.
 _NUMBERED = re.compile(r"\s*\((?:moments? )?\d+(?:(?:, and |, | and )\d+)*\)", re.IGNORECASE)
 
 _ATTEMPTS = 2
+_LONGEST_NAME = 60
 
 
 class FilmStoryError(RuntimeError):
@@ -162,12 +171,15 @@ def write_film_story(
                 think=False,
             )
             story = _check_story(answer, scenes)
+            if asks_for_filming_order(description):
+                story = _in_filming_order(story, scenes)
         except (ModelClientError, ValidationError, KeyError, TypeError) as exc:
             problem, repeated = exc, False
             continue
         repeated = any(story.is_same_as(idea) for idea in earlier)
         if not repeated:
-            return story
+            seen = {scene.scene_id: note for scene, note in zip(scenes, notes, strict=True)}
+            return _name_beats(story, seen, film_name, client, writer_model)
     raise FilmStoryError(
         "The AI director could not find a different story in this footage."
         if repeated
@@ -239,6 +251,11 @@ def _story_prompt(
             if wish
             else "Choose the mood that suits what is seen best."
         ),
+        order=(
+            "in the order they happened. The beats must keep that order"
+            if asks_for_filming_order(description)
+            else "and they can go in any order"
+        ),
         moments="\n".join(notes),
         minimum=max(1, round(len(notes) * 0.7)),
         earlier=(
@@ -298,8 +315,8 @@ def _check_story(draft: dict, scenes: list[VideoScene]) -> FilmStory:
                 numbers.append(number)
         if numbers:
             name = beat["name"].strip()
-            if not any(letter.isalnum() for letter in name):
-                name = f"Part {len(beats) + 1}"  # Small models sometimes answer "," here.
+            if not _is_name(name):
+                name = f"Part {len(beats) + 1}"
             beats.append(
                 FilmStoryBeat(
                     name=name,
@@ -315,3 +332,81 @@ def _check_story(draft: dict, scenes: list[VideoScene]) -> FilmStory:
         why_scene_ids=[scenes[number - 1].scene_id for number in reasons],
         beats=beats,
     )
+
+
+def _is_name(text: str) -> bool:
+    """Small models sometimes answer with punctuation, or with their thoughts."""
+    return len(text) <= _LONGEST_NAME and any(letter.isalnum() for letter in text)
+
+
+def _name_beats(
+    story: FilmStory, seen: dict[str, str], film_name: str, client: ModelClient, model: str
+) -> FilmStory:
+    """Name each beat after what is in its Scenes, which are only certain now."""
+    parts = [
+        f"Part {number}: "
+        + " ".join(seen[scene_id].partition(": ")[2] for scene_id in beat.scene_ids)
+        for number, beat in enumerate(story.beats, start=1)
+    ]
+    count = len(parts)
+    names = {"type": "array", "minItems": count, "maxItems": count, "items": {"type": "string"}}
+    prompt = _NAME_PROMPT.format(film=film_name, count=count, parts="\n".join(parts))
+    try:
+        answer = client.chat_json(
+            model,
+            [{"role": "user", "content": prompt}],
+            {"type": "object", "properties": {"names": names}, "required": ["names"]},
+            options={"temperature": 0.2, "num_ctx": _CONTEXT_TOKENS, "num_predict": 150},
+            think=False,
+        )
+        given = [" ".join(str(name).split()) for name in answer["names"]]
+    except (ModelClientError, KeyError, TypeError):
+        return story  # The names that came with the story will do.
+    usable = len(given) == count == len({name.casefold() for name in given}) and all(
+        _is_name(name) for name in given
+    )
+    if not usable:
+        return story
+    beats = [
+        beat.model_copy(update={"name": name})
+        for beat, name in zip(story.beats, given, strict=True)
+    ]
+    return story.model_copy(update={"beats": beats})
+
+
+def _in_filming_order(story: FilmStory, scenes: list[VideoScene]) -> FilmStory:
+    """Put the beats in the order things happened.
+
+    A Scene filmed during another beat moves there. Beats keep a Scene of their own if they can.
+    """
+    filmed = {scene.scene_id: index for index, scene in enumerate(scenes)}
+
+    def middle(beat: FilmStoryBeat) -> int:
+        places = sorted(filmed[scene_id] for scene_id in beat.scene_ids)
+        return places[len(places) // 2]
+
+    beats = sorted(story.beats, key=middle)
+    beat_of = {scene_id: index for index, beat in enumerate(beats) for scene_id in beat.scene_ids}
+    in_order = sorted(beat_of, key=filmed.__getitem__)
+
+    def worth(run: list[str]) -> tuple[int, int]:
+        return len({beat_of[scene_id] for scene_id in run}), len(run)
+
+    # Some Scenes stay in their beat: a run whose beats never go back, with the most beats.
+    runs: list[list[str]] = []
+    for scene_id in in_order:
+        longer = [[*run, scene_id] for run in runs if beat_of[run[-1]] <= beat_of[scene_id]]
+        runs.append(max(longer, key=worth, default=[scene_id]))
+    staying = set(max(runs, key=worth))
+    scene_ids: list[list[str]] = [[] for _ in beats]
+    current = min(beat_of[scene_id] for scene_id in staying)
+    for scene_id in in_order:
+        if scene_id in staying:
+            current = beat_of[scene_id]
+        scene_ids[current].append(scene_id)
+    kept = [
+        beat.model_copy(update={"scene_ids": ids})
+        for beat, ids in zip(beats, scene_ids, strict=True)
+        if ids
+    ]
+    return FilmStory.model_validate({**story.model_dump(), "beats": [b.model_dump() for b in kept]})

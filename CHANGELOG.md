@@ -8,6 +8,13 @@ semantic-versioning history.
 
 ## Unreleased
 
+- Drafts have a pace and come close to the target length. The description sets the pace: slow
+  (Clips of 4 to 8 seconds), moderate (2.5 to 5) or fast (1 to 3.5). Story beats share the time,
+  so that one of them can't take most of the film. The first Clip of a later beat enters with a
+  dissolve, except in fast films. If there is too little footage, the film is shorter and Story
+  says so. Clips that the person changed stay as they are, where a story used to shorten them.
+- The AI director keeps the order things happened if the description asks for it, and names the
+  Story beats in a short extra request, after their Scenes are certain.
 - Drafts use the sharpest, steadiest and best-lit moments of each Scene instead of its start or
   middle, and leave out blurred, shaking and dark parts. A long Scene can supply several Clips.
   Using a story does the same for new and shortened Clips, and keeps the Clips of a Story beat in

@@ -109,22 +109,35 @@ def _lengths(edit: dict) -> list[float]:
 
 
 def test_the_first_draft_has_the_scenes_in_filming_order_and_is_saved(film) -> None:
-    film.analyzed(10, 10, 10)
+    film.analyzed(5, 4, 5)
 
     opened = film.open()
 
-    assert opened["clips"] == [_clip("1", 0, 0, 10), _clip("2", 1, 10, 20), _clip("3", 2, 20, 30)]
+    assert opened["clips"] == [_clip("1", 0, 0, 5), _clip("2", 1, 5, 9), _clip("3", 2, 9, 14)]
     assert (opened["revision"], opened["story"], opened["previous"]) == (1, None, None)
     assert json.loads((film.root / "edit.json").read_text(encoding="utf-8")) == opened
 
 
 def test_a_short_first_draft_takes_the_scenes_that_match_the_description(film) -> None:
     summaries = {f"s{n}": {"summary": text} for n, text in enumerate(["city", "lake", "lake view"])}
-    film.analyzed(10, 10, 10, **summaries)
-    film.describe(brief="The lake and its view", target_duration="15 seconds")
+    film.analyzed(5, 5, 5, **summaries)
+    film.describe(brief="The lake and its view", target_duration="10 seconds")
+    assert film.open()["clips"] == [_clip("1", 1, 5, 10), _clip("2", 2, 10, 15)]
 
-    # "s2" matches two words, so it goes first and is used whole.
-    assert film.open()["clips"] == [_clip("1", 1, 10, 15), _clip("2", 2, 20, 30)]
+
+def test_the_best_match_is_used_when_there_is_time_for_one_scene(film) -> None:
+    summaries = {f"s{n}": {"summary": text} for n, text in enumerate(["city", "lake", "lake view"])}
+    film.analyzed(5, 5, 5, **summaries)
+    film.describe(brief="The lake and its view", target_duration="4 seconds")
+    # "s2" matches two words.
+    assert film.open()["clips"] == [_clip("1", 2, 10.5, 14.5)]
+
+
+def test_other_scenes_fill_the_time_that_matching_ones_leave(film) -> None:
+    summaries = {f"s{n}": {"summary": text} for n, text in enumerate(["city", "lake"])}
+    film.analyzed(5, 5, **summaries)
+    film.describe(brief="The lake", target_duration="9 seconds")
+    assert film.open()["clips"] == [_clip("1", 0, 0.5, 4.5), _clip("2", 1, 5, 10)]
 
 
 @pytest.mark.parametrize(
@@ -134,7 +147,7 @@ def test_a_short_first_draft_takes_the_scenes_that_match_the_description(film) -
 def test_the_first_draft_is_as_long_as_asked(film, asked, seconds) -> None:
     film.analyzed(1000)
     film.describe(target_duration=asked)
-    assert _lengths(film.open()) == [seconds]
+    assert sum(_lengths(film.open())) == pytest.approx(seconds, abs=0.1)
 
 
 def test_the_first_draft_is_made_once(film) -> None:
@@ -146,7 +159,7 @@ def test_the_first_draft_is_made_once(film) -> None:
 
 
 def test_a_scene_without_a_description_waits_outside_the_first_draft(film) -> None:
-    film.analyzed(10, 10, 10, s1={"summary": "", "problem": "No answer."})
+    film.analyzed(5, 5, 5, s1={"summary": "", "problem": "No answer."})
     assert _outline(film.open()) == [
         ("1", "s0", None, True),
         ("2", "s1", None, False),
@@ -182,7 +195,7 @@ def test_a_project_that_is_not_analyzed_gets_no_draft(film) -> None:
 
 def test_a_shape_chosen_while_the_first_draft_was_made_is_kept_with_it(film) -> None:
     film.client.put(f"{film.url}/edit", json={"revision": 0, "shape": "1:1"})
-    film.analyzed(10, 10)
+    film.analyzed(5, 5)
     drafted = film.open()
     assert (drafted["revision"], drafted["shape"], len(drafted["clips"])) == (2, "1:1", 2)
 
@@ -233,11 +246,11 @@ def test_a_split_clip_stays_together_and_its_switched_off_half_stays_off(film) -
 
 
 def test_a_scene_that_was_switched_off_or_unused_comes_back(film) -> None:
-    film.analyzed(20, 20, 20, 20)
+    film.analyzed(20, 5, 5, 5)
     film.save([_clip("4", 0, 0, 5, included=False)])
     cut = film.use(["s0", "s3"])
     assert _outline(cut) == [("4", "s0", 0, True), ("5", "s3", 0, True)]
-    assert (cut["clips"][1]["start_seconds"], cut["clips"][1]["end_seconds"]) == (60, 68)
+    assert (cut["clips"][1]["start_seconds"], cut["clips"][1]["end_seconds"]) == (30, 35)
 
 
 def test_clips_belong_to_the_scene_they_show_now(film) -> None:
@@ -255,23 +268,6 @@ def test_repeated_and_invented_scenes_and_empty_beats_are_removed(film) -> None:
 
     assert _outline(cut) == [("3", "s2", 0, True), ("1", "s0", 1, True), ("2", "s1", None, False)]
     assert [beat["name"] for beat in cut["story"]["beats"]] == ["Part 1", "Part 4"]
-
-
-def test_a_film_that_is_too_long_has_its_longest_clips_shortened_around_their_middle(film) -> None:
-    film.analyzed(30, 4, 20)
-    film.save([_clip("1", 0, 0, 30), _clip("2", 1, 30, 34), _clip("3", 2, 34, 54)])
-    film.describe(target_duration="24 seconds")
-
-    cut = film.use(["s0"], ["s1"], ["s2"])
-
-    assert _lengths(cut) == [10, 4, 10]
-    assert (cut["clips"][0]["start_seconds"], cut["clips"][0]["end_seconds"]) == (10, 20)
-
-    # Another story starts from the Clips as they were, except those trimmed since.
-    trimmed = [{**cut["clips"][0], "end_seconds": 15}, *cut["clips"][1:]]
-    film.save(trimmed, story=cut["story"], previous=cut["previous"])
-    film.describe(target_duration="60 seconds")
-    assert _lengths(film.use(["s0"], ["s1"], ["s2"])) == [5, 4, 20]
 
 
 def test_clips_are_never_shorter_than_a_second_and_a_half(film) -> None:

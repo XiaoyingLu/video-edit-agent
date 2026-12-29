@@ -28,6 +28,10 @@ _Avoid_: Clip, scene
 A trimmed piece of a source video placed in the Edit, with its own in and out points and position. It comes from a Scene, but can cross into others if analyzing the footage again moves them.
 _Avoid_: Shot, scene, segment
 
+**Pace**:
+How long the Clips of a draft are: slow, moderate or fast. The description sets it. It says nothing about the speed of the footage, which always plays at its own speed.
+_Avoid_: Speed, tempo
+
 **Transition**:
 How a Clip enters from the Clip before it. It belongs to the incoming Clip and overlaps the two, so it shortens the film.
 _Avoid_: Effect

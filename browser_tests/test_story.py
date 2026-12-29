@@ -163,30 +163,37 @@ def test_a_stopped_ollama_is_explained_and_can_be_tried_again(
     expect(page.get_by_role("button", name="Try again")).to_be_visible()
 
 
-def test_a_story_keeps_to_the_length_asked_for(
+def test_a_story_has_the_pace_and_the_length_asked_for(
     page: Page, ollama: FakeOllama, make_footage, create_project
 ) -> None:
-    # The story uses three Scenes, 73 seconds in all, for a film of 30 to 60 seconds.
     footage = [make_footage(f"{seconds}.mp4", ["red"], seconds) for seconds in (5, 28, 40)]
-    page.get_by_role("combobox").filter(has_text="2–3 minutes").select_option("2–3 minutes")
     create_project(*footage)
-    expect(page.locator(".strip-clip")).to_have_count(3, timeout=ANALYSIS_TIMEOUT_MS)
-    _expect_lengths(page, ["28.0s", "40.0s", "5.0s"])  # In the order of the file names.
+    clips = page.locator(".strip-clip")
+    expect(clips.first).to_be_visible(timeout=ANALYSIS_TIMEOUT_MS)
+    # There are 73 seconds of footage, but Clips are at most 5 seconds long, with gaps in between.
+    expect(page.get_by_text("Your footage makes a")).to_contain_text("You asked for 60–90 seconds.")
 
     ollama.answer = _story("Nap", 3, 2, 1)
     page.get_by_role("button", name="Ask the director").click()
-    page.get_by_role("button", name="Use this story").click(timeout=30_000)
-    _expect_lengths(page, ["5.0s", "40.0s", "28.0s"])
-    expect(page.get_by_text("You asked for 2–3 minutes")).to_be_visible()
+    use = page.get_by_role("button", name="Use this story")
+    use.click(timeout=30_000)
+    note = page.get_by_text("Your footage makes a")
+    expect(note).to_contain_text("You asked for 60–90 seconds.")
+    lengths = [float(length.removesuffix("s")) for length in _lengths(page)]
+    assert max(lengths) <= 5
 
     # Ask for a shorter film.
     page.get_by_role("button", name="Create Add your footage").click()
     page.get_by_role("combobox").filter(has_text="2–3 minutes").select_option("30–60 seconds")
     page.get_by_role("button", name="Edit Polish your film").click()
-    for _ in range(2):  # Using it again must not shorten the Clips again.
+    for _ in range(2):  # Using it again gives the same film.
         page.get_by_role("button", name="See the director's story").click()
-        page.get_by_role("button", name="Use this story").click()
-        _expect_lengths(page, ["5.0s", "27.5s", "27.5s"])
+        use.click()
+        expect(page.get_by_role("textbox", name="Story title")).to_be_visible()
+        expect(note).to_have_count(0)
+        # 45 seconds, and half a second for each of the two dissolves.
+        lengths = [float(length.removesuffix("s")) for length in _lengths(page)]
+        assert abs(sum(lengths) - 46) < 0.6
 
 
 def test_a_story_stays_during_an_analysis(

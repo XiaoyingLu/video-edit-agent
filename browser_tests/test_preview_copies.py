@@ -192,7 +192,7 @@ def test_safari_uses_a_copy_from_the_next_clip_while_playing(
     # The first Clip wasn't interrupted, so it still has its original.
     assert "media/source/1-red.mp4" in _files(page)
     expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible(timeout=10_000)
-    assert _position(page) == 10
+    assert _position(page) == 7  # The first Clip shows 5 seconds of its video.
 
 
 def test_a_failed_copy_is_shown_once_it_works(

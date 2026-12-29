@@ -23,8 +23,6 @@ _LOGGER = logging.getLogger(__name__)
 
 MOMENTS = Path(".video-agent") / "moments.json"
 SHORTEST_MOMENT_SECONDS = 1.5
-# A long stretch of good footage is searched for its best parts of up to this length.
-LONGEST_MOMENT_SECONDS = 8.0
 
 # Often enough to see a hand shake, which repeats a few times a second.
 _SAMPLE_SECONDS = 0.12
@@ -270,50 +268,25 @@ def _without(stretches: list[Stretch], used: Stretch) -> list[Stretch]:
     return left
 
 
-def best_moments(
-    measured: dict[str, Any] | None,
-    start: float,
-    end: float,
-    seconds: float,
-    taken: Iterable[Stretch] = (),
+def good_parts(
+    measured: dict[str, Any] | None, start: float, end: float, taken: Iterable[Stretch] = ()
 ) -> list[Stretch]:
-    """Choose the best moments of a Scene, up to this many seconds in all, in filming order.
+    """Return the parts of a Scene to use, in filming order, without anything in taken.
 
-    Blurred, shaking and badly lit parts are left out, so there can be less. Nothing in taken is
-    used again. Without measurements, it is the beginning.
+    Blurred, shaking and badly lit parts are left out. If nothing is good, it is the best moment.
+    Without measurements, it is the longest part.
     """
     free = [(start, end)]
     for used in taken:
         free = _without(free, used)
     if not free:
         return []
+    longest = max(free, key=lambda stretch: stretch[1] - stretch[0])
     rated = _rate(measured, start, end)
     if rated is None:
-        first, last = max(free, key=lambda stretch: stretch[1] - stretch[0])
-        return [(first, min(last, first + seconds))]
-
+        return [longest]
     good = [piece for stretch in free for piece in _good_parts(rated, *stretch)]
-    if not good:
-        first, last = max(free, key=lambda stretch: stretch[1] - stretch[0])
-        length = min(seconds, SHORTEST_MOMENT_SECONDS, last - first)
-        good = [best_window(measured, first, last, length)]
-    if sum(last - first for first, last in good) <= seconds:
-        return good
-
-    chosen: list[Stretch] = []
-    left = seconds
-    while good and (left >= SHORTEST_MOMENT_SECONDS or not chosen):
-        length = min(left, LONGEST_MOMENT_SECONDS, max(last - first for first, last in good))
-        long_enough = [piece for piece in good if piece[1] - piece[0] >= length - 1e-6]
-        first = _best_start(rated, long_enough, length, (start + end - length) / 2)
-        chosen.append((first, first + length))
-        left -= length
-        good = [
-            piece
-            for piece in _without(good, chosen[-1])
-            if piece[1] - piece[0] >= SHORTEST_MOMENT_SECONDS
-        ]
-    return _joined(chosen)
+    return good or [best_window(measured, *longest, SHORTEST_MOMENT_SECONDS)]
 
 
 def _good_parts(rated: _Rated, start: float, end: float) -> list[Stretch]:
@@ -335,14 +308,3 @@ def _good_parts(rated: _Rated, start: float, end: float) -> list[Stretch]:
         parts.append((begins, float("inf")))
     inside = [(max(first, start), min(last, end)) for first, last in parts]
     return [piece for piece in inside if piece[1] - piece[0] >= SHORTEST_MOMENT_SECONDS]
-
-
-def _joined(stretches: list[Stretch]) -> list[Stretch]:
-    """Sort stretches, and join those that touch, because a Cut between them wouldn't be seen."""
-    joined: list[Stretch] = []
-    for start, end in sorted(stretches):
-        if joined and start - joined[-1][1] < 1e-3:
-            joined[-1] = (joined[-1][0], end)
-        else:
-            joined.append((start, end))
-    return joined

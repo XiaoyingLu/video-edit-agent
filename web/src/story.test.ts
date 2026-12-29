@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildShots, toEditClips, type Shot } from "./edits.ts";
-import { filmParts, moveInFilm, shortestFilm } from "./story.ts";
+import { filmParts, moveInFilm, shortFilmNote } from "./story.ts";
 
 test("story parts survive saving and reopening", () => {
   const clip = { scene_id: "s0", source_video_path: "source/a.mp4", start_seconds: 0, end_seconds: 5 };
@@ -57,6 +57,11 @@ test("a clip can move into a part of the story that has no clips in the film", (
   assert.deepEqual(outlineOf(moveInFilm(list([1, 0], [2, undefined]), 2, -1, 2)), [[1, 0], [2, 1]]);
 });
 
-test("the shortest film is read from the length asked for", () => {
-  assert.deepEqual(["60–90 seconds", "2–3 minutes", "30 seconds", "5+ minutes", "As long as it needs"].map(shortestFilm), [60, 120, 30, 300, 0]);
+test("the person is told when their footage is too short", () => {
+  const short = { seconds: 40, asked: "60–90 seconds" };
+  assert.equal(shortFilmNote(short, 40), "Your footage makes a 40-second film. You asked for 60–90 seconds.");
+  assert.match(shortFilmNote({ ...short, seconds: 85 }, 85)!, /makes an 85-second film/);
+  assert.match(shortFilmNote({ ...short, seconds: 118 }, 118)!, /makes a 118-second film/);
+  assert.equal(shortFilmNote(short, 35), undefined, "the person has changed the film since");
+  assert.equal(shortFilmNote(null, 40), undefined);
 });
