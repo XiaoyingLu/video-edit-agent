@@ -317,6 +317,24 @@ def test_a_finished_analysis_saves_the_first_draft_without_an_open_page(trip) ->
     assert trip.client.get(f"{trip.url}/edit").json() == drafted
 
 
+def test_an_analysis_rates_the_moments_of_each_video_once(trip, monkeypatch) -> None:
+    seen = []
+    change = web_api._update_project
+
+    def watch(path, changing):
+        project = change(path, changing)
+        progress = project.get("analysis_progress") or {}
+        if progress.get("event") == "rating_moments":
+            seen.append((progress["video_path"], progress["total_videos"]))
+        return project
+
+    monkeypatch.setattr(web_api, "_update_project", watch)
+    trip.add_footage()
+    assert trip.analyze()["analysis_status"] == "completed"
+    assert trip.analyze()["analysis_status"] == "completed"
+    assert seen == [("source/footage.mp4", 1)]
+
+
 def test_portrait_pictures_are_no_bigger_than_landscape_ones(trip) -> None:
     trip.add_footage(size="180x320")
     trip.analyze()

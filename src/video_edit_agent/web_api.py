@@ -43,6 +43,7 @@ from .film_story import FilmStoryError, StoryIdea, choose_models, write_film_sto
 from .jobs import JobKind, Jobs, made_progress
 from .media import discover_videos, probe_video
 from .media_runner import MediaError
+from .moments import measure_videos, read_ratings, unmeasured
 from .preview_copies import CopyMaker, copy_path
 from .rendering.shot_renderer import RenderError, render_approved_shot_timeline
 from .runtime_capabilities import probe_runtime_capabilities
@@ -86,7 +87,7 @@ OLD_SAMPLE_BRIEF = (
 _project_lock = threading.RLock()
 _active_uploads: Counter[str] = Counter()
 _copies = CopyMaker()
-_jobs = Jobs(lambda project_id, change: _update_project(_project_path(project_id), change))
+_jobs = Jobs(lambda project_id, change: _note(_project_path(project_id), change))
 
 
 @asynccontextmanager
@@ -259,6 +260,14 @@ def _update_project(path: Path, change: Callable[[dict], None]) -> dict:
         return project
 
 
+def _note(path: Path, change: Callable[[dict], None]) -> None:
+    """Save something about the app's own work. It isn't a change to the project."""
+    with _project_lock:
+        project = _read_project(path)
+        change(project)
+        _write_project(path, project)
+
+
 def _continue_jobs() -> None:
     """Continue what the server was doing when it stopped."""
     if not PROJECTS_DIR.is_dir():
@@ -276,7 +285,7 @@ def _continue_jobs() -> None:
         _jobs.open_project(opened)
     waiting = sorted(projects, key=lambda name: projects[name].get("updated_at", ""))
     for project_id in sorted(waiting, key=lambda name: name != opened):
-        for kind in (STORY, ANALYSIS):
+        for kind in (STORY, ANALYSIS, RATE_MOMENTS):
             try:
                 _jobs.continue_after_restart(kind, project_id, projects[project_id])
             except (OSError, ValueError, HTTPException) as exc:
@@ -475,6 +484,7 @@ def open_project(project_id: str) -> dict:
     if project.get("analysis_status") == "completed":
         # Earlier editors saved a first draft only once the person changed it.
         _save_first_draft(path)
+        _rate_moments_if_needed(project_id)
     _jobs.open_project(project_id)
     return project
 
@@ -535,6 +545,16 @@ def _run_project_analysis(project_id: str, pause_point: Callable[[], None]) -> N
             provider=provider,
             extend=_analysis_to_extend(path),
             progress_callback=report,
+        )
+        # Before the result is saved, so that a restart meanwhile continues from the checkpoint.
+        measure_videos(
+            path,
+            [scene.source_video_path for scene in result.scenes],
+            pause_point=pause_point,
+            on_video=lambda video, done, total: report(
+                "rating_moments",
+                {"video_path": video, "completed_videos": done, "total_videos": total},
+            ),
         )
         artifact = path / ".video-agent" / "understanding.json"
         write_json_atomic(artifact, result.model_dump(mode="json"))
@@ -601,6 +621,46 @@ ANALYSIS = JobKind(
     is_active=lambda project: project.get("analysis_status") in ACTIVE_ANALYSIS_STATUSES,
     show_waiting=_show_analysis_waiting,
     give_up=_give_up_analysis,
+)
+
+
+def _used_videos(path: Path) -> list[str]:
+    return [scene["source_video_path"] for scene in _found_scenes(path)]
+
+
+def _rate_moments_if_needed(project_id: str) -> None:
+    """Rate the moments of a project that an earlier editor analyzed."""
+    path = _project_path(project_id)
+    try:
+        if not unmeasured(path, _used_videos(path)):
+            return
+    except (OSError, ValueError, LookupError) as exc:
+        _LOGGER.warning("Could not check the moments of project %s: %s", project_id, exc)
+        return
+    with _project_lock:
+        if _read_project(path).get("moments_status") == "running":
+            return
+        _note(path, lambda project: project.update(moments_status="running"))
+    _jobs.add(RATE_MOMENTS, project_id)
+
+
+def _rate_moments(project_id: str, pause_point: Callable[[], None]) -> None:
+    path = _project_path(project_id)
+    try:
+        measure_videos(path, _used_videos(path), pause_point=pause_point)
+    except Exception:
+        _LOGGER.exception("Could not rate the moments of project %s", project_id)
+    _note(path, lambda project: project.update(moments_status="done"))
+
+
+# Nobody waits for this, because drafts work without it.
+RATE_MOMENTS = JobKind(
+    name="moments",
+    order=2,
+    run=lambda project_id, pause_point: _rate_moments(project_id, pause_point),
+    is_active=lambda project: project.get("moments_status") == "running",
+    show_waiting=lambda _project: None,
+    give_up=lambda project: project.update(moments_status="failed"),
 )
 
 
@@ -682,6 +742,8 @@ def _write_director_story(project_id: str, pause_point: Callable[[], None]) -> N
         understanding = json.loads(
             (path / ".video-agent" / "understanding.json").read_text(encoding="utf-8")
         )
+        # An earlier editor may have analyzed the footage without this.
+        measure_videos(path, _used_videos(path), pause_point=pause_point)
         client = OllamaClient()
         vision_model, writer_model = choose_models(client)
         told = [StoryIdea.model_validate(idea) for idea in _director_story(path)["told"]]
@@ -859,6 +921,7 @@ def _save_first_draft(path: Path) -> None:
                 _found_scenes(path),
                 project.get("brief") or "",
                 project.get("target_duration") or "",
+                read_ratings(path),
             )
             if clips:
                 _write_edit(path, saved, {"clips": _as_saved(clips), "is_first_draft": True})
@@ -897,6 +960,7 @@ def use_story(project_id: str, request: DraftRequest) -> dict:
             beats,
             length=project.get("target_duration") or "",
             trims=saved.get("story_trims") or {},
+            ratings=read_ratings(path),
             scene_of=lambda clip: _scene_of(EditClip.model_validate(clip), scenes),
         )
         _check_clips(path, [EditClip.model_validate(clip) for clip in clips])
