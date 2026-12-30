@@ -1,0 +1,48 @@
+import { AlertCircle, Clapperboard, RefreshCw } from "lucide-react";
+import { directorLine, type StoryProgress } from "./progress";
+
+/** How the first draft is going, once the footage has been analyzed. */
+export type FirstDraft = {
+  /** "failed" means that the AI director couldn't work, so the person decides. "ready" waits to be opened. */
+  status: "running" | "failed" | "ready";
+  progress: StoryProgress;
+  error: string | null;
+};
+
+/** What a project says about its first draft. Only for a project without a film. */
+export const firstDraftOf = (project: any): FirstDraft | null =>
+  project.analysis_status === "completed" && ["running", "failed"].includes(project.story_status)
+    ? { status: project.story_status, progress: project.story_progress ?? null, error: project.story_error ?? null }
+    : null;
+
+type Props = {
+  draft: FirstDraft;
+  /** Something has been asked for, but hasn't happened yet. */
+  busy: boolean;
+  onOpen: () => void;
+  onRetry: () => void;
+  onSimpleDraft: () => void;
+};
+
+export function DraftStatus({ draft: { status, progress, error }, busy, onOpen, onRetry, onSimpleDraft }: Props) {
+  return <section className="analysis-card panel" aria-label="Your first draft">
+    <div className="analysis-card-heading">
+      {status === "running" ? <div className="analysis-spinner"/> : status === "ready" ? <Clapperboard size={22}/> : <AlertCircle size={22}/>}
+      <div>
+        <h2 aria-live="polite">{status === "running" ? directorLine(progress) : status === "ready" ? "Your draft is ready" : "The AI director needs another try"}</h2>
+        {status === "running" && <p>{progress ? "Scene " + progress.scene + " of " + progress.total + ". " : ""}Your first draft is made from its story and opens by itself.</p>}
+        {status === "ready" && <p>Finish watching if you like. It stays here until you open it.</p>}
+        {status === "failed" && <>
+          <p>{error}</p>
+          <p>Or go on without it. A simple draft picks Scenes by the words in your description, in filming order.</p>
+          <div className="story-actions">
+            <button className="primary-button" disabled={busy} onClick={onRetry}><RefreshCw size={14}/> Try again</button>
+            <button className="secondary-button" disabled={busy} onClick={onSimpleDraft}>Make a simple draft</button>
+          </div>
+        </>}
+      </div>
+      {status === "ready" && <button className="primary-button" disabled={busy} onClick={onOpen}>Open your draft</button>}
+    </div>
+    {status === "running" && <p className="analysis-reassurance">You can close this tab. Keep your computer awake, and Docker and Ollama open.</p>}
+  </section>;
+}

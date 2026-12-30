@@ -19,6 +19,8 @@ type Props = {
   startOn?: number;
   /** What it plays. */
   name?: "Film" | "Scene";
+  /** Called when someone starts or stops watching. Pausing partway isn't stopping. */
+  onWatching?: (watching: boolean) => void;
 };
 
 export type FilmPreviewHandle = {
@@ -36,7 +38,7 @@ const stuckMessage = (copy: CopyState | undefined) => "This browser can't play t
   : "It will still be in the exported film.");
 
 /** The whole film, played live. */
-export const FilmPreview = forwardRef<FilmPreviewHandle, Props>(({ film, shape, urlOf, copies, volume, onVolume, startOn, name = "Film" }, ref) => {
+export const FilmPreview = forwardRef<FilmPreviewHandle, Props>(({ film, shape, urlOf, copies, volume, onVolume, startOn, name = "Film", onWatching }, ref) => {
   const box = useRef<HTMLDivElement>(null);
   const first = useRef<HTMLVideoElement>(null);
   const second = useRef<HTMLVideoElement>(null);
@@ -73,6 +75,11 @@ export const FilmPreview = forwardRef<FilmPreviewHandle, Props>(({ film, shape, 
   useEffect(() => player.current?.setShape(shape), [shape]);
   useEffect(() => player.current?.setVolume(volume), [volume]);
   useEffect(() => { if (state.stuckOn) copies.check(state.stuckOn); }, [state.stuckOn]);
+  const watching = state.playing || (state.time > 0 && state.time < film.seconds);
+  useEffect(() => {
+    onWatching?.(watching);
+    return () => onWatching?.(false);
+  }, [watching]);
   useEffect(() => { if (startOn !== undefined) showClip(startOn); }, []);
 
   const awaited = copies.awaited.length;

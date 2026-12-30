@@ -43,6 +43,8 @@ class FakeOllama:
         self.missing_models: set[str] = set()
         # The model's reply to every chat. None makes up one that fits the requested schema.
         self.answer: str | None = None
+        # The model's reply to the AI director, if it should differ from the one about Scenes.
+        self.director_answer: str | None = None
         # Replies to give first, one for each chat.
         self.first_answers: list[str] = []
         # Every request received, as (path, payload).
@@ -114,7 +116,9 @@ class FakeOllama:
         if model in self.missing_models:
             return 404, {"error": f"model '{model}' not found"}
         if path == "/api/chat":
-            answer = self.first_answers.pop(0) if self.first_answers else self.answer
+            describes_scene = "pictures" in payload["format"]["properties"]
+            usual = self.answer if describes_scene else self.director_answer or self.answer
+            answer = self.first_answers.pop(0) if self.first_answers else usual
             if answer is None:
                 answer = json.dumps(_example(payload["format"]))
             message = {"role": "assistant", "content": answer}

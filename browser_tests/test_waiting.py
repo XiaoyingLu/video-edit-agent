@@ -13,7 +13,12 @@ from tests.fake_ollama import FakeOllama
 
 
 def _questions(ollama: FakeOllama) -> int:
-    return sum(path == "/api/chat" for path, _ in ollama.requests)
+    """Count how often the model was asked to describe a Scene."""
+    return sum(
+        "pictures" in payload["format"]["properties"]
+        for path, payload in ollama.requests
+        if path == "/api/chat"
+    )
 
 
 def test_an_analysis_waits_while_another_project_is_open(
@@ -38,13 +43,13 @@ def test_an_analysis_waits_while_another_project_is_open(
     expect(page.get_by_role("heading", name="Waiting for its turn")).to_be_visible(timeout=30_000)
     expect(page).to_have_title("Waiting · Tiny film")
     page.screenshot(path=results_dir / "waiting.png")
-    expect(other.locator(".strip-clip")).to_have_count(4, timeout=60_000)
+    expect(other.locator(".strip-clip")).to_have_count(4, timeout=90_000)
     expect(page.locator(".strip-clip")).to_have_count(0)
 
     # The first one continues without anybody pressing anything.
-    expect(page.locator(".strip-clip")).to_have_count(4, timeout=60_000)
+    expect(page.locator(".strip-clip")).to_have_count(4, timeout=90_000)
     # Each film has four Scenes, and none was asked about twice.
-    assert sum(path == "/api/chat" for path, _ in ollama.requests) == 8
+    assert _questions(ollama) == 8
 
 
 def test_people_watch_scenes_and_can_stop_and_continue(
@@ -108,7 +113,7 @@ def test_people_watch_scenes_and_can_stop_and_continue(
     page.get_by_role("button", name="Continue", exact=True).click()
     expect(page.locator(".strip-clip")).to_have_count(4, timeout=60_000)
     assert _questions(ollama) == 4
-    expect(page).to_have_title("Frame — AI Video Editor")
+    expect(page).to_have_title("Draft ready · Tiny film")
 
 
 def test_analyzing_added_footage_does_not_cover_the_film(

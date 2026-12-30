@@ -1,4 +1,7 @@
-"""The AI director in the Story tool, from the first request to Clips in the story's order."""
+"""The AI director in the Story tool, from asking again to Clips in the story's order.
+
+The fake model's first story can't be used, so these films start as the editor's simpler draft.
+"""
 
 from __future__ import annotations
 
@@ -38,7 +41,7 @@ def test_use_a_story_change_its_words_and_go_back(
     first_order = _lengths(page)
 
     ollama.answer = _story("Nap", 3, 1, 4)
-    page.get_by_role("button", name="Ask the director").click()
+    page.get_by_role("button", name="Try again").click()
     expect(page.get_by_role("heading", name="Nap", exact=True)).to_be_visible(timeout=30_000)
     expect(page.get_by_text("I noticed Nap.")).to_be_visible()
     expect(page.get_by_text("Try another story")).to_have_count(0)
@@ -94,7 +97,7 @@ def test_going_back_keeps_the_shape_and_changes_made_just_before(
     open_edit(*[make_footage(f"{seconds}.mp4", ["red"], seconds) for seconds in (2, 3, 4)])
     page.get_by_role("button", name="Story", exact=True).click()
     ollama.answer = _story("Nap", 3, 2, 1)
-    page.get_by_role("button", name="Ask the director").click()
+    page.get_by_role("button", name="Try again").click()
     expect(page.get_by_role("heading", name="Nap", exact=True)).to_be_visible(timeout=30_000)
 
     # Use the story before the trim can have been saved.
@@ -122,7 +125,7 @@ def test_changes_made_while_the_film_is_cut_are_kept_for_go_back(
     open_edit(*[make_footage(f"{seconds}.mp4", ["red"], seconds) for seconds in (2, 3, 4)])
     page.get_by_role("button", name="Story", exact=True).click()
     ollama.answer = _story("Nap", 3, 2, 1)
-    page.get_by_role("button", name="Ask the director").click()
+    page.get_by_role("button", name="Try again").click()
     use = page.get_by_role("button", name="Use this story")
     expect(use).to_be_visible(timeout=30_000)
 
@@ -174,7 +177,7 @@ def test_a_story_has_the_pace_and_the_length_asked_for(
     expect(page.get_by_text("Your footage makes a")).to_contain_text("You asked for 60–90 seconds.")
 
     ollama.answer = _story("Nap", 3, 2, 1)
-    page.get_by_role("button", name="Ask the director").click()
+    page.get_by_role("button", name="Try again").click()
     use = page.get_by_role("button", name="Use this story")
     use.click(timeout=30_000)
     note = page.get_by_text("Your footage makes a")
@@ -204,7 +207,7 @@ def test_a_story_stays_during_an_analysis(
     expect(page.locator(".strip-clip")).to_have_count(3, timeout=ANALYSIS_TIMEOUT_MS)
     first_order = _lengths(page)
     ollama.answer = _story("Nap", 3, 2, 1)
-    page.get_by_role("button", name="Ask the director").click()
+    page.get_by_role("button", name="Try again").click()
     page.get_by_role("button", name="Use this story").click(timeout=30_000)
     expect(page.get_by_text("All changes saved")).to_be_visible()
 

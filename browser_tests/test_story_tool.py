@@ -120,7 +120,7 @@ def test_parts_of_a_story_keep_their_clips_and_words(
     create_project(*footage)
     expect(page.locator(".strip-clip")).to_have_count(4, timeout=ANALYSIS_TIMEOUT_MS)
     ollama.answer = NAP
-    page.get_by_role("button", name="Ask the director").click()
+    page.get_by_role("button", name="Try again").click()
     page.get_by_role("button", name="Use this story").click(timeout=30_000)
 
     parts = _story(page).get_by_role("list", name="Script").locator("> li")
@@ -171,7 +171,7 @@ def test_the_directors_story_stays_open_when_the_tool_changes(
     open_edit(*[make_footage(f"{seconds}.mp4", ["red"], seconds) for seconds in (2, 3, 4)])
     ollama.answer = NAP
     _tool(page, "Story").click()
-    page.get_by_role("button", name="Ask the director").click()
+    page.get_by_role("button", name="Try again").click()
     expect(page.get_by_text("I noticed a yawn.")).to_be_visible(timeout=30_000)
     _tool(page, "Clips").click()
     _tool(page, "Story").click()

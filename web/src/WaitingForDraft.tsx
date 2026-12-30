@@ -44,8 +44,10 @@ export const useFoundScenes = (projectId: string | null, watching: boolean): Fou
 
 type Props = {
   projectId: string;
-  /** How the analysis is going. */
+  /** How the analysis or the first draft is going. */
   progress: ReactNode;
+  /** The AI director has read the description. */
+  isRead: boolean;
   description: string;
   onDescription: (description: string) => void;
   scenes: FoundScene[];
@@ -59,10 +61,11 @@ type Props = {
   copies: PreviewCopies;
   volume: number;
   onVolume: (volume: number) => void;
+  onWatching: (watching: boolean) => void;
 };
 
 /** Takes the film's place until there is a first draft: the Scenes found so far, to watch meanwhile. */
-export function WaitingForDraft({ projectId, progress, description, onDescription, scenes, watched, onWatch, film, shape, urlOf, copies, volume, onVolume }: Props) {
+export function WaitingForDraft({ projectId, progress, isRead, description, onDescription, scenes, watched, onWatch, film, shape, urlOf, copies, volume, onVolume, onWatching }: Props) {
   const preview = useRef<FilmPreviewHandle>(null);
   // Play once the preview has the chosen Scene.
   const playNext = useRef(false);
@@ -82,7 +85,7 @@ export function WaitingForDraft({ projectId, progress, description, onDescriptio
     <section className="tool-panel panel" aria-label="Your footage">
       <label className="waiting-description"><b>What's the story?</b>
         <textarea rows={3} maxLength={5000} placeholder="A relaxed film with a sense of discovery." value={description} onChange={event => onDescription(event.target.value)}/>
-        <small>Your first draft follows this, so you can still change it.</small></label>
+        <small>{isRead ? "The AI director has read this. If you change it now, you can ask for another story once your draft is open." : "Your first draft follows this, so you can still change it."}</small></label>
       <h3>Scenes found so far{scenes.length > 0 && " · " + scenes.length}</h3>
       {scenes.length === 0 && <p>They appear here as they are found, and you can watch them while you wait.</p>}
       <ol className="found-scenes" aria-label="Scenes found so far">{scenes.map((scene, index) => {
@@ -95,7 +98,7 @@ export function WaitingForDraft({ projectId, progress, description, onDescriptio
     </section>
     <section className="preview-panel">
       {progress}
-      {watched && <FilmPreview ref={preview} name="Scene" film={film} shape={shape} urlOf={urlOf} copies={copies} volume={volume} onVolume={onVolume}/>}
+      {watched && <FilmPreview ref={preview} name="Scene" film={film} shape={shape} urlOf={urlOf} copies={copies} volume={volume} onVolume={onVolume} onWatching={onWatching}/>}
     </section>
   </div>;
 }

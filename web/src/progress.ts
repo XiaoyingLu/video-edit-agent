@@ -39,7 +39,17 @@ export const timeLeft = (progress: Progress) => {
   return "About " + many(Math.floor(rounded / 60), "hour") + (minutes ? " " + many(minutes, "minute") : "") + " left";
 };
 
-export const tabTitle = (name: string, status: string, progress: Progress) => {
+/** Which Scene the AI director is looking at, out of how many. */
+export type StoryProgress = { scene: number; total: number } | null;
+
+export const directorLine = (progress: StoryProgress) =>
+  !progress ? "The AI director is getting ready"
+  : progress.scene < progress.total ? "The AI director is watching your footage"
+  : "The AI director is writing the story";
+
+export const tabTitle = (name: string, status: string, progress: Progress, /** How the first draft is going. */ draft?: "running" | "failed" | "ready") => {
+  if (name && draft === "ready") return "Draft ready · " + name;
+  if (name && draft === "running") return "Writing the story · " + name;
   if (!name || !["queued", "running", "stopped"].includes(status)) return PLAIN_TITLE;
   const percent = percentDone(progress);
   const state = status === "stopped" ? "Stopped" : progress.event === "waiting" ? "Waiting" : percent === null ? "Getting ready" : percent + "%";
