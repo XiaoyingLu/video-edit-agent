@@ -15,7 +15,9 @@ import { usePreviewCopies } from "./previewCopies";
 import { projectFileUrl } from "./projectFiles";
 import { ProjectLibrary } from "./ProjectLibrary";
 import { StoryPanel, useStories } from "./StoryPanel";
+import { tabTitle } from "./progress";
 import { TopBar } from "./TopBar";
+import { useFoundScenes, WaitingForDraft } from "./WaitingForDraft";
 
 type Analysis = { scenes: any[]; failedVideos: FailedVideo[] };
 type LoadedFilm = Analysis & { shots: Shot[]; saver: EditSaver };
@@ -73,7 +75,15 @@ export default function App() {
   const shownProject = useRef(projectId);
   shownProject.current = projectId;
   const film = useMemo(() => planFilm(shots), [shots]);
-  const { urlOf: mediaUrl, copies } = usePreviewCopies(projectId, film);
+  // Until there is a film, people can watch the Scenes found so far.
+  const waiting = !shots.length && ["queued", "running", "stopped"].includes(analysisStatus);
+  const foundScenes = useFoundScenes(projectId, waiting);
+  const [watchedId, setWatchedId] = useState("");
+  const watched = waiting ? foundScenes.find(scene => scene.scene_id === watchedId) ?? foundScenes.at(0) : undefined;
+  // Made again only for another Scene, so that a new description doesn't interrupt it. A Scene ends where
+  // the next one begins, so leave out its last moment, or the preview would end on the next one's picture.
+  const watchedFilm = useMemo(() => planFilm(watched ? [{ id: 1, start: watched.start_seconds, end: Math.max(watched.end_seconds - 0.05, watched.start_seconds + 0.01), selected: true, transition: "Cut", sourceVideoPath: watched.source_video_path }] : []), [watched?.source_video_path, watched?.start_seconds, watched?.end_seconds]);
+  const { urlOf: mediaUrl, copies } = usePreviewCopies(projectId, waiting ? watchedFilm : film);
   // Whole seconds, so every page shows the same length.
   const total = useMemo(() => Math.round(filmSeconds(shots)), [shots]);
   /** Change which footage clips show, and describe them by the scenes they show now. */
@@ -340,6 +350,26 @@ export default function App() {
     }
   };
 
+  const stopAnalysis = async () => {
+    if (!projectId) return;
+    setStartingAnalysis(true);
+    try {
+      const project = await sendToSave("/api/projects/" + projectId + "/analysis/stop", "POST", {});
+      if (shownProject.current !== projectId) return;
+      // It can have finished just before. Then the page finds that out by itself.
+      if (project.analysis_status !== "stopped") return;
+      setAnalysisStatus(project.analysis_status);
+      setAnalysisProgress(project.analysis_progress ?? {});
+    } catch (error) {
+      announce("The analysis could not be stopped. " + (error as Error).message, true);
+    } finally {
+      setStartingAnalysis(false);
+    }
+  };
+
+  const title = tabTitle(openName, analysisStatus, analysisProgress);
+  useEffect(() => { document.title = title; }, [title]);
+
   useEffect(() => {
     if (!projectId || !["queued", "running"].includes(analysisStatus)) return;
     let cancelled = false;
@@ -451,6 +481,8 @@ export default function App() {
   const tooShort = shortFilmNote(saver?.shortOfFootage ?? null, total);
   const storyDrafts = stories && <StoryPanel stories={stories} draftOpen={draftOpen} onDraftOpen={openDraft} story={story} pictureOf={scenePicture} onAsk={analysisStatus === "completed" ? askDirector : undefined} onUse={applyStory} using={cutting} onEdit={setSavedStory} onGoBack={previous ? goBack : undefined} tooShort={tooShort}/>;
 
+  const analysisState = <AnalysisStatus status={analysisStatus} error={analysisError} scenes={scenes} failedVideos={failedVideos} progress={analysisProgress} hasFilm={shots.length > 0} hasMedia={hasMedia} starting={startingAnalysis} onRetry={startAnalysis} onStop={stopAnalysis} onAddFootage={() => setStage("Create")}/>;
+
   const stages: { name: Stage; detail: string; icon: typeof Film }[] = [
     { name: "Create", detail: "Add your footage", icon: FolderOpen },
     { name: "Edit", detail: "Polish your film", icon: Scissors },
@@ -468,7 +500,9 @@ export default function App() {
         {stage === "Create" && <CreatePage details={details} onChange={changeDetails} shape={shape} onShape={setShape} open={projectId !== null} hasMedia={hasMedia} files={selectedFiles} onFiles={setSelectedFiles} onProblem={message => announce(message, true)} busy={busy} onCreate={createProject} onAddFootage={addFootage} onContinue={() => setStage("Edit")}/>}
 
         {stage === "Edit" && <>
-          <AnalysisStatus status={analysisStatus} error={analysisError} scenes={scenes} failedVideos={failedVideos} progress={analysisProgress} hasFilm={shots.length > 0} hasMedia={hasMedia} starting={startingAnalysis} onRetry={startAnalysis} onAddFootage={() => setStage("Create")}/>
+          {waiting && projectId
+            ? <WaitingForDraft key={projectId} projectId={projectId} progress={analysisState} description={details.brief} onDescription={brief => changeDetails({ brief })} scenes={foundScenes} watched={watched} onWatch={setWatchedId} film={watchedFilm} shape={shape} urlOf={mediaUrl} copies={copies} volume={previewVolume} onVolume={setPreviewVolume}/>
+            : analysisState}
           {shots.length > 0 && <EditWorkspace key={projectId} tool={tool} onTool={setTool} story={{ description: details.brief, onChangeDescription: () => setStage("Create"), drafts: storyDrafts, story, onEdit: setSavedStory }} shots={shots} scenes={scenes} film={film} shape={shape} urlOf={mediaUrl} copies={copies} volume={previewVolume} onVolume={setPreviewVolume} active={active} onActive={setActive} onChange={recut} onDescribeAgain={analysisStatus === "completed" && !startingAnalysis ? startAnalysis : undefined} onAnnounce={message => announce(message, false)} onExport={() => setStage("Export")}/>}
         </>}
 

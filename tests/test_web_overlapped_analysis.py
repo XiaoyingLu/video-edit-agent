@@ -258,13 +258,13 @@ def test_found_scenes_survive_a_killed_server(editor, two_scenes) -> None:  # no
     ]
 
 
-def _add_urgent_job(footage: Footage) -> threading.Event:
+def _add_urgent_job(footage: Footage, work=lambda: None) -> threading.Event:
     """Add work that goes before the analysis. The event says when it ran."""
     ran = threading.Event()
     kind = JobKind(
         name="urgent",
         order=-1,
-        run=lambda *_: ran.set(),
+        run=lambda *_: (ran.set(), work()),
         is_active=lambda _project: False,
         show_waiting=lambda _project: None,
         give_up=lambda _project: None,

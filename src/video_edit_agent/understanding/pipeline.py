@@ -25,6 +25,11 @@ from .scenes import FoundScene, build_scene
 from .schemas import FailedVideo, FrameObservation, SceneDynamics, VideoScene, VideoUnderstanding
 from .visual_analyzer import OllamaVisionAnalyzer, SceneNotDescribedError, VisionModelError
 
+# Finding Scenes took about a tenth of the time of describing them (#259).
+_FINDING_SHARE = 0.1
+# How much footage must be searched to say how many Scenes there will be.
+_ENOUGH_SEARCHED = 0.25
+
 
 def _frame_fingerprint(path: Path) -> dict[str, int]:
     stat = path.stat()
@@ -106,6 +111,9 @@ class _SceneFinder:
         self._thread = threading.Thread(target=self._work, name="find-scenes", daemon=True)
         self.handed_over = 0
         self.is_finding = True
+        # How much of the footage has been searched, from 0 to 1. Larger files take longer.
+        self.searched = 0.0
+        self._sizes = [video.stat().st_size for video in videos]
         # Complete once the thread is done. These count, whatever was handed over before.
         self.scenes: list[FoundScene] = []
         self.failed_videos: list[FailedVideo] = []
@@ -138,14 +146,16 @@ class _SceneFinder:
 
     def _work(self) -> None:
         try:
-            for video in self._videos:
+            for index, video in enumerate(self._videos):
                 self._check_stop()
-                found = self._find(video)
+                self._set_searched(index)
+                found = self._find(video, index)
                 if isinstance(found, FailedVideo):
                     self.failed_videos.append(found)
                     self._progress.add_failed(found)
                 else:
                     self.scenes += found
+            self.searched = 1.0
             self.is_finding = False
             self._report("scene_workload_ready")
         except _FindingStopped:
@@ -156,20 +166,25 @@ class _SceneFinder:
             self.is_finding = False
             self._queue.put(None)
 
-    def _find(self, video_path: Path) -> list[FoundScene] | FailedVideo:
+    def _set_searched(self, index: int, share: float = 0) -> None:
+        """Note that the videos before this one were searched, and a share of this one."""
+        done = sum(self._sizes[:index]) + self._sizes[index] * min(share, 1)
+        self.searched = done / max(1, sum(self._sizes))
+
+    def _find(self, video_path: Path, index: int) -> list[FoundScene] | FailedVideo:
         """Return the Scenes of a video, or why it can't be read."""
         relative_path = video_path.relative_to(self._root).as_posix()
         given: list[FoundScene] = []
 
         def give(interval: tuple[float, float]) -> None:
-            index = len(given) + 1
+            number = len(given) + 1
             scene = FoundScene(
-                scene_id=f"{_video_key(relative_path)}-scene-{index:04d}",
+                scene_id=f"{_video_key(relative_path)}-scene-{number:04d}",
                 video_path=video_path,
                 relative_path=relative_path,
                 start=interval[0],
                 end=interval[1],
-                index=index,
+                index=number,
             )
             given.append(scene)
             if scene in handed_over:
@@ -209,6 +224,8 @@ class _SceneFinder:
             return FailedVideo(path=relative_path, reason=reason)
 
         def report_progress(details: dict[str, Any]) -> None:
+            if details["total_frames"]:
+                self._set_searched(index, details["frames_processed"] / details["total_frames"])
             self._report("scene_detection_progress", video_path=relative_path, **details)
 
         self._progress.start(relative_path)
@@ -435,22 +452,36 @@ def understand_folder(
     again = _scenes_to_describe_again(root, kept)
     kept = [scene for scene in kept if scene.problem is None]
     described: dict[FoundScene, VideoScene] = {}
+    share_done = 0.0
 
     def report(event: str, **details: Any) -> None:
         """Report with how far the whole analysis is. Both threads do."""
+        nonlocal share_done
         if progress_callback is None:
             return
         total, done = len(again) + finder.handed_over, len(described)
+        searched, is_finding = finder.searched, finder.is_finding
+        # The rest of the footage probably has as many Scenes as what was searched.
+        expected = max(total, len(again) + finder.handed_over / searched) if searched else total
+        described_share = done / expected if expected else 1 - float(is_finding)
+        share = _FINDING_SHARE * searched + (1 - _FINDING_SHARE) * described_share
+        share_done = max(share_done, min(share, 1))
         durations = describer.durations
-        average = sum(durations) / len(durations) if durations else 0
+        seconds_left = None
+        if done == total and not is_finding:
+            seconds_left = 0.0
+        elif len(durations) >= 2 and (not is_finding or searched >= _ENOUGH_SEARCHED):
+            seconds_left = sum(durations) / len(durations) * (expected - done)
         counts: dict[str, Any] = {
             "completed_scenes": done,
             "total_scenes": total,
             # More Scenes can follow.
-            "is_finding": finder.is_finding,
+            "is_finding": is_finding,
+            # From 0 to 1, and never less than before.
+            "share_done": share_done,
+            # None until there is enough to estimate from.
+            "seconds_left": seconds_left,
         }
-        if not event.startswith("scene_detection"):
-            counts["estimated_remaining_seconds"] = average * (total - done)
         progress_callback(event, {**counts, **details})
 
     finder = _SceneFinder(

@@ -142,7 +142,7 @@ def test_a_finished_analysis_keeps_changes_that_could_not_be_saved(
 ) -> None:
     ollama.delay_seconds = 1.5  # Leave time to change the shape during the analysis.
     create_project(make_footage("a.mp4", ["red"], seconds=4))
-    expect(page.get_by_text("ANALYSIS IN PROGRESS")).to_be_visible()
+    expect(page.get_by_role("progressbar", name="Analysis")).to_be_visible()
     page.route(
         "**/api/projects/*/edit",
         lambda route: route.abort() if route.request.method == "PUT" else route.fallback(),
@@ -255,10 +255,10 @@ def test_a_saved_film_can_be_changed_during_an_analysis(
     ollama.delay_seconds = 2  # Leave time to change the film during the analysis.
     _open_project(page)
     page.get_by_role("button", name="Retry analysis").click()
-    expect(page.get_by_text("ANALYSIS IN PROGRESS")).to_be_visible()
+    expect(page.get_by_role("progressbar", name="Analysis")).to_be_visible()
 
     _open_project(page)
-    expect(page.get_by_text("ANALYSIS IN PROGRESS")).to_be_visible()
+    expect(page.get_by_role("progressbar", name="Analysis")).to_be_visible()
     expect(page.locator(".strip-clip small")).to_have_text(["2.5s", "3.0s"])
     page.get_by_role("button", name="Clips", exact=True).click()
     page.get_by_role("button", name=re.compile(r"^2\. ")).click()
@@ -293,7 +293,7 @@ def test_a_film_can_be_exported_during_an_analysis_that_then_fails(
     ollama.delay_seconds = 60  # The analysis waits until Ollama stops.
     _open_project(film)
     film.get_by_role("button", name="Retry analysis").click()
-    expect(film.get_by_text("ANALYSIS IN PROGRESS")).to_be_visible()
+    expect(film.get_by_role("progressbar", name="Analysis")).to_be_visible()
     film.get_by_role("button", name="Clips", exact=True).click()
     _export(film)
     assert json.loads(project.read_text())["analysis_status"] == "running"

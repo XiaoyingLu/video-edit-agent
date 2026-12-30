@@ -40,7 +40,7 @@ from .editing.timeline_schemas import DraftTimelineClip, ProjectDraftTimeline
 from .editing.web_transitions import plan_transitions
 from .film_draft import Cut, cut_of, cut_story, first_draft, short_of_footage, usable_beats
 from .film_story import FilmStoryError, StoryIdea, choose_models, write_film_story
-from .jobs import JobKind, Jobs, made_progress
+from .jobs import JobKind, Jobs, JobStopped, made_progress
 from .media import discover_videos, probe_video
 from .media_runner import MediaError
 from .moments import measure_videos, read_ratings, unmeasured
@@ -520,11 +520,19 @@ def _analysis_to_extend(path: Path) -> VideoUnderstanding | None:
 def _run_project_analysis(project_id: str, pause_point: Callable[[], None]) -> None:
     """Run the existing resumable understanding pipeline as a job."""
     path = _project_path(project_id)
+    run = _read_project(path).get("analysis_run")
+
+    def check_wanted(project: dict) -> None:
+        """End the job if the person stopped this analysis, even if they continued it since."""
+        is_active = project.get("analysis_status") in ACTIVE_ANALYSIS_STATUSES
+        if not is_active or project.get("analysis_run") != run:
+            raise JobStopped
 
     def set_analysis(
         status: str, progress: dict, error: str | None = None, *, saved_work: bool = False
     ) -> None:
         def change(project: dict) -> None:
+            check_wanted(project)
             if saved_work:
                 made_progress(project, ANALYSIS.name)
             project["analysis_status"] = status
@@ -533,26 +541,15 @@ def _run_project_analysis(project_id: str, pause_point: Callable[[], None]) -> N
 
         _update_project(path, change)
 
-    # Scenes are described while others are being found, and both report. The page shows one step
-    # at a time: finding until it is done, with the number of Scenes described meanwhile.
-    finding: dict = {}
-    reporting = threading.Lock()
-
     def report(event: str, details: dict) -> None:
         pause_point()
         if event == "waiting_for_scene":
+            check_wanted(_read_project(path))
             return
         saved_work = event == "scene_detection_completed" or (
             event == "scene_completed" and details["described"] and not details["reused"]
         )
-        with reporting:
-            progress = {"event": event, **details}
-            if event.startswith("scene_detection"):
-                finding.update(progress)
-            elif finding and details.get("is_finding"):
-                counts = ("completed_scenes", "total_scenes")
-                progress = {**finding, **{name: details[name] for name in counts}}
-            set_analysis("running", progress, saved_work=saved_work)
+        set_analysis("running", {"event": event, **details}, saved_work=saved_work)
 
     set_analysis("running", {"event": "starting"})
     try:
@@ -575,6 +572,7 @@ def _run_project_analysis(project_id: str, pause_point: Callable[[], None]) -> N
                 {"video_path": video, "completed_videos": done, "total_videos": total},
             ),
         )
+        check_wanted(_read_project(path))
         artifact = path / ".video-agent" / "understanding.json"
         write_json_atomic(artifact, result.model_dump(mode="json"))
         (path / ".video-agent" / "understanding-checkpoint.json").unlink(missing_ok=True)
@@ -599,6 +597,7 @@ def start_project_analysis(project_id: str) -> dict:
 
     def queue(project: dict) -> None:
         project["analysis_status"] = "queued"
+        project["analysis_run"] = uuid.uuid4().hex
         project["analysis_error"] = None
         project["analysis_progress"] = {"event": "queued"}
 
@@ -619,9 +618,28 @@ def start_project_analysis(project_id: str) -> dict:
     return _read_project(path)
 
 
+@app.post("/api/projects/{project_id}/analysis/stop")
+def stop_project_analysis(project_id: str) -> dict:
+    """Stop an analysis and keep what is finished. Analyzing again carries on from there.
+
+    A Scene that the model is describing is still finished and kept, but nothing after it.
+    """
+
+    def stop(project: dict) -> None:
+        if project.get("analysis_status") in ACTIVE_ANALYSIS_STATUSES:
+            project["analysis_status"] = "stopped"
+            project["analysis_progress"] = {
+                **project.get("analysis_progress", {}),
+                "event": "stopped",
+            }
+
+    return _update_project(_project_path(project_id), stop)
+
+
 def _show_analysis_waiting(project: dict) -> None:
-    project["analysis_status"] = "queued"
-    project["analysis_progress"] = {"event": "waiting"}
+    if project.get("analysis_status") in ACTIVE_ANALYSIS_STATUSES:  # It may have been stopped.
+        project["analysis_status"] = "queued"
+        project["analysis_progress"] = {**project.get("analysis_progress", {}), "event": "waiting"}
 
 
 def _give_up_analysis(project: dict) -> None:
