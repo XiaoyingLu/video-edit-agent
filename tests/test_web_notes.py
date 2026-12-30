@@ -271,7 +271,7 @@ def test_without_ollama_the_note_is_kept(film) -> None:
     film.ollama.stop()
     stories = _note(film, "")
     assert (stories["status"], stories["note"]) == ("failed", "Change it")
-    assert "Ollama" in stories["error"]
+    assert "The AI helper" in stories["error"]
     assert film.edit() == before
 
 
