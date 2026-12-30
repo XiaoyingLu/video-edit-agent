@@ -62,7 +62,7 @@ def _run_analysis(path: Path) -> None:
 def test_background_analysis_persists_result_and_status(tmp_path: Path, monkeypatch) -> None:
     project = _create_project(tmp_path, monkeypatch)
 
-    def fake_understand_folder(folder, *, provider, extend, progress_callback):
+    def fake_understand_folder(folder, *, provider, extend, progress_callback, check_memory):
         assert folder == tmp_path / project["id"]
         assert provider == "ollama"
         progress_callback("scene_detection_completed", {"scene_count": 1})
@@ -80,6 +80,7 @@ def test_background_analysis_persists_result_and_status(tmp_path: Path, monkeypa
         lambda _path: SimpleNamespace(require=lambda *_names: None),
     )
     monkeypatch.setattr(web_api, "understand_folder", fake_understand_folder)
+    monkeypatch.setattr(web_api.ai_helper, "check", lambda: None)
 
     _run_analysis(tmp_path / project["id"])
 
@@ -418,7 +419,7 @@ def test_analysis_keeps_project_changes_made_while_running(tmp_path: Path, monke
     project = _create_project(tmp_path, monkeypatch)
     path = tmp_path / project["id"]
 
-    def fake_understand_folder(_folder, *, provider, extend, progress_callback):
+    def fake_understand_folder(_folder, *, provider, extend, progress_callback, check_memory):
         web_api._update_project(path, lambda saved: saved.update(name="Renamed"))
         progress_callback("scene_completed", {"reused": False, "described": True})
         return SimpleNamespace(video_count=1, scene_count=0, scenes=[], model_dump=lambda mode: {})
@@ -429,6 +430,7 @@ def test_analysis_keeps_project_changes_made_while_running(tmp_path: Path, monke
         lambda _path: SimpleNamespace(require=lambda *_names: None),
     )
     monkeypatch.setattr(web_api, "understand_folder", fake_understand_folder)
+    monkeypatch.setattr(web_api.ai_helper, "check", lambda: None)
 
     _run_analysis(tmp_path / project["id"])
 

@@ -428,7 +428,7 @@ def test_understanding_keeps_finished_scenes_after_interruption(
     calls = 0
 
     class FakeAnalyzer:
-        def __init__(self, model):
+        def __init__(self, model, check_memory):
             self.model = model
 
         def describe_scene(self, scene_frames):

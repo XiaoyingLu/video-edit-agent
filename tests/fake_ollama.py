@@ -8,6 +8,8 @@ at any time:
         ollama.stop()                               # stopped; start() brings it back
         ollama.missing_models.add("granite4.2:3b")  # model not pulled
         ollama.answer = "not JSON"                  # a bad answer
+        ollama.version = "0.24.0"                   # an old Ollama
+        ollama.failure = "out of memory"            # every chat fails with this error
 """
 
 from __future__ import annotations
@@ -47,6 +49,9 @@ class FakeOllama:
         self.answer: str | None = None
         # The model's reply to the AI director, if it should differ from the one about Scenes.
         self.director_answer: str | None = None
+        self.version = "0.40.16"
+        # The error that every chat fails with, as when a model crashes.
+        self.failure: str | None = None
         # Replies to give first, one for each chat.
         self.first_answers: list[str] = []
         # Every request received, as (path, payload).
@@ -66,8 +71,13 @@ class FakeOllama:
             def do_GET(self) -> None:
                 installed = {*INSTALLED_MODELS, *fake.extra_models} - fake.missing_models
                 models = [{"name": name} for name in sorted(installed)]
-                content = json.dumps({"models": models}).encode()
-                self.send_response(200 if self.path == "/api/tags" else 404)
+                replies = {
+                    "/api/tags": {"models": models},
+                    "/api/ps": {"models": []},
+                    "/api/version": {"version": fake.version},
+                }
+                content = json.dumps(replies.get(self.path, {})).encode()
+                self.send_response(200 if self.path in replies else 404)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(content)))
                 self.end_headers()
@@ -119,6 +129,8 @@ class FakeOllama:
         if model in self.missing_models:
             return 404, {"error": f"model '{model}' not found"}
         if path == "/api/chat":
+            if self.failure is not None:
+                return 500, {"error": self.failure}
             describes_scene = "pictures" in payload["format"]["properties"]
             usual = self.answer if describes_scene else self.director_answer or self.answer
             answer = self.first_answers.pop(0) if self.first_answers else usual

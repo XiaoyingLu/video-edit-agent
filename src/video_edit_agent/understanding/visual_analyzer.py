@@ -317,13 +317,14 @@ class OllamaVisionAnalyzer:
         model: str | None = None,
         base_url: str | None = None,
         timeout_seconds: int = 600,
+        check_memory: bool = True,
     ) -> None:
         self.model = model or get_setting("OLLAMA_MODEL")
         self.base_url = (base_url or get_setting("OLLAMA_BASE_URL")).rstrip("/")
         self.timeout_seconds = timeout_seconds
         self.keep_alive = get_setting("OLLAMA_KEEP_ALIVE")
         self.client = OllamaClient(base_url=self.base_url, keep_alive=self.keep_alive)
-        self._memory_checked = False
+        self._memory_checked = not check_memory
         self._model_used = False
 
     def _check_memory(self) -> None:
@@ -372,6 +373,8 @@ class OllamaVisionAnalyzer:
                         f"Analysis needs the model {self.model}. "
                         f"Install it with: ollama pull {self.model}"
                     ) from exc
+                if exc.out_of_memory:
+                    raise VisionModelError(f"The vision model ran out of memory: {exc}") from exc
                 if exc.status_code is not None and exc.status_code >= 500:
                     # Ollama runs, but the model failed on this Scene. The client tried twice.
                     raise SceneNotDescribedError(f"The vision model failed: {exc}") from exc

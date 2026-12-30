@@ -6,6 +6,7 @@ A hosted provider can implement ModelClient without changing editing workflows.
 from __future__ import annotations
 
 import json
+import re
 import time
 from typing import Protocol
 from urllib.error import HTTPError, URLError
@@ -17,9 +18,15 @@ CHAT_TIMEOUT_SECONDS = 300
 LONG_CONTEXT_CHAT_TIMEOUT_SECONDS = 600
 EMBED_TIMEOUT_SECONDS = 180
 CONTROL_TIMEOUT_SECONDS = 30
+CHECK_TIMEOUT_SECONDS = 5
 MAX_RETRIES = 1
 RETRY_DELAY_SECONDS = 0.5
 _RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
+# How Ollama and its engines say it. Linux kills a program that uses too much memory.
+_OUT_OF_MEMORY = re.compile(
+    r"out ?of ?memory|insufficient memory|more system memory|unable to allocate|signal: killed",
+    re.IGNORECASE,
+)
 
 
 class ModelClientError(RuntimeError):
@@ -38,6 +45,12 @@ class ModelClientError(RuntimeError):
         self.endpoint = endpoint
         # The model answered, but not with the JSON that was asked for.
         self.is_bad_answer = is_bad_answer
+
+    @property
+    def out_of_memory(self) -> bool:
+        """Whether the computer had too little memory for the model."""
+        is_failure = self.status_code is not None and self.status_code >= 500
+        return is_failure and _OUT_OF_MEMORY.search(str(self)) is not None
 
 
 # Kept as an alias for callers that name the concrete Ollama implementation.
@@ -188,6 +201,23 @@ class OllamaClient:
                 is_bad_answer=True,
             )
         return result
+
+    def version(self) -> str:
+        """Return Ollama's version, or raise ModelClientError soon if it doesn't answer."""
+        return str(self._look_up("/api/version", "version"))
+
+    def has_loaded_model(self) -> bool:
+        """Whether a model is in memory."""
+        return bool(self._look_up("/api/ps", "models"))
+
+    def _look_up(self, endpoint: str, name: str) -> object:
+        try:
+            with urlopen(f"{self.base_url}{endpoint}", timeout=CHECK_TIMEOUT_SECONDS) as response:
+                return json.loads(response.read())[name]
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise ModelClientError(
+                f"Could not reach Ollama at {self.base_url}{endpoint}: {exc}", endpoint=endpoint
+            ) from exc
 
     def installed_models(self) -> set[str]:
         """Return the names of the models that have been downloaded."""

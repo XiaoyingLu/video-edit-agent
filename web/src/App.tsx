@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, Check, Clapperboard, Film, FolderOpen, Scissors, Sparkles, X } from "lucide-react";
+import { useAiHelper, type Trouble } from "./aiHelper";
 import { AnalysisStatus, type FailedVideo } from "./AnalysisStatus";
 import { useExports } from "./exports";
 import { notResponding, problemIn, sendToSave } from "./autoSaver";
@@ -19,6 +20,7 @@ import { projectFileUrl } from "./projectFiles";
 import { ProjectLibrary } from "./ProjectLibrary";
 import { StoryPanel, useStories } from "./StoryPanel";
 import { tabTitle } from "./progress";
+import { AiHelperMessage } from "./TroubleMessage";
 import { TopBar } from "./TopBar";
 import { useFoundScenes, WaitingForDraft } from "./WaitingForDraft";
 
@@ -34,10 +36,15 @@ const loadAnalysis = async (projectId: string): Promise<Analysis | null> => {
   return { scenes: scenes ?? [], failedVideos: failed_videos ?? [] };
 };
 
+/** Why a project's last analysis failed. */
+const analysisErrorOf = (project: any): Trouble | null =>
+  project.analysis_error ? { message: project.analysis_error, details: project.analysis_error_details ?? null } : null;
+
 type Stage = "Create" | "Edit" | "Export";
 
 export default function App() {
   const [stage, setStage] = useState<Stage>("Create");
+  const aiHelper = useAiHelper(stage === "Create");
   const [tool, setTool] = useState<Tool>("Story");
   const [shots, setShots] = useState<Shot[]>([]);
   const [scenes, setScenes] = useState<any[]>([]);
@@ -68,7 +75,7 @@ export default function App() {
   const [hasMedia, setHasMedia] = useState(false);
   const [failedVideos, setFailedVideos] = useState<FailedVideo[]>([]);
   const [analysisStatus, setAnalysisStatus] = useState("not_started");
-  const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [analysisError, setAnalysisError] = useState<Trouble | null>(null);
   const [analysisProgress, setAnalysisProgress] = useState<Record<string, unknown>>({});
   const [startingAnalysis, setStartingAnalysis] = useState(false);
   // How the first draft is going, until the page shows a film.
@@ -298,7 +305,7 @@ export default function App() {
       setSelectedFiles([]);
       setHasMedia((project.media ?? []).length > 0);
       setAnalysisStatus(project.analysis_status ?? "not_started");
-      setAnalysisError(project.analysis_error ?? null);
+      setAnalysisError(analysisErrorOf(project));
       setAnalysisProgress(project.analysis_progress ?? {});
       setFirstDraft(film.shots.length ? null : firstDraftOf(project));
       setStage(openStage);
@@ -491,7 +498,7 @@ export default function App() {
         if (cancelled) return;
         setAnalysisStatus(project.analysis_status);
         setAnalysisProgress(project.analysis_progress ?? {});
-        setAnalysisError(project.analysis_error ?? null);
+        setAnalysisError(analysisErrorOf(project));
         if (found) {
           const { scenes, failedVideos } = found;
           setScenes(scenes);
@@ -511,7 +518,7 @@ export default function App() {
           setFirstDraft(null);
           announce("Analysis is complete, but your latest changes aren't saved, so the film stays as it is.", true);
         } else if (project.analysis_status === "failed") {
-          announce(project.analysis_error || "Footage analysis failed. You can retry.");
+          announce(project.analysis_error || "Footage analysis failed. You can retry.", true);
         }
       } catch (error) {
         if (!cancelled) announce(error instanceof Error ? error.message : "Could not refresh analysis status.", true);
@@ -592,6 +599,7 @@ export default function App() {
         {stage !== "Edit" && <div className="page-heading"><div><div className="eyebrow"><Sparkles size={13}/> YOUR STORY, BEAUTIFULLY EDITED</div><h1>{stage === "Create" ? "Start with an idea." : "Ready for the world."}</h1><p>{stage === "Create" ? "Tell us what you want to remember. We'll help bring it to life." : "One last look before your film is ready to share."}</p></div></div>}
         <nav className="stepper" aria-label="Steps">{stages.map((s, i) => <button key={s.name} aria-current={stage === s.name ? "step" : undefined} disabled={busy || s.name !== "Create" && !projectId} className={`step ${stage === s.name ? "current" : ""} ${stages.findIndex(x=>x.name===stage)>i ? "complete" : ""}`} onClick={() => setStage(s.name)}><span className="step-icon">{stages.findIndex(x=>x.name===stage)>i ? <Check size={15}/> : <s.icon size={15}/>}</span><span className="step-copy"><b>{s.name}</b><small>{s.detail}</small></span></button>)}</nav>
 
+        {stage === "Create" && <AiHelperMessage helper={aiHelper}/>}
         {stage === "Create" && <CreatePage details={details} onChange={changeDetails} shape={shape} onShape={setShape} open={projectId !== null} hasMedia={hasMedia} files={selectedFiles} onFiles={setSelectedFiles} onProblem={message => announce(message, true)} busy={busy} onCreate={createProject} onAddFootage={addFootage} onContinue={() => setStage("Edit")}/>}
 
         {stage === "Edit" && <>

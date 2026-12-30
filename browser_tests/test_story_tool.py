@@ -189,6 +189,10 @@ def test_a_failed_first_analysis_can_be_retried_in_edit(
     ollama.stop()
 
     expect(page.get_by_text("Analysis needs another try")).to_be_visible(timeout=60_000)
-    expect(page.get_by_role("alert")).to_contain_text("Ollama")
+    expect(page.get_by_role("alert")).to_contain_text("The AI helper")
+    expect(page.get_by_text("Could not reach Ollama")).to_be_hidden()
+    page.get_by_text("Show details").click()
+    expect(page.get_by_text("Could not reach Ollama")).to_be_visible()
+    ollama.start()
     page.get_by_role("button", name="Retry analysis").click()
     expect(page.get_by_text("Footage analysis started")).to_be_visible()

@@ -35,6 +35,8 @@ from pydantic import (
     model_validator,
 )
 
+from . import ai_helper
+from .ai_helper import AiHelperError, Trouble
 from .atomic_io import write_json_atomic
 from .config import get_setting
 from .editing.ollama_client import ModelClientError, OllamaClient
@@ -350,6 +352,13 @@ def health() -> dict:
     return {"status": "ok"}
 
 
+@app.get("/api/ai-helper")
+def get_ai_helper() -> dict[str, Trouble | None]:
+    """Say what keeps the AI from working now, or else what may go wrong. Editing always works."""
+    problem = ai_helper.find_problem()
+    return {"problem": problem, "warning": None if problem else ai_helper.find_warning()}
+
+
 @app.get("/api/projects/{project_id}/capabilities")
 def get_runtime_capabilities(project_id: str) -> dict:
     """Expose the project-specific, secret-free tool and skill allowlists."""
@@ -595,6 +604,7 @@ def _run_project_analysis(project_id: str, pause_point: Callable[[], None]) -> N
         progress: dict,
         error: str | None = None,
         *,
+        details: str | None = None,
         saved_work: bool = False,
         ask_director: bool = False,
     ) -> None:
@@ -607,6 +617,7 @@ def _run_project_analysis(project_id: str, pause_point: Callable[[], None]) -> N
             project["analysis_status"] = status
             project["analysis_progress"] = progress
             project["analysis_error"] = error
+            project["analysis_error_details"] = details
 
         _update_project(path, change)
 
@@ -625,11 +636,14 @@ def _run_project_analysis(project_id: str, pause_point: Callable[[], None]) -> N
         capabilities = probe_runtime_capabilities(path)
         capabilities.require("inspect_media", "scene_understanding", "visual_analysis")
         provider = get_setting("VISION_PROVIDER") or "ollama"
+        if provider.strip().lower() == "ollama":
+            ai_helper.check()
         result = understand_folder(
             path,
             provider=provider,
             extend=_analysis_to_extend(path),
             progress_callback=report,
+            check_memory=False,
         )
         # Before the result is saved, so that a restart meanwhile continues from the checkpoint.
         measure_videos(
@@ -663,7 +677,10 @@ def _run_project_analysis(project_id: str, pause_point: Callable[[], None]) -> N
             _jobs.add(STORY, project_id)
     except Exception as exc:
         remove_unused_frames(path)
-        set_analysis("failed", {"event": "failed"}, str(exc))
+        trouble = ai_helper.explain(exc) or Trouble(str(exc), "")
+        set_analysis(
+            "failed", {"event": "failed"}, trouble.message, details=trouble.details or None
+        )
 
 
 @app.post("/api/projects/{project_id}/analyze", status_code=202)
@@ -674,6 +691,7 @@ def start_project_analysis(project_id: str) -> dict:
         project["analysis_status"] = "queued"
         project["analysis_run"] = uuid.uuid4().hex
         project["analysis_error"] = None
+        project["analysis_error_details"] = None
         project["analysis_progress"] = {"event": "queued"}
 
     with _project_lock:
@@ -738,6 +756,7 @@ def _give_up_analysis(project: dict) -> None:
         "The editor stopped unexpectedly each time it analyzed this footage. "
         "What was finished is kept. Retry to continue."
     )
+    project["analysis_error_details"] = None
 
 
 ANALYSIS = JobKind(
@@ -835,6 +854,7 @@ def get_stories(project_id: str) -> dict:
         "status": status,
         "progress": project.get("story_progress") if status == "running" else None,
         "error": project.get("story_error") if status == "failed" else None,
+        "error_details": project.get("story_error_details") if status == "failed" else None,
         "draft": draft,
         # Waits for a page to open it in place of the film.
         "new_draft": new_draft,
@@ -851,6 +871,7 @@ def _start_story(project: dict, note: str | None = None) -> None:
         story_status="running",
         story_progress=None,
         story_error=None,
+        story_error_details=None,
         story_run=uuid.uuid4().hex,
         new_draft=None,
     )
@@ -941,10 +962,18 @@ def _direct(project_id: str, pause_point: Callable[[], None]) -> None:
         progress = {"scene": scene, "total": total} if total else None
         update(lambda project: project.update(story_progress=progress))
 
-    def finish(status: str, error: str | None = None, new_draft: str | None = None) -> None:
+    def finish(
+        status: str,
+        error: str | None = None,
+        new_draft: str | None = None,
+        details: str | None = None,
+    ) -> None:
         update(
             lambda project: project.update(
-                story_status=status, story_error=error, new_draft=new_draft
+                story_status=status,
+                story_error=error,
+                story_error_details=details,
+                new_draft=new_draft,
             )
         )
 
@@ -963,6 +992,7 @@ def _follow_note(
 ) -> None:
     """Plan the changes that a note asks for, or say why it can't be followed."""
     try:
+        ai_helper.check()
         client = OllamaClient()
         vision_model, writer_model = choose_note_models(client)
         edit = _read_edit(path)
@@ -987,8 +1017,12 @@ def _follow_note(
             made_for = {"beats": len(edit["story"]["beats"]), "film": _film_mark(edit["story"])}
             write_json_atomic(path / DIRECTOR_NOTE, {**made_for, "plan": plan.model_dump()})
             finish("ready", new_draft="note")
-    except (FilmStoryError, ModelClientError) as exc:
-        finish("failed", _missing_for_director(choose_note_models) or str(exc))
+    except (AiHelperError, FilmStoryError, ModelClientError) as exc:
+        trouble = ai_helper.explain(exc)
+        if trouble:
+            finish("failed", trouble.message, details=trouble.details)
+        else:
+            finish("failed", _missing_for_director(choose_note_models) or str(exc))
     except Exception:
         _LOGGER.exception("Could not follow a note for project %s", path.name)
         finish("failed", "Something went wrong while the AI director was working. Try again.")
@@ -1064,6 +1098,7 @@ def _write_director_story(
         understanding = json.loads(
             (path / ".video-agent" / "understanding.json").read_text(encoding="utf-8")
         )
+        ai_helper.check()
         # An earlier editor may have analyzed the footage without this.
         measure_videos(path, _used_videos(path), pause_point=pause_point)
         client = OllamaClient()
@@ -1098,8 +1133,12 @@ def _write_director_story(
             if not has_film:
                 _cut_from_story(path, edit, saved["draft"], description, is_first_draft=True)
             finish("ready", new_draft="story" if has_film else None)
-    except (FilmStoryError, ModelClientError) as exc:
+    except (AiHelperError, FilmStoryError, ModelClientError) as exc:
         # Without Ollama or a model, the person decides whether to wait for it.
+        trouble = ai_helper.explain(exc)
+        if trouble:
+            finish("failed", trouble.message, details=trouble.details)
+            return
         missing = _missing_for_director()
         finish("failed", missing) if missing else fail(str(exc))
     except Exception:
@@ -1123,6 +1162,7 @@ def _give_up_story(project: dict) -> None:
     project["story_error"] = (
         "The editor stopped unexpectedly each time the AI director was working. Try again."
     )
+    project["story_error_details"] = None
 
 
 # A person is waiting for their story, and it takes minutes where an analysis can take an hour.
@@ -1387,7 +1427,10 @@ def _open_changed_film(path: Path, saved: dict, note: str) -> dict:
         _update_project(
             path,
             lambda project: project.update(
-                new_draft=None, story_status="failed", story_error=problem
+                new_draft=None,
+                story_status="failed",
+                story_error=problem,
+                story_error_details=None,
             ),
         )
         return HTTPException(status_code=409, detail=problem)

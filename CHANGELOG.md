@@ -8,6 +8,14 @@ semantic-versioning history.
 
 ## Unreleased
 
+- Create says when the AI helper, Ollama, isn't running or is too old, before a long upload, and
+  what to do about it. The message goes by itself once that is fixed, and blocks nothing. Each
+  analysis, story and note checks again before it starts. If a model runs out of memory, the
+  message says so and what to do. Technical errors are behind "Show details", with a button to copy
+  them. In the browser editor, too little memory no longer stops an analysis: on Windows and Linux
+  it is a warning, and on a Mac nothing is said, because only Docker's memory can be seen there.
+  Chrome 159 and later can tell a Mac with less than 16 GB, and then the editor warns once. The
+  default models need Ollama 0.30.0 or newer.
 - An export goes ahead of analysis, so the video is ready sooner. Analysis pauses in every project
   when it has finished the Scene it is describing, says "Paused while your film exports" and
   continues by itself, without repeating anything, once no export is running or waiting. The AI

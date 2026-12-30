@@ -409,6 +409,7 @@ def understand_folder(
     resume: bool = True,
     extend: VideoUnderstanding | None = None,
     progress_callback: Callable[[str, dict[str, Any]], None] | None = None,
+    check_memory: bool = True,
 ) -> VideoUnderstanding:
     """Detect Scenes and describe them at the same time, saving after each one.
 
@@ -416,6 +417,7 @@ def understand_folder(
     Pass resume=False to intentionally discard prior progress and start over.
     Pass an earlier result as extend to keep what it described and analyze only the rest: the
     other videos, those that couldn't be read, and the Scenes without a description.
+    Pass check_memory=False to try Ollama even if there seems to be too little memory for it.
 
     A video or Scene that fails is named in the result. Raises an error if nothing worked.
     """
@@ -431,7 +433,7 @@ def understand_folder(
         checkpoint_path.expanduser().resolve() if checkpoint_path is not None else root / CHECKPOINT
     )
     analyzer = (
-        OllamaVisionAnalyzer(model=model or get_setting("OLLAMA_MODEL"))
+        OllamaVisionAnalyzer(model=model or get_setting("OLLAMA_MODEL"), check_memory=check_memory)
         if provider.strip().lower() == "ollama"
         else create_vision_analyzer(provider, model)
     )
