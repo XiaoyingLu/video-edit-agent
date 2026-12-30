@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from web_export import export_film
 
 from video_edit_agent import web_api
 
@@ -88,10 +89,8 @@ def _export(
     }
     assert client.put(f"/api/projects/{project_id}/edit", json=edit).status_code == 200
     request = {"revision": 1, "resolution": "720p", "frame_rate": frame_rate}
-    response = client.post(f"/api/projects/{project_id}/export", json=request)
-    assert response.status_code == 200, response.text
     film = tmp_path / "film.mp4"
-    film.write_bytes(response.content)
+    film.write_bytes(export_film(client, f"/api/projects/{project_id}", **request))
     return film
 
 

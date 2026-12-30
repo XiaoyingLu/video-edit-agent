@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from web_export import ended_export, export_film, start_export
 
 from video_edit_agent import web_api
 
@@ -78,10 +79,8 @@ def test_a_saved_film_is_kept_when_its_scenes_move(project, tmp_path) -> None:
     clips[1]["end_seconds"] = 2
     saved = client.put(f"{url}/edit", json={**edit, "revision": 1, "clips": clips})
     assert (saved.status_code, saved.json()["clips"]) == (200, clips)
-    exported = client.post(f"{url}/export", json={"revision": 2, "resolution": "720p"})
-    assert exported.status_code == 200, exported.text
     film = tmp_path / "film.mp4"
-    film.write_bytes(exported.content)
+    film.write_bytes(export_film(client, url, revision=2, resolution="720p"))
     probe = ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"]
     seconds = subprocess.run([*probe, str(film)], check=True, capture_output=True, text=True)
     assert float(seconds.stdout) == pytest.approx(8, abs=0.15)
@@ -108,30 +107,9 @@ def test_the_export_refuses_a_clip_outside_its_video(project) -> None:
     _analyze(root, [("a", 0, 12)])
     edit = {"format_version": 1, "revision": 1, "shape": "16:9", "clips": [_clip("1", 0, 10, 13)]}
     web_api.write_json_atomic(root / "edit.json", edit)
-    exported = client.post(f"{url}/export", json={"revision": 1})
-    assert exported.status_code == 400
-    assert "outside its video" in exported.json()["detail"]
-
-
-def test_an_export_that_fails_says_why_and_keeps_the_film(project) -> None:
-    client, url, root = project
-    _analyze(root, [("a", 0, 12)])
-    edit = {"revision": 0, "shape": "16:9", "clips": [_clip("1", 0, 1, 3)]}
-    assert client.put(f"{url}/edit", json=edit).status_code == 200
-    saved = (root / "edit.json").read_bytes()
-    video = root / "source" / "a.mp4"
-
-    video.write_bytes(b"not a video")
-    unreadable = client.post(f"{url}/export", json={"revision": 1})
-    assert unreadable.status_code == 422
-    assert "Invalid data found" in unreadable.json()["detail"]
-    video.unlink()
-    missing = client.post(f"{url}/export", json={"revision": 1})
-    assert missing.status_code == 400
-    assert "a.mp4 is missing" in missing.json()["detail"]
-
-    assert (root / "edit.json").read_bytes() == saved
-    assert not list((root / "exports").glob("*"))
+    export = ended_export(client, url, start_export(client, url, revision=1))
+    assert (export["status"], export["clip_id"]) == ("failed", "1")
+    assert "outside its video" in export["error"]
 
 
 @pytest.mark.parametrize("example", EXAMPLES, ids=lambda example: example["name"])
@@ -146,7 +124,7 @@ def test_the_export_describes_a_clip_like_the_editor(project, monkeypatch, examp
     video, start, end = example["clip"]
     edit = {"revision": 0, "shape": "16:9", "clips": [_clip("1", 99, start, end, video)]}
     assert client.put(f"{url}/edit", json=edit).status_code == 200
-    assert client.post(f"{url}/export", json={"revision": 1}).status_code == 200
+    export_film(client, url, revision=1)
 
     timeline = json.loads((root / ".video-agent" / "web-export-timeline.json").read_text())
     expected = "" if example["scene"] is None else f"Scene {example['scene']}"

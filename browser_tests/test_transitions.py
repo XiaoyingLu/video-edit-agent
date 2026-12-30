@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -112,14 +113,19 @@ def test_stills_match_the_export(
     (project,) = (tmp_path / "projects").glob("*/project.json")
     url = f"/api/projects/{project.parent.name}"
     revision = page.request.get(f"{url}/edit").json()["revision"]
-    response = page.request.post(
-        f"{url}/export",
-        data={"revision": revision, "resolution": "720p", "frame_rate": 30},
-        timeout=120_000,
-    )
+    settings = {"revision": revision, "resolution": "720p", "frame_rate": 30}
+    response = page.request.post(f"{url}/exports", data=settings)
     assert response.ok, response.text()
+    deadline = time.monotonic() + 120
+    while (export := page.request.get(f"{url}/exports").json()["exports"][0])["status"] in {
+        "waiting",
+        "running",
+    }:
+        assert time.monotonic() < deadline, "The export took too long"
+        page.wait_for_timeout(200)
+    assert export["status"] == "completed", export
     film = tmp_path / "film.mp4"
-    film.write_bytes(response.body())
+    film.write_bytes(page.request.get(f"{url}/exports/{export['id']}/video").body())
 
     screen = page.locator(".film-screen")
     stills = []

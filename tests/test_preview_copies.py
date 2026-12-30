@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from web_export import export_film
 
 from tests import test_hdr_export as hdr
 from video_edit_agent import preview_copies, web_api
@@ -160,7 +161,7 @@ def _export(project: Project, monkeypatch, work: Callable[[], None]) -> None:
     )
     edit = {"revision": 0, "shape": "16:9", "clips": [{**clip, "clip_id": "1"}]}
     assert project.client.put(f"{project.url}/edit", json=edit).status_code == 200
-    assert project.client.post(f"{project.url}/export", json={"revision": 1}).status_code == 200
+    export_film(project.client, project.url, revision=1)
 
 
 @pytest.mark.parametrize("start", [_analyze, _export])

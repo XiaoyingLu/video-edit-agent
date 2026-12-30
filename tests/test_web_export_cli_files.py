@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from web_export import export_film
 
 from video_edit_agent import web_api
 from video_edit_agent.artifact_tracking import register_artifact
@@ -117,9 +118,7 @@ def _finished_renders(root: Path) -> set[str]:
 
 
 def _export(client: TestClient, url: str) -> bytes:
-    response = client.post(f"{url}/export", json={"revision": 1, "resolution": "720p"})
-    assert response.status_code == 200, response.text
-    return response.content
+    return export_film(client, url, revision=1, resolution="720p")
 
 
 @pytest.mark.parametrize(

@@ -8,6 +8,14 @@ semantic-versioning history.
 
 ## Unreleased
 
+- An export carries on without the page. "Export video" takes the film as it is at that moment, so
+  people can keep editing or close the tab, and an export starts again by itself if the editor was
+  stopped. Export shows how far the video has got, with "Cancel". One export runs at a time, and
+  the others wait and say so. Finished videos stay in Export with their date, resolution and frame
+  rate, to download at any time, so they no longer download by themselves. A cancelled or failed
+  export leaves no partial video and offers "Try again". If one Clip caused the failure, the
+  message names it and leads to it, and the technical error is behind "Show details". In the web
+  API, `/api/projects/{project_id}/exports` replaces `/export`.
 - People can tell the AI director what to change, such as "make the ending calmer" or "end with the
   puppy". A note can change which Scenes are used, their order, the parts, the words, the pace and
   the length. The director lists the changes and picks the Scenes, and fixed rules make them, so

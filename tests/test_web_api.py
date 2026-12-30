@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
+from web_export import export_film
 
 from video_edit_agent import web_api
 
@@ -128,6 +129,8 @@ def test_export_project_renders_included_clips_and_returns_mp4(tmp_path, monkeyp
         output_resolution,
         output_frame_rate,
         use_command_line_choices,
+        on_progress,
+        workspace_name,
     ):
         from video_edit_agent.editing.timeline_schemas import ProjectDraftTimeline
 
@@ -159,14 +162,8 @@ def test_export_project_renders_included_clips_and_returns_mp4(tmp_path, monkeyp
             ],
         },
     )
-    response = client.post(
-        f"/api/projects/{project['id']}/export",
-        json={"revision": 1, "resolution": "720p", "frame_rate": 24},
-    )
-
-    assert response.status_code == 200
-    assert response.headers["content-type"].startswith("video/mp4")
-    assert response.content == b"rendered-mp4"
+    settings = {"revision": 1, "resolution": "720p", "frame_rate": 24}
+    assert export_film(client, f"/api/projects/{project['id']}", **settings) == b"rendered-mp4"
 
 
 def test_export_project_requires_at_least_one_included_clip(tmp_path, monkeypatch) -> None:
@@ -174,7 +171,7 @@ def test_export_project_requires_at_least_one_included_clip(tmp_path, monkeypatc
 
     project = _create_project(tmp_path, monkeypatch)
     response = TestClient(web_api.app, base_url="http://localhost").post(
-        f"/api/projects/{project['id']}/export", json={"revision": 0}
+        f"/api/projects/{project['id']}/exports", json={"revision": 0}
     )
 
     assert response.status_code == 400

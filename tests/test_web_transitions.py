@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from web_export import export_film
 
 from video_edit_agent import web_api
 from video_edit_agent.editing.timeline_schemas import ProjectDraftTimeline
@@ -76,10 +77,7 @@ def test_export_plans_transitions_between_included_clips(tmp_path, monkeypatch) 
         _clip(4, "Wipe", length=0.3),
     ]
 
-    assert (
-        client.post(url + "/export", json={"revision": _save(client, url, clips)}).status_code
-        == 200
-    )
+    export_film(client, url, revision=_save(client, url, clips))
 
     timeline = ProjectDraftTimeline.model_validate_json(
         (path / ".video-agent" / "web-export-timeline.json").read_text(encoding="utf-8")
@@ -124,10 +122,7 @@ def _export(
 ) -> dict[str, dict]:
     """Export a film and return its probed streams by type."""
     revision = _save(client, url, clips)
-    request = {"revision": revision, "resolution": "720p", **settings}
-    response = client.post(url + "/export", json=request)
-    assert response.status_code == 200, response.text
-    film.write_bytes(response.content)
+    film.write_bytes(export_film(client, url, revision=revision, resolution="720p", **settings))
     probe = subprocess.run(
         ["ffprobe", "-v", "error", "-of", "json", "-show_entries"]
         + ["stream=codec_type,duration,avg_frame_rate", str(film)],
@@ -163,5 +158,5 @@ def test_export_uses_the_chosen_frame_rate_with_real_ffmpeg(tmp_path, monkeypatc
         assert Fraction(video["avg_frame_rate"]) == pytest.approx(frame_rate, abs=0.01)
         assert float(video["duration"]) == pytest.approx(3.5, abs=0.1)
 
-    rejected = client.post(url + "/export", json={"revision": 1, "frame_rate": 25})
+    rejected = client.post(url + "/exports", json={"revision": 1, "frame_rate": 25})
     assert rejected.status_code == 422

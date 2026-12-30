@@ -24,7 +24,7 @@ def test_only_films_that_need_too_much_memory_are_prepared() -> None:
     assert too_big_to_open_together([FULL_HD] * 60)
 
 
-def _render(root: Path, output: Path) -> Path:
+def _render(root: Path, output: Path, on_progress=None) -> Path:
     timeline = json.loads((root / "timeline.json").read_text(encoding="utf-8"))
     shot_renderer.render_approved_shot_timeline(
         root,
@@ -33,6 +33,7 @@ def _render(root: Path, output: Path) -> Path:
         output_aspect_ratio=timeline["aspect_ratio"],
         output_resolution="720p",
         output_frame_rate=24,
+        on_progress=on_progress,
     )
     return output
 
@@ -107,10 +108,15 @@ def test_a_prepared_film_matches_one_made_in_a_single_pass(tmp_path, monkeypatch
 
     monkeypatch.setattr(clip_preparation, "run_ffmpeg", watch)
     monkeypatch.setattr(shot_renderer, "run_ffmpeg", watch)
-    prepared = _render(tmp_path, tmp_path / "prepared.mp4")
+    progress: list[float] = []
+    prepared = _render(tmp_path, tmp_path / "prepared.mp4", progress.append)
 
     assert opened.count(1) == len(clips)
     assert max(opened) == 1
+    # Preparing the Clips counts too, and the progress never goes back.
+    assert progress == sorted(progress)
+    assert progress[-1] == 1
+    assert any(0 < share < 0.5 for share in progress)
     assert _stream_durations(prepared) == pytest.approx(_stream_durations(single_pass), abs=0.01)
     comparison = subprocess.run(
         [

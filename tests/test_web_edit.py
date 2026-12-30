@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from web_export import export_film
 
 from video_edit_agent import web_api
 
@@ -165,7 +166,7 @@ def test_an_edit_from_a_newer_editor_is_never_changed(project) -> None:
     for response in (
         client.get(f"{url}/edit"),
         client.put(f"{url}/edit", json=edit),
-        client.post(f"{url}/export", json={"revision": 0}),
+        client.post(f"{url}/exports", json={"revision": 0}),
     ):
         assert response.status_code == 412
         assert "newer version of the editor" in response.json()["detail"]
@@ -251,9 +252,7 @@ def test_the_export_makes_the_saved_film(project, monkeypatch) -> None:
     saved = (root / "edit.json").read_bytes()
 
     settings = {"resolution": "720p", "frame_rate": 60}
-    exported = client.post(f"{url}/export", json={"revision": 1, **settings})
-
-    assert (exported.status_code, exported.content) == (200, b"film")
+    assert export_film(client, url, revision=1, **settings) == b"film"
     timeline = json.loads(asked["timeline_path"].read_text(encoding="utf-8"))
     assert [clip["clip_id"] for clip in timeline["clips"]] == ["2"]
     assert asked["output_aspect_ratio"] == timeline["aspect_ratio"] == "1:1"
@@ -262,5 +261,5 @@ def test_the_export_makes_the_saved_film(project, monkeypatch) -> None:
     assert (root / "edit.json").read_bytes() == saved
 
     # An out-of-date tab would show a different film from the one exported.
-    stale = client.post(f"{url}/export", json={"revision": 0, **settings})
+    stale = client.post(f"{url}/exports", json={"revision": 0, **settings})
     assert stale.status_code == 412

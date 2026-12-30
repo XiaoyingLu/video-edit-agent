@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, Check, Clapperboard, Film, FolderOpen, Scissors, Sparkles, X } from "lucide-react";
 import { AnalysisStatus, type FailedVideo } from "./AnalysisStatus";
+import { useExports } from "./exports";
 import { notResponding, problemIn, sendToSave } from "./autoSaver";
 import { CreatePage } from "./CreatePage";
 import { detailsOf, DetailsSaver, emptyDetails, type Details } from "./detailsSaver";
@@ -9,6 +10,7 @@ import { DraftStatus, firstDraftOf, type FirstDraft } from "./DraftStatus";
 import { EditSaver, loadEdit, type SavedFilm, type Shape } from "./editSaver";
 import { planFilm } from "./film";
 import { EditWorkspace, type Tool } from "./EditWorkspace";
+import { ExportList } from "./ExportList";
 import { ExportPage, type ExportSettings, type FilmPart } from "./ExportPage";
 import { FilmPreview } from "./FilmPreview";
 import { shortFilmNote, type AcceptedStory } from "./story";
@@ -77,7 +79,7 @@ export default function App() {
   const watchingScene = useRef(false);
   const [previewVolume, setPreviewVolume] = useState(1);
   const [exportSettings, setExportSettings] = useState<ExportSettings>({ resolution: "1080p", frameRate: 24 });
-  const [exporting, setExporting] = useState(false);
+  const [startingExport, setStartingExport] = useState(false);
   const [projects, setProjects] = useState<any[] | null>(null);
   const [showProjectLibrary, setShowProjectLibrary] = useState(false);
   // Counts what the person asked to see, so that a slow answer can't replace something newer.
@@ -525,37 +527,25 @@ export default function App() {
     };
   }, [projectId, analysisStatus, firstDraft?.status, saver]);
 
-  const exportVideo = async () => {
-    if (!projectId || !saver || !film.stretches.length || exporting) return;
-    setExporting(true);
+  const { exports, start: startExport, cancel: cancelExport } = useExports(projectId, ended => {
+    if (ended.status === "completed") announce("Your video is ready. Download it in Export.", false);
+    if (ended.status === "failed") announce("Your video could not be made. Export says why.", true);
+  });
+  const exportVideo = async ({ resolution, frameRate }: ExportSettings) => {
+    if (!projectId || !saver || !film.stretches.length || startingExport) return;
+    setStartingExport(true);
     try {
       // The export uses the saved film, so save the one on the page first.
       await saver.save().catch(error => { throw new Error("Could not save the film before exporting it. " + error.message); });
-      const response = await fetch("/api/projects/" + projectId + "/export", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          revision: saver.revision,
-          resolution: exportSettings.resolution,
-          frame_rate: exportSettings.frameRate,
-        }),
-      }).catch(() => { throw new Error(notResponding); });
-      if (!response.ok) throw new Error(await problemIn(response, "Something went wrong."));
-      const blob = await response.blob().catch(() => { throw new Error(notResponding); });
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = openName.replace(/[^a-z0-9-_]+/gi, "-") + ".mp4";
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
-      announce("Your video has been rendered and downloaded.");
+      await startExport(projectId, { revision: saver.revision, resolution, frame_rate: frameRate });
     } catch (error) {
       announce("Nothing was exported, and your film is as you left it. " + (error as Error).message, true);
     } finally {
-      setExporting(false);
+      setStartingExport(false);
     }
+  };
+  const stopExport = (exportId: string) => {
+    if (projectId) cancelExport(projectId, exportId).catch(error => announce("The export could not be cancelled. " + error.message, true));
   };
 
   useEffect(() => {
@@ -576,6 +566,11 @@ export default function App() {
     focusOn.current = part === "shape" ? ["#project-shape"] : part === "left out" ? [leftOut, openClip] : [openClip, leftOut];
     if (part !== "shape") setTool("Clips");
     setStage(part === "shape" ? "Create" : "Edit");
+  };
+  const placeInFilm = (clipId: string) => shots.filter(shot => shot.selected).findIndex(shot => String(shot.id) === clipId) + 1;
+  const goToClip = (clipId: string) => {
+    setActive(Number(clipId));
+    changePart("clips");
   };
 
   const tooShort = shortFilmNote(saver?.shortOfFootage ?? null, total);
@@ -606,7 +601,8 @@ export default function App() {
           {shots.length > 0 && <EditWorkspace key={projectId + "/" + draftsOpened} tool={tool} onTool={setTool} story={{ description: details.brief, onChangeDescription: () => setStage("Create"), drafts: storyDrafts, story, onEdit: setSavedStory }} shots={shots} scenes={scenes} film={film} shape={shape} urlOf={mediaUrl} copies={copies} volume={previewVolume} onVolume={setPreviewVolume} onPlaying={playing => { playingFilm.current = playing; }} active={active} onActive={setActive} onChange={recut} onDescribeAgain={analysisStatus === "completed" && !startingAnalysis ? startAnalysis : undefined} onAnnounce={message => announce(message, false)} onExport={() => setStage("Export")}/>}
         </>}
 
-        {stage === "Export" && <ExportPage name={openName} film={film} shots={shots} shape={shape} onShape={setShape} onChangePart={changePart} settings={exportSettings} onSettings={setExportSettings} exporting={exporting} onExport={exportVideo}
+        {stage === "Export" && <ExportPage name={openName} film={film} shots={shots} shape={shape} onShape={setShape} onChangePart={changePart} settings={exportSettings} onSettings={setExportSettings} starting={startingExport} onExport={() => exportVideo(exportSettings)}
+          videos={projectId && <ExportList projectId={projectId} exports={exports} placeOf={placeInFilm} onGoToClip={goToClip} onCancel={stopExport} onTryAgain={film.stretches.length && !startingExport ? ({ resolution, frame_rate }) => exportVideo({ resolution, frameRate: frame_rate }) : undefined}/>}
           preview={<FilmPreview key={projectId} film={film} shape={shape} urlOf={mediaUrl} copies={copies} volume={previewVolume} onVolume={setPreviewVolume}/>}/>}
         <footer className="page-footer"><span>Made for the moments that matter.</span><span>FRAME <span className="footer-dot">●</span> AI VIDEO EDITOR</span></footer>
       </div>

@@ -3,6 +3,7 @@
 import math
 import re
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 from ..artifact_tracking import register_artifact, validate_artifact
@@ -14,7 +15,7 @@ from ..music.schemas import MusicAnalysis
 from .atomic_staging import RunWorkspace
 from .audio_mix import append_music_input, append_music_mix, resolve_selected_music
 from .clip_preparation import prepare_clips, too_big_to_open_together
-from .errors import RenderError
+from .errors import RenderError, caused_by_clip, failed_input
 from .face_reframing import detect_face_crop_paths
 from .frame_audit import FrameAuditError, audit_rendered_frames, validate_title_font
 from .hdr_color import bt709_filters
@@ -468,49 +469,53 @@ def _probe_approved_clip_inputs(
     clip_inputs: list[tuple[Path, float, float, bool, str, float]] = []
     source_paths: set[Path] = set()
     previous_sequence_index: int | None = None
-    for clip in approved:
-        source = _safe_source(root, clip.video_path)
-        source_paths.add(source)
-        if source not in source_cache:
-            payload = _run_probe(ffprobe, source)
-            streams = payload.get("streams", [])
-            video_stream = next(
-                (item for item in streams if item.get("codec_type") == "video"), None
-            )
-            if video_stream is None:
-                raise RenderError(f"Timeline source has no video stream: {source}")
-            _validate_source_stream_metadata(payload, source)
-            duration = float(payload.get("format", {}).get("duration") or 0)
-            if duration <= 0:
-                raise RenderError(f"Timeline source has an invalid duration: {source}")
-            source_cache[source] = (payload, duration)
+    for index, clip in enumerate(approved):
+        with caused_by_clip(index):
+            source = _safe_source(root, clip.video_path)
+            source_paths.add(source)
+            if source not in source_cache:
+                payload = _run_probe(ffprobe, source)
+                streams = payload.get("streams", [])
+                video_stream = next(
+                    (item for item in streams if item.get("codec_type") == "video"), None
+                )
+                if video_stream is None:
+                    raise RenderError(f"Timeline source has no video stream: {source}")
+                _validate_source_stream_metadata(payload, source)
+                duration = float(payload.get("format", {}).get("duration") or 0)
+                if duration <= 0:
+                    raise RenderError(f"Timeline source has an invalid duration: {source}")
+                source_cache[source] = (payload, duration)
 
-        payload, source_duration = source_cache[source]
-        if clip.source_end_seconds > source_duration + 0.01:
-            raise RenderError(f"Approved clip exceeds source duration: {clip.clip_id}")
-        if clip.source_start_seconds < 0 or clip.source_end_seconds <= clip.source_start_seconds:
-            raise RenderError(f"Approved clip has invalid source bounds: {clip.clip_id}")
-        streams = payload.get("streams", [])
-        has_audio = any(item.get("codec_type") == "audio" for item in streams)
-        # The first approved shot always starts with a hard cut, even if earlier
-        # proposed shots carrying its transition metadata were rejected.
-        adjacent_to_previous = (
-            previous_sequence_index is not None
-            and clip.sequence_index == previous_sequence_index + 1
-        )
-        transition = clip.transition_in if adjacent_to_previous else "cut"
-        transition_duration = clip.transition_duration_seconds if adjacent_to_previous else 0.0
-        clip_inputs.append(
-            (
-                source,
-                clip.source_start_seconds,
-                clip.source_end_seconds,
-                has_audio,
-                transition,
-                transition_duration,
+            payload, source_duration = source_cache[source]
+            if clip.source_end_seconds > source_duration + 0.01:
+                raise RenderError(f"Approved clip exceeds source duration: {clip.clip_id}")
+            if (
+                clip.source_start_seconds < 0
+                or clip.source_end_seconds <= clip.source_start_seconds
+            ):
+                raise RenderError(f"Approved clip has invalid source bounds: {clip.clip_id}")
+            streams = payload.get("streams", [])
+            has_audio = any(item.get("codec_type") == "audio" for item in streams)
+            # The first approved shot always starts with a hard cut, even if earlier
+            # proposed shots carrying its transition metadata were rejected.
+            adjacent_to_previous = (
+                previous_sequence_index is not None
+                and clip.sequence_index == previous_sequence_index + 1
             )
-        )
-        previous_sequence_index = clip.sequence_index
+            transition = clip.transition_in if adjacent_to_previous else "cut"
+            transition_duration = clip.transition_duration_seconds if adjacent_to_previous else 0.0
+            clip_inputs.append(
+                (
+                    source,
+                    clip.source_start_seconds,
+                    clip.source_end_seconds,
+                    has_audio,
+                    transition,
+                    transition_duration,
+                )
+            )
+            previous_sequence_index = clip.sequence_index
 
     return source_cache, clip_inputs, source_paths
 
@@ -573,12 +578,14 @@ def _render_and_validate_shot_output(
     video_streams: list[dict],
     color_filters: list[str] | None,
     has_titles: bool,
+    on_progress: Callable[[float], None] | None,
+    workspace_name: str | None,
 ) -> tuple[dict, dict, dict, float, dict] | None:
     """Build, execute, and verify FFmpeg output without registering project artifacts."""
     temporary_path = destination
     workspace = None
     if not dry_run:
-        workspace = RunWorkspace(root)
+        workspace = RunWorkspace(root, workspace_name)
         workspace.__enter__()
         temporary_path = workspace.stage_path("renders/shot-render.mp4")
     try:
@@ -605,6 +612,13 @@ def _render_and_validate_shot_output(
             raise RenderError(str(exc)) from exc
         joined_inputs = clip_inputs
         prepared = not dry_run and too_big_to_open_together(video_streams)
+        # Prepared clips are rendered twice: each one alone, then all of them together.
+        preparing = sum(end - start for _, start, end, *_ in clip_inputs) if prepared else 0.0
+
+        def watch(seconds: float) -> None:
+            if on_progress:
+                on_progress(min(1.0, seconds / (preparing + expected_duration)))
+
         if prepared:
 
             def prepare_command(index: int, output: Path) -> list[str]:
@@ -624,7 +638,11 @@ def _render_and_validate_shot_output(
                 )
 
             joined_inputs = prepare_clips(
-                clip_inputs, prepare_command, temporary_path.parent, timeout_seconds
+                clip_inputs,
+                prepare_command,
+                temporary_path.parent,
+                timeout_seconds,
+                watch=watch if on_progress else None,
             )
             crop_anchors = crop_paths = zoom_paths = color_filters = None
         command = _build_shot_render_command(
@@ -656,12 +674,20 @@ def _render_and_validate_shot_output(
         if dry_run:
             _validate_filter_graph(command, timeout=min(timeout_seconds, 120))
             return None
-        run_ffmpeg(
-            command,
-            timeout=timeout_seconds,
-            label="FFmpeg shot render",
-            error_type=RenderError,
-        )
+        try:
+            run_ffmpeg(
+                command,
+                timeout=timeout_seconds,
+                label="FFmpeg shot render",
+                error_type=RenderError,
+                watch=(lambda made: watch(preparing + made)) if on_progress else None,
+            )
+        except RenderError as exc:
+            failed = failed_input(exc)
+            # The inputs after the clips are titles and music.
+            exc.clip_index = failed if failed is not None and failed < len(clip_inputs) else None
+            raise
+        watch(preparing + expected_duration)
         if not temporary_path.is_file() or temporary_path.stat().st_size == 0:
             raise RenderError("FFmpeg completed without producing a non-empty MP4")
 
@@ -746,12 +772,18 @@ def render_approved_shot_timeline(
     crop_anchors_path: Path | None = None,
     beat_punch_in: bool = False,
     use_command_line_choices: bool = True,
+    on_progress: Callable[[float], None] | None = None,
+    workspace_name: str | None = None,
 ) -> RenderReport | None:
     """Render only approved shots after every proposed shot has a decision.
 
     The browser turns off use_command_line_choices, because its film is separate from the command
     line's (ADR-0001). That ignores the saved overrides, soundtrack selection and project plan, and
     neither reads nor changes the artifact manifest.
+
+    on_progress is called about ten times a second while FFmpeg works, with the share of the film
+    that is done. Whatever it raises ends the render, and no part of the film is left. Give the
+    render a workspace_name to clear what an earlier one of that name left when it was killed.
     """
     if timeout_seconds <= 0:
         raise ValueError("timeout_seconds must be greater than zero")
@@ -1037,6 +1069,8 @@ def render_approved_shot_timeline(
                 video_streams=video_streams,
                 color_filters=color_filters,
                 has_titles=bool(approved_titles),
+                on_progress=on_progress,
+                workspace_name=workspace_name,
             )
         if render_result is not None:
             try:

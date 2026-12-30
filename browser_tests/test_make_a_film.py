@@ -9,10 +9,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Browser, Locator, Page, expect
+from playwright.sync_api import Browser, Download, Locator, Page, expect
 
 ANALYSIS_TIMEOUT_MS = 120_000
-EXPORT_TIMEOUT_MS = 180_000
 GREEN_SIDES = (
     "[0:v][1:v][2:v]concat=n=3,"
     "drawbox=w=40:color=lime:t=fill,drawbox=x=iw-40:w=40:color=lime:t=fill[v]"
@@ -113,6 +112,7 @@ def test_make_a_film_from_uploaded_footage(
     footage: Path,
     tmp_path: Path,
     create_project: Callable[..., None],
+    export_video: Callable[[], Download],
 ) -> None:
     # Create a project and upload footage. Analysis starts by itself, in Edit.
     create_project(footage)
@@ -157,12 +157,10 @@ def test_make_a_film_from_uploaded_footage(
     # The preview takes the film's new shape, which leaves out the green sides, as the film does.
     page.wait_for_timeout(500)
     assert _preview_color(page, picture, across=0) == "blue"
-    with page.expect_download(timeout=EXPORT_TIMEOUT_MS) as download:
-        page.get_by_role("button", name="Render & download MP4").click()
-        _wait_for(page, page.get_by_text("rendered and downloaded"), EXPORT_TIMEOUT_MS)
-    assert download.value.suggested_filename == "Tiny-film.mp4"
+    download = export_video()
+    assert download.suggested_filename == "Tiny film.mp4"
     film = tmp_path / "film.mp4"
-    download.value.save_as(film)
+    download.save_as(film)
 
     # The finished film has the chosen size, and 4 seconds of blue before 2.5 seconds of red.
     probe = _run("ffprobe", "-v", "error", "-show_streams", "-of", "json", film)

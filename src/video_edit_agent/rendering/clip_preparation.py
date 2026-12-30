@@ -8,11 +8,12 @@ at the film's size and frame rate, so joining them needs far less.
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from ..media_runner import run_ffmpeg
-from .errors import RenderError
+from .errors import RenderError, failed_input
 
 # Measured with FFmpeg 7.1: a waiting 4K HDR video needs about 0.8 GB.
 _PICTURES_HELD = 32
@@ -31,18 +32,25 @@ def too_big_to_open_together(video_streams: list[dict[str, Any]]) -> bool:
     return needed > MEMORY_LIMIT_BYTES
 
 
+def _watch_clip(watch: Callable[[float], None], done: float, seconds: float, made: float) -> None:
+    watch(done + min(made, seconds))
+
+
 def prepare_clips(
     clips: list[ClipInput],
     build_command: Callable[[int, Path], list[str]],
     folder: Path,
     timeout_seconds: float,
+    watch: Callable[[float], None] | None = None,
 ) -> list[ClipInput]:
     """Render each Clip to its own temporary file, and return the Clips that use those files.
 
     ``build_command`` gives the FFmpeg command that would render one Clip as a film of its own.
+    ``watch`` is called while FFmpeg works, with how many seconds of the Clips are prepared.
     """
     folder.mkdir(parents=True, exist_ok=True)
     prepared: list[ClipInput] = []
+    done = 0.0
     for index, (_, start, end, _, transition, overlap) in enumerate(clips):
         output = folder / f"prepared-{index}.mov"
         command = build_command(index, output)
@@ -50,11 +58,18 @@ def prepare_clips(
         # (-g 1), so that joining many Clips holds few of them in memory.
         encoding = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "8", "-g", "1"]
         encoding += ["-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", str(output)]
-        run_ffmpeg(
-            command[: command.index("-c:v")] + encoding,
-            timeout=timeout_seconds,
-            label=f"FFmpeg preparation of clip {index + 1}",
-            error_type=RenderError,
-        )
+        try:
+            run_ffmpeg(
+                command[: command.index("-c:v")] + encoding,
+                timeout=timeout_seconds,
+                label=f"FFmpeg preparation of clip {index + 1}",
+                error_type=RenderError,
+                watch=watch and partial(_watch_clip, watch, done, end - start),
+            )
+        except RenderError as exc:
+            # A full disk, for example, isn't the Clip's fault.
+            exc.clip_index = index if failed_input(exc) == 0 else None
+            raise
+        done += end - start
         prepared.append((output, 0.0, end - start, True, transition, overlap))
     return prepared

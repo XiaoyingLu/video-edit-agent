@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from web_export import export_film
 
 from video_edit_agent import web_api
 from video_edit_agent.editing.schemas import ProjectTimeline, TimelineSegment, VideoTimeline
@@ -115,11 +116,9 @@ def _export(tmp_path: Path, monkeypatch, clips: list[tuple[str, str]]) -> Path:
         ],
     }
     assert client.put(f"/api/projects/{project.name}/edit", json=edit).status_code == 200
-    request = {"revision": 1, "resolution": "720p"}
-    response = client.post(f"/api/projects/{project.name}/export", json=request)
-    assert response.status_code == 200, response.text
     film = tmp_path / "film.mp4"
-    film.write_bytes(response.content)
+    url = f"/api/projects/{project.name}"
+    film.write_bytes(export_film(client, url, revision=1, resolution="720p"))
     return film
 
 

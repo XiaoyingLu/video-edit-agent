@@ -10,12 +10,14 @@ import json
 import logging
 import os
 import re
+import shutil
 import tempfile
 import threading
 import uuid
 from collections import Counter
 from collections.abc import Callable
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal, get_args
@@ -65,6 +67,9 @@ VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".mkv", ".avi", ".webm"}
 # playing one that they kept.
 CHECK_FOR_CHANGES = {"Cache-Control": "no-cache"}
 
+# Each film waiting to be exported, as it was when that was asked for.
+EXPORTED_FILMS = Path(".video-agent") / "exports"
+
 ACTIVE_ANALYSIS_STATUSES = {"queued", "running"}
 # The export allows the same, because a video's length is rounded.
 VIDEO_END_TOLERANCE = 0.01
@@ -93,14 +98,18 @@ _project_lock = threading.RLock()
 _active_uploads: Counter[str] = Counter()
 _copies = CopyMaker()
 _jobs = Jobs(lambda project_id, change: _note(_project_path(project_id), change))
+# Exports have their own line, so that one can run beside other work. The oldest always goes first.
+_exports = Jobs(lambda project_id, change: _note(_project_path(project_id), change))
 
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     _jobs.start()
+    _exports.start()
     _continue_jobs()
     yield
     _jobs.close()
+    _exports.close()
     _copies.close()
 
 
@@ -325,6 +334,13 @@ def _continue_jobs() -> None:
                 _jobs.continue_after_restart(kind, project_id, projects[project_id])
             except (OSError, ValueError, HTTPException) as exc:
                 _LOGGER.warning("Could not continue project %s: %s", project_id, exc)
+    exporting = {name: _waiting_exports(project) for name, project in projects.items()}
+    asked = {name: exports[0]["created_at"] for name, exports in exporting.items() if exports}
+    for project_id in sorted(asked, key=lambda name: asked[name]):
+        try:
+            _exports.continue_after_restart(EXPORT, project_id, projects[project_id])
+        except (OSError, ValueError, HTTPException) as exc:
+            _LOGGER.warning("Could not continue exports of project %s: %s", project_id, exc)
 
 
 @app.get("/api/health")
@@ -1467,38 +1483,267 @@ def _scene_of(clip: EditClip, scenes: list[dict]) -> dict | None:
     return scene if scene and overlap(scene) > 0 else None
 
 
-@app.post("/api/projects/{project_id}/export")
-def export_project(project_id: str, request: ExportRequest) -> FileResponse:
-    """Render the saved Edit into a downloadable MP4."""
+class _ExportCancelled(Exception):
+    """Ends an export that the person cancelled."""
+
+
+class _ExportProblem(Exception):
+    """Why an export failed, in words for the person, and the Clip that caused it, if known."""
+
+    def __init__(self, message: str, details: str = "", clip_id: str | None = None) -> None:
+        super().__init__(message)
+        self.details = details
+        self.clip_id = clip_id
+
+
+@dataclass
+class _RunningExport:
+    id: str
+    share_done: float = 0.0
+    is_cancelled: bool = False
+
+
+# The one export that is being made. Change it only while holding the project lock.
+_running_export: _RunningExport | None = None
+
+
+def _waiting_exports(project: dict) -> list[dict]:
+    """The exports that aren't finished, oldest first. One of them may be running."""
+    return [export for export in project.get("exports", []) if export["status"] == "waiting"]
+
+
+def _exported_video(path: Path, export_id: str) -> Path:
+    return path / "exports" / f"video-{export_id}.mp4"
+
+
+def _forget_export_files(path: Path, export_id: str) -> None:
+    """Remove what an export needed, including what is left of one that was killed."""
+    (path / EXPORTED_FILMS / f"{export_id}.json").unlink(missing_ok=True)
+    shutil.rmtree(path / ".video-agent" / "workspaces" / f"export-{export_id}", ignore_errors=True)
+
+
+def _exports_for_page(path: Path) -> dict:
+    """The project's exports, newest first. A video that somebody deleted isn't offered."""
+    with _project_lock:
+        project = _read_project(path)
+        running = _running_export
+    shown = []
+    for export in reversed(project.get("exports", [])):
+        if export["status"] == "completed" and not _exported_video(path, export["id"]).is_file():
+            continue
+        if export["status"] == "waiting" and running and running.id == export["id"]:
+            export = {**export, "status": "running", "share_done": running.share_done}
+        shown.append(export)
+    return {"exports": shown}
+
+
+@app.get("/api/projects/{project_id}/exports")
+def get_exports(project_id: str) -> dict:
+    return _exports_for_page(_project_path(project_id))
+
+
+@app.post("/api/projects/{project_id}/exports", status_code=202)
+def start_export(project_id: str, request: ExportRequest) -> dict:
+    """Export the saved film as it is now, once the exports before it are done."""
     path = _project_path(project_id)
     _read_project(path)  # Check that the project exists.
     saved = _read_edit(path)
     _check_revision(saved, request.revision)
-    edit = Edit.model_validate(saved)
-    included = [clip for clip in edit.clips if clip.included]
-    if not included:
+    film = Edit.model_validate(saved)
+    if not any(clip.included for clip in film.clips):
         raise HTTPException(status_code=400, detail="Include at least one clip before exporting")
 
-    # The footage may have been analyzed again since the Edit was saved.
-    scenes = _check_clips(path, edit.clips)
-    transitions = plan_transitions(
-        [(clip.end_seconds - clip.start_seconds, clip.transition) for clip in included]
+    export = {
+        "id": uuid.uuid4().hex[:12],
+        "status": "waiting",
+        "created_at": datetime.now(UTC).isoformat(),
+        "resolution": request.resolution,
+        "frame_rate": request.frame_rate,
+    }
+    write_json_atomic(
+        path / EXPORTED_FILMS / f"{export['id']}.json",
+        film.model_dump(mode="json", include={"shape", "clips"}),
     )
-    clips = []
-    for clip, (transition, overlap) in zip(included, transitions, strict=True):
+
+    def add(project: dict) -> None:
+        # One that gave no video has nothing more to say once there is a newer one.
+        kept = [e for e in project.get("exports", []) if e["status"] in {"waiting", "completed"}]
+        project["exports"] = [*kept, export]
+
+    _note(path, add)
+    _exports.add(EXPORT, project_id)
+    return _exports_for_page(path)
+
+
+@app.post("/api/projects/{project_id}/exports/{export_id}/cancel")
+def cancel_export(project_id: str, export_id: str) -> dict:
+    """Stop an export, or take it out of the line. One that has ended stays as it is."""
+    path = _project_path(project_id)
+    with _project_lock:
+        if any(export["id"] == export_id for export in _waiting_exports(_read_project(path))):
+            _end_export(path, export_id, {"status": "cancelled"})
+            if _running_export and _running_export.id == export_id:
+                _running_export.is_cancelled = True  # It removes its own files when it stops.
+            else:
+                _forget_export_files(path, export_id)
+    return _exports_for_page(path)
+
+
+@app.get("/api/projects/{project_id}/exports/{export_id}/video")
+def download_export(project_id: str, export_id: str) -> FileResponse:
+    path = _project_path(project_id)
+    project = _read_project(path)
+    for export in project.get("exports", []):
+        video = _exported_video(path, export["id"])
+        if export["id"] == export_id and export["status"] == "completed" and video.is_file():
+            return FileResponse(video, media_type="video/mp4", filename=f"{project['name']}.mp4")
+    raise HTTPException(status_code=404, detail="This video isn't there any more")
+
+
+def _end_export(path: Path, export_id: str, outcome: dict) -> bool:
+    """Save how an export ended, unless it has ended already. Returns whether it was saved."""
+    with _project_lock:
+        waiting = _waiting_exports(_read_project(path))
+        if all(export["id"] != export_id for export in waiting):
+            return False
+
+        def end(project: dict) -> None:
+            for export in project["exports"]:
+                if export["id"] == export_id:
+                    export.update(outcome)
+            made_progress(project, EXPORT.name)
+
+        _note(path, end)
+        return True
+
+
+def _run_exports(project_id: str, pause_point: Callable[[], None]) -> None:
+    """Make the videos that the project is waiting for, oldest first."""
+    global _running_export
+    path = _project_path(project_id)
+    while True:
+        with _project_lock:
+            waiting = _waiting_exports(_read_project(path))
+            if not waiting:
+                return
+            export = waiting[0]
+            running = _running_export = _RunningExport(export["id"])
+        try:
+            _make_export(path, export, running, pause_point)
+        finally:
+            with _project_lock:
+                _running_export = None
+
+
+def _make_export(
+    path: Path, export: dict, running: _RunningExport, pause_point: Callable[[], None]
+) -> None:
+    """Make one video, and save how that ended. Only a whole video is ever left."""
+    video = _exported_video(path, export["id"])
+
+    def on_progress(share_done: float) -> None:
+        pause_point()
+        if running.is_cancelled:
+            raise _ExportCancelled
+        running.share_done = share_done
+
+    video.unlink(missing_ok=True)  # The server may have been killed before it could say so.
+    try:
+        with _copies.paused():
+            _render_export(path, export, video, on_progress)
+        outcome = {"status": "completed"}
+    except _ExportCancelled:
+        outcome = {"status": "cancelled"}
+    except _ExportProblem as exc:
+        outcome = {"status": "failed", "error": str(exc), "details": exc.details}
+        if exc.clip_id is not None:
+            outcome["clip_id"] = exc.clip_id
+    except Exception as exc:
+        _LOGGER.exception("Could not export project %s", path.name)
+        problem = _general_export_problem(exc)
+        outcome = {"status": "failed", "error": problem, "details": str(exc)}
+    # It can still be cancelled while the finished video is being checked.
+    if not _end_export(path, export["id"], outcome) or outcome["status"] != "completed":
+        video.unlink(missing_ok=True)
+    _forget_export_files(path, export["id"])
+
+
+def _general_export_problem(exc: Exception) -> str:
+    """Say what went wrong with the computer, if that is known."""
+    if isinstance(exc, MediaError) and exc.out_of_memory:
+        return "Your computer ran out of memory. Close some apps and try again."
+    if "No space left on device" in str(exc):
+        return "Your disk is full. Free some space and try again."
+    return "The video could not be made."
+
+
+def _render_export(
+    path: Path, export: dict, video: Path, on_progress: Callable[[float], None]
+) -> None:
+    film = json.loads((path / EXPORTED_FILMS / f"{export['id']}.json").read_text(encoding="utf-8"))
+    shape = film["shape"]
+    clips = [clip for clip in map(EditClip.model_validate, film["clips"]) if clip.included]
+
+    def blame(index: int, reason: str, details: str = "") -> _ExportProblem:
+        message = f"Clip {index + 1} stopped the export. {reason}"
+        return _ExportProblem(message, details, clips[index].clip_id)
+
+    # The footage may have changed since the film was saved.
+    try:
+        scenes = _check_clips(path, clips)
+    except HTTPException as problem:
+        for index, clip in enumerate(clips):
+            try:
+                _check_clips(path, [clip])
+            except HTTPException as exc:
+                if exc.status_code == 400:
+                    raise blame(index, exc.detail) from exc
+        raise _ExportProblem(problem.detail) from problem
+
+    # The render cache knows a film by this file, so every export of the project uses the same one.
+    timeline_path = path / ".video-agent" / "web-export-timeline.json"
+    write_json_atomic(timeline_path, _export_timeline(path, shape, clips, scenes))
+    video.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        render_approved_shot_timeline(
+            path,
+            timeline_path=timeline_path,
+            output_path=video,
+            output_aspect_ratio=shape,
+            output_resolution=export["resolution"],
+            output_frame_rate=export["frame_rate"],
+            use_command_line_choices=False,
+            on_progress=on_progress,
+            workspace_name=f"export-{export['id']}",
+        )
+    except RenderError as exc:
+        if exc.clip_index is None or exc.out_of_memory:
+            raise
+        name = Path(clips[exc.clip_index].source_video_path).name
+        raise blame(exc.clip_index, f"Its video, {name}, could not be read.", str(exc)) from exc
+
+
+def _export_timeline(
+    path: Path, shape: str, clips: list[EditClip], scenes: list[dict]
+) -> ProjectDraftTimeline:
+    transitions = plan_transitions(
+        [(clip.end_seconds - clip.start_seconds, clip.transition) for clip in clips]
+    )
+    planned = []
+    for clip, (transition, overlap) in zip(clips, transitions, strict=True):
         scene = _scene_of(clip, scenes) or {}
-        duration = clip.end_seconds - clip.start_seconds
-        clips.append(
+        seconds = clip.end_seconds - clip.start_seconds
+        planned.append(
             DraftTimelineClip(
                 clip_id=clip.clip_id,
-                sequence_index=len(clips) + 1,
+                sequence_index=len(planned) + 1,
                 video_path=clip.source_video_path,
                 source_start_seconds=clip.start_seconds,
                 source_end_seconds=clip.end_seconds,
-                duration_seconds=duration,
+                duration_seconds=seconds,
                 combined_score=100.0,
                 scene_summary=scene.get("summary", ""),
-                pacing_target_seconds=min(12.0, max(0.1, duration)),
+                pacing_target_seconds=min(12.0, max(0.1, seconds)),
                 transition_in=transition,
                 transition_duration_seconds=overlap,
                 pacing_fit="within",
@@ -1507,47 +1752,36 @@ def export_project(project_id: str, request: ExportRequest) -> FileResponse:
                 review_required=False,
             )
         )
-
-    duration = sum(clip.duration_seconds - clip.transition_duration_seconds for clip in clips)
-    timeline = ProjectDraftTimeline(
+    duration = sum(clip.duration_seconds - clip.transition_duration_seconds for clip in planned)
+    return ProjectDraftTimeline(
         project_path=str(path),
         source_selection=EDIT,
         style="cinematic",
-        aspect_ratio=edit.shape,
+        aspect_ratio=shape,
         pacing="moderate",
         target_duration_seconds=max(duration, 0.1),
         proposed_duration_seconds=duration,
         approved_duration_seconds=duration,
-        proposed_clip_count=len(clips),
-        clips=clips,
+        proposed_clip_count=len(planned),
+        clips=planned,
         timeline_approved=True,
     )
-    timeline_path = path / ".video-agent" / "web-export-timeline.json"
-    write_json_atomic(timeline_path, timeline)
 
-    export_dir = path / "exports"
-    export_dir.mkdir(parents=True, exist_ok=True)
-    output_path = export_dir / f"video-{uuid.uuid4().hex[:12]}.mp4"
-    try:
-        with _copies.paused():
-            render_approved_shot_timeline(
-                path,
-                timeline_path=timeline_path,
-                output_path=output_path,
-                output_aspect_ratio=edit.shape,
-                output_resolution=request.resolution,
-                output_frame_rate=request.frame_rate,
-                use_command_line_choices=False,
-            )
-    except (FileNotFoundError, FileExistsError, ValueError, RenderError) as exc:
-        output_path.unlink(missing_ok=True)
-        raise HTTPException(status_code=422, detail=f"Video export failed: {exc}") from exc
 
-    return FileResponse(
-        output_path,
-        media_type="video/mp4",
-        filename=f"{_read_project(path)['name']}.mp4",
-    )
+def _give_up_exports(project: dict) -> None:
+    for export in _waiting_exports(project):
+        export.update(status="failed", error="The editor stopped each time it made this video.")
+        _forget_export_files(_project_path(project["id"]), export["id"])
+
+
+EXPORT = JobKind(
+    name="export",
+    order=0,
+    run=_run_exports,
+    is_active=lambda project: bool(_waiting_exports(project)),
+    show_waiting=lambda _project: None,  # An export says so until it runs.
+    give_up=_give_up_exports,
+)
 
 
 @app.get("/api/projects/{project_id}/analysis")
