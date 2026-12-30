@@ -42,12 +42,14 @@ export const timeLeft = (progress: Progress) => {
 /** Which Scene the AI director is looking at, out of how many. */
 export type StoryProgress = { scene: number; total: number } | null;
 
-export const directorLine = (progress: StoryProgress) =>
-  !progress ? "The AI director is getting ready"
+export const directorLine = (progress: StoryProgress, /** Whether it follows a note instead of writing a story. */ note = false) =>
+  note ? (progress ? "The AI director is watching your footage" : "The AI director is working on your note")
+  : !progress ? "The AI director is getting ready"
   : progress.scene < progress.total ? "The AI director is watching your footage"
   : "The AI director is writing the story";
 
-export const tabTitle = (name: string, status: string, progress: Progress, /** How the first draft is going. */ draft?: "running" | "failed" | "ready") => {
+export const tabTitle = (name: string, status: string, progress: Progress, /** How the first draft is going. */ draft?: "running" | "failed" | "ready" | "noted") => {
+  if (name && draft === "noted") return "Changing the film · " + name;
   if (name && draft === "ready") return "Draft ready · " + name;
   if (name && draft === "running") return "Writing the story · " + name;
   if (!name || !["queued", "running", "stopped"].includes(status)) return PLAIN_TITLE;

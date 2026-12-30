@@ -77,6 +77,7 @@ def test_a_story_is_written_and_returned(project, monkeypatch) -> None:
             "error": None,
             "draft": None,
             "new_draft": None,
+            "note": None,
             "description": None,
         }
 

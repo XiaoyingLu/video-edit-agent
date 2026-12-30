@@ -27,7 +27,7 @@ _CONTEXT_TOKENS = 8192
 _MAX_SCENES = 40  # About as many notes as fit in the context.
 # The best of the models tried, at both noticing what is going on and writing about it. It is a
 # large download, so without it the footage model looks and a small model writes.
-_BEST_MODEL = "gemma4:latest"
+BEST_MODEL = "gemma4:latest"
 _SMALL_WRITER_MODEL = "granite4.2:3b"
 
 _LOOK_PROMPT = """This is a moment from a home film called "{film}". \
@@ -88,7 +88,7 @@ class FilmStoryError(RuntimeError):
 def choose_models(client: OllamaClient) -> tuple[str, str]:
     """Return the models that look at the footage and write the story."""
     installed = client.installed_models()
-    best = _BEST_MODEL if _BEST_MODEL in installed else None
+    best = BEST_MODEL if BEST_MODEL in installed else None
     vision = get_setting("VIDEO_STORY_VISION_MODEL") or best or get_setting("OLLAMA_MODEL")
     writer = get_setting("VIDEO_STORY_MODEL") or best or _SMALL_WRITER_MODEL
     assert vision is not None  # OLLAMA_MODEL has a default.
@@ -158,7 +158,7 @@ def write_film_story(
     if len(scenes) > _MAX_SCENES:
         step = len(scenes) / _MAX_SCENES
         scenes = [scenes[int(index * step)] for index in range(_MAX_SCENES)]
-    notes = _look_at_scenes(root, scenes, film_name, client, vision_model, on_progress)
+    notes = look_at_scenes(root, scenes, film_name, client, vision_model, on_progress)
     prompt = _story_prompt(film_name, description, notes, earlier)
     problem: Exception | None = None
     repeated = False
@@ -192,7 +192,7 @@ def write_film_story(
     ) from problem
 
 
-def _look_at_scenes(
+def look_at_scenes(
     root: Path,
     scenes: list[VideoScene],
     film_name: str,

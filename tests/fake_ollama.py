@@ -41,6 +41,8 @@ class FakeOllama:
     def __init__(self) -> None:
         self.delay_seconds = 0.0
         self.missing_models: set[str] = set()
+        # Models that are there besides the usual ones.
+        self.extra_models: set[str] = set()
         # The model's reply to every chat. None makes up one that fits the requested schema.
         self.answer: str | None = None
         # The model's reply to the AI director, if it should differ from the one about Scenes.
@@ -62,7 +64,8 @@ class FakeOllama:
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:
-                models = [{"name": n} for n in INSTALLED_MODELS if n not in fake.missing_models]
+                installed = {*INSTALLED_MODELS, *fake.extra_models} - fake.missing_models
+                models = [{"name": name} for name in sorted(installed)]
                 content = json.dumps({"models": models}).encode()
                 self.send_response(200 if self.path == "/api/tags" else 404)
                 self.send_header("Content-Type", "application/json")

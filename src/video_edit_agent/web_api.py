@@ -38,7 +38,9 @@ from .config import get_setting
 from .editing.ollama_client import ModelClientError, OllamaClient
 from .editing.timeline_schemas import DraftTimelineClip, ProjectDraftTimeline
 from .editing.web_transitions import plan_transitions
+from .film_changes import NO_DIFFERENCE, ChangedFilm, change_film
 from .film_draft import Cut, cut_of, cut_story, first_draft, short_of_footage, usable_beats
+from .film_notes import NotePlan, choose_note_models, plan_note
 from .film_story import MIN_BEATS, FilmStoryError, StoryIdea, choose_models, write_film_story
 from .jobs import JobKind, Jobs, JobStopped, made_progress
 from .media import discover_videos, probe_video
@@ -71,6 +73,8 @@ OLD_EDIT = Path(".video-agent") / "edit-decisions.json"
 # Raise this when an older editor could no longer read the file without losing something.
 EDIT_FORMAT_VERSION = 2
 DIRECTOR_STORY = Path(".video-agent") / "director-story.json"
+# What the director made of a note, until a page opens the changed film.
+DIRECTOR_NOTE = Path(".video-agent") / "director-note.json"
 # How many of the director's stories to remember, so that asking again gives another one.
 REMEMBERED_STORIES = 6
 # Before format 2, the story in use was saved here instead of in the Edit.
@@ -146,6 +150,16 @@ class AcceptedBeat(BaseModel):
     line: str = Field(max_length=300)
 
 
+class FollowedNote(BaseModel):
+    """A note to the AI director that made this film what it is."""
+
+    note: str = Field(max_length=500)
+    # What changed.
+    reply: str = Field(max_length=5000)
+    # The Scenes it took out, so that later notes don't bring them back.
+    left_out: list[str] = Field(default=[], max_length=2000)
+
+
 class AcceptedStory(BaseModel):
     """The story in use, in the person's own words."""
 
@@ -155,6 +169,8 @@ class AcceptedStory(BaseModel):
     # Why the AI director chose it, and the Scenes that this is about.
     why: str | None = Field(default=None, max_length=600)
     why_scene_ids: list[str] | None = Field(default=None, max_length=2000)
+    # The notes that changed the film, oldest first.
+    notes: list[FollowedNote] | None = Field(default=None, max_length=1000)
 
 
 class PreviousFilm(BaseModel):
@@ -197,12 +213,18 @@ class DraftRequest(BaseModel):
     story: DirectorStory | None = None
     # Cut every Clip again, instead of keeping those that the person changed.
     start_over: bool = False
+    # Change the film as the director planned for this note, instead of cutting another one.
+    note: str | None = Field(default=None, max_length=500)
 
     @model_validator(mode="after")
     def _check(self) -> DraftRequest:
-        if self.story is None and not self.start_over:
+        if self.story is None and not self.start_over and self.note is None:
             raise ValueError("A draft without a story starts over")
         return self
+
+
+class NoteRequest(BaseModel):
+    note: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 
 
 class ExportRequest(BaseModel):
@@ -764,6 +786,8 @@ def get_stories(project_id: str) -> dict:
         new_draft = {"story": draft} if draft else None
     elif new_draft == "simple":
         new_draft = {"story": None}
+    elif new_draft == "note":
+        new_draft = {"note": project["story_note"]}
     return {
         "status": status,
         "progress": project.get("story_progress") if status == "running" else None,
@@ -771,13 +795,16 @@ def get_stories(project_id: str) -> dict:
         "draft": draft,
         # Waits for a page to open it in place of the film.
         "new_draft": new_draft,
+        # The note that the director is following, or that has not changed the film yet.
+        "note": project.get("story_note"),
         # What the director last read, to tell whether the person has changed it since.
         "description": project.get("story_description"),
     }
 
 
-def _start_story(project: dict) -> None:
+def _start_story(project: dict, note: str | None = None) -> None:
     project.update(
+        story_note=note,
         story_status="running",
         story_progress=None,
         story_error=None,
@@ -808,9 +835,33 @@ def ask_director(project_id: str) -> dict:
     return get_stories(project_id)
 
 
+@app.post("/api/projects/{project_id}/notes", status_code=202)
+def give_note(project_id: str, request: NoteRequest) -> dict:
+    """Have the director change the film as a note asks. The changed film waits for a page."""
+    path = _project_path(project_id)
+    with _project_lock:
+        project = _read_project(path)
+        edit = _read_edit(path)
+        if project.get("analysis_status") != "completed":
+            raise HTTPException(status_code=409, detail="Analyze the footage before giving notes")
+        if not edit["clips"] or not (edit["story"] or {}).get("beats"):
+            raise HTTPException(
+                status_code=409,
+                detail="Notes need a film with a story. Make a new draft first.",
+            )
+        if project.get("story_status") == "running":
+            raise HTTPException(status_code=409, detail="The AI director is still working")
+        _update_project(path, lambda project: _start_story(project, request.note))
+    _jobs.add(STORY, project_id)
+    return get_stories(project_id)
+
+
 @app.post("/api/projects/{project_id}/stories/cancel")
 def cancel_new_draft(project_id: str) -> dict:
-    """Give up a new draft that is being made or waits to be opened. The film stays as it is."""
+    """Give up a new draft or note that is being worked on, or that waits to be opened.
+
+    The film stays as it is. A note is kept, so that it can be changed and given again.
+    """
     path = _project_path(project_id)
 
     def cancel(project: dict) -> None:
@@ -826,10 +877,11 @@ def cancel_new_draft(project_id: str) -> dict:
     return get_stories(project_id)
 
 
-def _write_director_story(project_id: str, pause_point: Callable[[], None]) -> None:
-    """Have the director write a story for a draft. The first film is cut from it at once."""
+def _direct(project_id: str, pause_point: Callable[[], None]) -> None:
+    """Have the director write a story for a draft, or follow a note."""
     path = _project_path(project_id)
-    run = _read_project(path).get("story_run")
+    started = _read_project(path)
+    run, note = started.get("story_run"), started.get("story_note")
 
     def update(change: Callable[[dict], None]) -> dict:
         """Save something, or end the job if the person cancelled it."""
@@ -843,7 +895,7 @@ def _write_director_story(project_id: str, pause_point: Callable[[], None]) -> N
 
     def report(scene: int, total: int) -> None:
         pause_point()
-        progress = {"scene": scene, "total": total}
+        progress = {"scene": scene, "total": total} if total else None
         update(lambda project: project.update(story_progress=progress))
 
     def finish(status: str, error: str | None = None, new_draft: str | None = None) -> None:
@@ -852,6 +904,103 @@ def _write_director_story(project_id: str, pause_point: Callable[[], None]) -> N
                 story_status=status, story_error=error, new_draft=new_draft
             )
         )
+
+    if note is None:
+        _write_director_story(path, pause_point, update, report, finish)
+    else:
+        _follow_note(path, note, update, report, finish)
+
+
+def _follow_note(
+    path: Path,
+    note: str,
+    update: Callable[[Callable[[dict], None]], dict],
+    report: Callable[[int, int], None],
+    finish: Callable[..., None],
+) -> None:
+    """Plan the changes that a note asks for, or say why it can't be followed."""
+    try:
+        client = OllamaClient()
+        vision_model, writer_model = choose_note_models(client)
+        edit = _read_edit(path)
+        plan = plan_note(
+            note,
+            edit["story"],
+            path,
+            [VideoScene.model_validate(scene) for scene in _found_scenes(path)],
+            film_name=_read_project(path)["name"],
+            client=client,
+            vision_model=vision_model,
+            writer_model=writer_model,
+            try_out=lambda plan: _changed_film(path, edit, plan)[0],
+            on_progress=report,
+        )
+        changed, _story = _changed_film(path, edit, plan)
+        if not changed.done:
+            finish("failed", " ".join(changed.not_done))
+            return
+        with _project_lock:
+            update(lambda _project: None)  # Check that it wasn't cancelled.
+            made_for = {"beats": len(edit["story"]["beats"]), "film": _film_mark(edit["story"])}
+            write_json_atomic(path / DIRECTOR_NOTE, {**made_for, "plan": plan.model_dump()})
+            finish("ready", new_draft="note")
+    except (FilmStoryError, ModelClientError) as exc:
+        finish("failed", _missing_for_director(choose_note_models) or str(exc))
+    except Exception:
+        _LOGGER.exception("Could not follow a note for project %s", path.name)
+        finish("failed", "Something went wrong while the AI director was working. Try again.")
+
+
+def _film_mark(story: dict) -> list:
+    """Return what tells this film from the ones that "Go back" and new drafts bring.
+
+    The person can't change it, unlike the story's words.
+    """
+    return [story.get("why"), [note["note"] for note in story.get("notes") or []]]
+
+
+def _changed_film(path: Path, edit: dict, plan: NotePlan) -> tuple[ChangedFilm, dict]:
+    """Return a saved film with a note's changes made to it, and its story. Saves nothing."""
+    scenes = _found_scenes(path)
+    story = edit["story"]
+    notes = story.get("notes") or []
+    changed = change_film(
+        edit["clips"],
+        story["beats"],
+        plan.changes,
+        note=plan.note,
+        scenes=[scene for scene in scenes if not scene.get("problem")],
+        ratings=read_ratings(path),
+        scene_of=lambda clip: _scene_of(EditClip.model_validate(clip), scenes),
+        left_out_before={scene_id for note in notes for scene_id in note["left_out"]},
+        words=[words.model_dump() for words in plan.words],
+    )
+    new_story = {
+        **story,
+        "title": plan.title or story["title"],
+        "idea": plan.idea or story["idea"],
+        "beats": [{"name": part.name, "line": part.line} for part in changed.parts],
+    }
+    if new_story["title"] != story["title"]:
+        changed.done.append(f"The title is now “{new_story['title']}”.")
+    if new_story["idea"] != story["idea"]:
+        changed.done.append("Wrote a new idea for the film.")
+    if changed.done:
+        changed.not_done = [reason for reason in changed.not_done if reason != NO_DIFFERENCE]
+    reply = " ".join([*changed.done, *changed.not_done])
+    followed = {"note": plan.note, "reply": reply, "left_out": changed.left_out}
+    new_story["notes"] = [*notes, followed]
+    return changed, new_story
+
+
+def _write_director_story(
+    path: Path,
+    pause_point: Callable[[], None],
+    update: Callable[[Callable[[dict], None]], dict],
+    report: Callable[[int, int], None],
+    finish: Callable[..., None],
+) -> None:
+    """Have the director write a story for a draft. The first film is cut from it at once."""
 
     def fail(problem: str) -> None:
         if _save_simple_draft(path):
@@ -911,14 +1060,16 @@ def _write_director_story(project_id: str, pause_point: Callable[[], None]) -> N
         missing = _missing_for_director()
         finish("failed", missing) if missing else fail(str(exc))
     except Exception:
-        _LOGGER.exception("Could not write a story for project %s", project_id)
+        _LOGGER.exception("Could not write a story for project %s", path.name)
         fail("Something went wrong while the AI director was working. Try again.")
 
 
-def _missing_for_director() -> str | None:
+def _missing_for_director(
+    choose: Callable[[OllamaClient], tuple[str, str]] = choose_models,
+) -> str | None:
     """Say what the AI director needs before it can work."""
     try:
-        choose_models(OllamaClient())
+        choose(OllamaClient())
     except (FilmStoryError, ModelClientError) as exc:
         return str(exc)
     return None
@@ -935,7 +1086,7 @@ def _give_up_story(project: dict) -> None:
 STORY = JobKind(
     name="story",
     order=0,
-    run=lambda project_id, pause_point: _write_director_story(project_id, pause_point),
+    run=lambda project_id, pause_point: _direct(project_id, pause_point),
     is_active=lambda project: project.get("story_status") == "running",
     show_waiting=lambda project: project.update(story_progress=None),
     give_up=_give_up_story,
@@ -1134,6 +1285,9 @@ def _write_draft(
     is_first_draft: bool,
 ) -> dict:
     """Save a draft as the film, and the film before it for "Go back"."""
+    if story:
+        # In the same order as when the page saves it, so that the two can be compared.
+        story = AcceptedStory.model_validate(story).model_dump(mode="json", exclude_none=True)
     film = {"clips": _as_saved(clips), "story": story}
     before = {"clips": saved["clips"], "story": saved["story"]} if saved["clips"] else None
     return _write_edit(
@@ -1169,15 +1323,48 @@ def open_draft(project_id: str, request: DraftRequest) -> dict:
         description = _read_project(path).get("brief") or ""
         saved = _read_edit(path)
         _check_revision(saved, request.revision)
-        if request.story:
+        if request.note is not None:
+            edit = _open_changed_film(path, saved, request.note)
+        elif request.story:
             story = request.story.model_dump(mode="json", exclude_none=True)
             edit = _cut_from_story(path, saved, story, description, start_over=request.start_over)
         else:
             edit = _cut_without_story(path, saved)
         if edit is None:
             raise HTTPException(status_code=409, detail="Analyze the footage before making a draft")
-        _update_project(path, lambda project: project.update(new_draft=None))
+        _update_project(path, lambda project: project.update(new_draft=None, story_note=None))
     return edit
+
+
+def _open_changed_film(path: Path, saved: dict, note: str) -> dict:
+    """Make a note's changes to the film as it is now. Hold the lock since reading it."""
+
+    def refuse(problem: str) -> HTTPException:
+        """Keep the note, so that it can be given again."""
+        _update_project(
+            path,
+            lambda project: project.update(
+                new_draft=None, story_status="failed", story_error=problem
+            ),
+        )
+        return HTTPException(status_code=409, detail=problem)
+
+    project = _read_project(path)
+    if project.get("new_draft") != "note" or project.get("story_note") != note:
+        raise HTTPException(status_code=409, detail="This note isn't waiting any more.")
+    planned = json.loads((path / DIRECTOR_NOTE).read_text(encoding="utf-8"))
+    story = saved["story"]
+    made_for = [planned["beats"], planned["film"]]
+    if not story or [len(story["beats"]), _film_mark(story)] != made_for:
+        raise refuse("The note was for another version of this film. Send it again to use it here.")
+    changed, new_story = _changed_film(path, saved, NotePlan.model_validate(planned["plan"]))
+    if not changed.done:
+        raise refuse(" ".join(changed.not_done))
+    scenes = _check_clips(path, [EditClip.model_validate(clip) for clip in changed.clips])
+    before = set(map(cut_of, saved["clips"]))
+    own_cuts = sorted(set(map(cut_of, changed.clips)) - before | before & _own_cuts(saved, scenes))
+    # The film is as long as the notes made it, so it can't be too short for the length asked for.
+    return _write_draft(path, saved, changed.clips, new_story, own_cuts, "", False)
 
 
 def _cut_from_story(
