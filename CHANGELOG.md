@@ -8,6 +8,10 @@ semantic-versioning history.
 
 ## Unreleased
 
+- An export goes ahead of analysis, so the video is ready sooner. Analysis pauses in every project
+  when it has finished the Scene it is describing, says "Paused while your film exports" and
+  continues by itself, without repeating anything, once no export is running or waiting. The AI
+  director can write a story or follow a note beside an export.
 - An export carries on without the page. "Export video" takes the film as it is at that moment, so
   people can keep editing or close the tab, and an export starts again by itself if the editor was
   stopped. Export shows how far the video has got, with "Cancel". One export runs at a time, and

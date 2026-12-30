@@ -65,7 +65,7 @@ function AnalysisProgress({ compact, status, progress, starting, onStop, onConti
   return <section className={"analysis-card panel" + (compact ? " analysis-compact" : "")} aria-label="Analyzing your footage">
     <div className="analysis-card-heading">
       {stopped || progress.event === "waiting" ? <CirclePause size={22}/> : <div className="analysis-spinner"/>}
-      <div><h2 aria-live="polite">{line}</h2><p>{stopped ? "What is finished is kept. Continue whenever you like." : progress.event === "waiting" ? "The computer is working on something else first. This continues by itself." : timeLeft(progress) || "Making sense of your footage"}</p></div>
+      <div><h2 aria-live="polite">{line}</h2><p>{stopped ? "What is finished is kept. Continue whenever you like." : progress.event === "waiting" ? (progress.waits_for_export ? "Your video is ready sooner this way. This continues by itself." : "The computer is working on something else first. This continues by itself.") : timeLeft(progress) || "Making sense of your footage"}</p></div>
       <button className="secondary-button" disabled={starting} onClick={stopped ? onContinue : onStop}>{stopped ? <Play size={14}/> : <Square size={13}/>}{stopped ? "Continue" : "Stop"}</button>
     </div>
     <div className={"analysis-meter" + (percent === null && !stopped ? " analysis-meter-unknown" : "")} role="progressbar" aria-label="Analysis" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined} aria-valuetext={line}><i style={percent === null ? undefined : { width: percent + "%" }}/></div>

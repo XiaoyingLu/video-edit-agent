@@ -52,6 +52,40 @@ def test_an_analysis_waits_while_another_project_is_open(
     assert _questions(ollama) == 8
 
 
+def test_an_analysis_is_paused_while_a_film_exports(
+    page: Page,
+    ollama: FakeOllama,
+    make_footage: Callable[..., Path],
+    open_edit: Callable[..., None],
+    results_dir: Path,
+) -> None:
+    footage = make_footage("a.mp4", ["red", "blue", "green", "white"], seconds=3)
+    open_edit(footage)
+    asked = _questions(ollama)
+    ollama.delay_seconds = 1
+    other = page.context.new_page()
+    other.goto("/")
+    other.get_by_role("textbox", name="PROJECT NAME").fill("Second film")
+    other.locator("input[type=file]").set_input_files(footage)
+    other.get_by_role("button", name="Create project").click()
+    expect(other.get_by_role("heading", name="of 4")).to_be_visible(timeout=30_000)
+
+    page.get_by_role("button", name="Export Preview & export").click()
+    page.get_by_role("combobox", name="RESOLUTION").select_option("4k")
+    page.get_by_role("combobox", name="FRAME RATE").select_option("60")
+    page.get_by_role("button", name="Export video").click()
+
+    paused = other.get_by_role("heading", name="Paused while your film exports")
+    expect(paused).to_be_visible(timeout=30_000)
+    expect(other).to_have_title("Paused · Second film")
+    other.screenshot(path=results_dir / "paused-for-export.png")
+    expect(page.get_by_role("link", name="Download")).to_be_visible(timeout=240_000)
+    expect(paused).to_be_hidden(timeout=10_000)
+    expect(other.locator(".strip-clip")).to_have_count(4, timeout=90_000)
+    # Each Scene was asked about once.
+    assert _questions(ollama) == asked + 4
+
+
 def test_people_watch_scenes_and_can_stop_and_continue(
     page: Page,
     ollama: FakeOllama,

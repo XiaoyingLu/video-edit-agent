@@ -14,6 +14,7 @@ test("one plain line says what is happening", () => {
   assert.equal(progressLine("running", running({ completed_scenes: 20, total_scenes: 20 })), "Describing Scene 20 of 20");
   assert.equal(progressLine("running", { event: "rating_moments", completed_videos: 1, total_videos: 9 }), "Choosing the best moments");
   assert.equal(progressLine("queued", { event: "waiting", completed_scenes: 5, total_scenes: 20 }), "Waiting for its turn");
+  assert.equal(progressLine("queued", { event: "waiting", waits_for_export: true }), "Paused while your film exports");
   assert.equal(progressLine("stopped", { event: "stopped" }), "Stopped");
 });
 
@@ -39,6 +40,7 @@ test("the browser tab says how far it is", () => {
   assert.equal(tabTitle("Trip", "running", running({ share_done: 0.5 })), "47% · Trip");
   assert.equal(tabTitle("Trip", "queued", { event: "queued" }), "Getting ready · Trip");
   assert.equal(tabTitle("Trip", "queued", { event: "waiting", share_done: 0.5 }), "Waiting · Trip");
+  assert.equal(tabTitle("Trip", "queued", { event: "waiting", waits_for_export: true }), "Paused · Trip");
   assert.equal(tabTitle("Trip", "stopped", { event: "stopped", share_done: 0.5 }), "Stopped · Trip");
   assert.equal(tabTitle("Trip", "completed", { event: "completed" }), "Frame — AI Video Editor");
   assert.equal(tabTitle("", "not_started", {}), "Frame — AI Video Editor");

@@ -3,6 +3,9 @@
 A project's own file says which work it is waiting for, so nothing is lost when the server stops:
 it starts again with the server. Jobs say when they can pause. If something more important is
 waiting then, the job waits where it is until that is done, so it repeats nothing.
+
+There can be two lines of jobs, each with one job at a time. Some kinds of work in one line then
+wait for as long as the other line has anything to do.
 """
 
 from __future__ import annotations
@@ -44,6 +47,10 @@ class JobKind:
     show_waiting: Callable[[dict], None]
     # Say that the work failed because it kept stopping the server.
     give_up: Callable[[dict], None]
+    # Say that the work goes on, after show_waiting.
+    show_running: Callable[[dict], None] = lambda _project: None
+    # Whether it waits while the line that goes ahead has jobs.
+    gives_way: bool = False
 
 
 @dataclass(eq=False)
@@ -69,8 +76,14 @@ class Jobs:
     A turn is saved as a crash when it begins, and taken back when it ends in any normal way.
     """
 
-    def __init__(self, save: SaveProject) -> None:
+    def __init__(self, save: SaveProject, *, ahead: Jobs | None = None) -> None:
+        """Take another line of jobs that goes ahead of the kinds of work that give way."""
         self._save = save
+        self._ahead = ahead
+        # Called without any lock, whenever a job of this line has ended.
+        self._on_end: Callable[[], None] = lambda: None
+        if ahead:
+            ahead._on_end = self._take_up
         # Never take this while holding a lock that saving a project needs.
         self._changed = threading.Condition()
         self._jobs: list[_Job] = []  # Oldest first.
@@ -96,10 +109,11 @@ class Jobs:
         with self._changed:
             if self._closing:
                 return  # It starts with the server next time.
-            self._jobs.append(_Job(kind, project_id))
+            job = _Job(kind, project_id)
+            self._jobs.append(job)
             if self._turn is None:
                 self._give_turn()
-            else:
+            if self._turn is not job:
                 self._save(project_id, kind.show_waiting)
 
     def continue_after_restart(self, kind: JobKind, project_id: str, project: dict) -> None:
@@ -118,6 +132,16 @@ class Jobs:
         with self._changed:
             self._open_project = project_id
 
+    def is_busy(self) -> bool:
+        """Whether any job is running or waiting."""
+        return bool(self._jobs)
+
+    def _take_up(self) -> None:
+        """Go on with work that may have been waiting for the line ahead."""
+        with self._changed:
+            if self._turn is None:
+                self._give_turn()
+
     def close(self) -> None:
         """Pause the work, so that it continues when the server starts again."""
         with self._changed:
@@ -130,26 +154,27 @@ class Jobs:
             # It can't pause now, but stopping it isn't a crash.
             self._save(unfinished.project_id, lambda p: _change_crashes(p, unfinished.kind, -1))
 
-    def _first(self) -> _Job:
+    def _first(self) -> _Job | None:
+        """The job whose turn it should be, or None if they all have to wait."""
+        gives_way = self._ahead is not None and self._ahead.is_busy()
         return min(
-            self._jobs, key=lambda job: (job.kind.order, job.project_id != self._open_project)
+            (job for job in self._jobs if not (gives_way and job.kind.gives_way)),
+            key=lambda job: (job.kind.order, job.project_id != self._open_project),
+            default=None,
         )
 
     def _give_turn(self) -> None:
         """Let the first job work. Needs the lock, and nobody having the turn."""
-        self._turn = None
-        if self._jobs and not self._closing:
-            self._turn = self._first()
-            if self._turn.thread is None:
-                self._turn.thread = threading.Thread(
-                    target=self._work, args=(self._turn,), daemon=True
-                )
-                self._turn.thread.start()
+        self._turn = None if self._closing else self._first()
+        if self._turn and self._turn.thread is None:
+            self._turn.thread = threading.Thread(target=self._work, args=(self._turn,), daemon=True)
+            self._turn.thread.start()
         self._changed.notify_all()
 
     def _work(self, job: _Job) -> None:
         def began(project: dict) -> None:
             _change_crashes(project, job.kind, 1)
+            job.kind.show_running(project)
 
         def paused(project: dict) -> None:
             _change_crashes(project, job.kind, -1)
@@ -187,6 +212,7 @@ class Jobs:
                     self._jobs.remove(job)
                 if self._turn is job:
                     self._give_turn()
+            self._on_end()
 
 
 def _forget_crashes(project: dict, kind: JobKind) -> None:

@@ -97,9 +97,10 @@ OLD_SAMPLE_BRIEF = (
 _project_lock = threading.RLock()
 _active_uploads: Counter[str] = Counter()
 _copies = CopyMaker()
-_jobs = Jobs(lambda project_id, change: _note(_project_path(project_id), change))
-# Exports have their own line, so that one can run beside other work. The oldest always goes first.
+# Exports have their own line, because a story can be written beside one. The oldest always goes
+# first. Analysis waits until there are none, so that the film is ready sooner.
 _exports = Jobs(lambda project_id, change: _note(_project_path(project_id), change))
+_jobs = Jobs(lambda project_id, change: _note(_project_path(project_id), change), ahead=_exports)
 
 
 @asynccontextmanager
@@ -323,6 +324,14 @@ def _continue_jobs() -> None:
                 projects[directory.name] = _read_project(directory)
             except (OSError, ValueError) as exc:
                 _LOGGER.warning("Could not check project %s at startup: %s", directory.name, exc)
+    # Exports first, so that no analysis begins only to wait for them.
+    exporting = {name: _waiting_exports(project) for name, project in projects.items()}
+    asked = {name: exports[0]["created_at"] for name, exports in exporting.items() if exports}
+    for project_id in sorted(asked, key=lambda name: asked[name]):
+        try:
+            _exports.continue_after_restart(EXPORT, project_id, projects[project_id])
+        except (OSError, ValueError, HTTPException) as exc:
+            _LOGGER.warning("Could not continue exports of project %s: %s", project_id, exc)
     # The one opened last goes first, then the others in the order they last changed.
     opened = max(projects, key=lambda name: projects[name].get("opened_at", ""), default=None)
     if opened:
@@ -334,13 +343,6 @@ def _continue_jobs() -> None:
                 _jobs.continue_after_restart(kind, project_id, projects[project_id])
             except (OSError, ValueError, HTTPException) as exc:
                 _LOGGER.warning("Could not continue project %s: %s", project_id, exc)
-    exporting = {name: _waiting_exports(project) for name, project in projects.items()}
-    asked = {name: exports[0]["created_at"] for name, exports in exporting.items() if exports}
-    for project_id in sorted(asked, key=lambda name: asked[name]):
-        try:
-            _exports.continue_after_restart(EXPORT, project_id, projects[project_id])
-        except (OSError, ValueError, HTTPException) as exc:
-            _LOGGER.warning("Could not continue exports of project %s: %s", project_id, exc)
 
 
 @app.get("/api/health")
@@ -363,7 +365,7 @@ def list_projects() -> list[dict]:
     for directory in PROJECTS_DIR.iterdir():
         if directory.is_dir() and (directory / "project.json").is_file():
             try:
-                projects.append(_read_project(directory))
+                projects.append(_for_page(_read_project(directory)))
             except (OSError, json.JSONDecodeError):
                 continue
     return sorted(projects, key=lambda item: item["updated_at"], reverse=True)
@@ -520,9 +522,17 @@ async def upload_media(
                 del _active_uploads[project_id]
 
 
+def _for_page(project: dict) -> dict:
+    """Add what its work is waiting for, which isn't saved because it can change at any time."""
+    progress = project.get("analysis_progress") or {}
+    if progress.get("event") != "waiting" or not _exports.is_busy():
+        return project
+    return {**project, "analysis_progress": {**progress, "waits_for_export": True}}
+
+
 @app.get("/api/projects/{project_id}")
 def get_project(project_id: str) -> dict:
-    return _read_project(_project_path(project_id))
+    return _for_page(_read_project(_project_path(project_id)))
 
 
 @app.post("/api/projects/{project_id}/open")
@@ -539,7 +549,7 @@ def open_project(project_id: str) -> dict:
             _save_simple_draft(path)
         _rate_moments_if_needed(project_id)
     _jobs.open_project(project_id)
-    return project
+    return _for_page(project)
 
 
 @app.patch("/api/projects/{project_id}")
@@ -703,8 +713,22 @@ def stop_project_analysis(project_id: str) -> dict:
 
 def _show_analysis_waiting(project: dict) -> None:
     if project.get("analysis_status") in ACTIVE_ANALYSIS_STATUSES:  # It may have been stopped.
+        progress = project.get("analysis_progress", {})
+        if progress.get("event") != "waiting":
+            progress = {**progress, "event": "waiting", "event_before": progress.get("event")}
         project["analysis_status"] = "queued"
-        project["analysis_progress"] = {**project.get("analysis_progress", {}), "event": "waiting"}
+        project["analysis_progress"] = progress
+
+
+def _show_analysis_running(project: dict) -> None:
+    progress = project.get("analysis_progress", {})
+    if (
+        project.get("analysis_status") in ACTIVE_ANALYSIS_STATUSES
+        and progress.get("event") == "waiting"
+    ):
+        event = progress.get("event_before") or "starting"
+        project["analysis_status"] = "running"
+        project["analysis_progress"] = {**progress, "event": event}
 
 
 def _give_up_analysis(project: dict) -> None:
@@ -723,6 +747,8 @@ ANALYSIS = JobKind(
     is_active=lambda project: project.get("analysis_status") in ACTIVE_ANALYSIS_STATUSES,
     show_waiting=_show_analysis_waiting,
     give_up=_give_up_analysis,
+    show_running=_show_analysis_running,
+    gives_way=True,
 )
 
 
@@ -763,6 +789,7 @@ RATE_MOMENTS = JobKind(
     is_active=lambda project: project.get("moments_status") == "running",
     show_waiting=lambda _project: None,
     give_up=lambda project: project.update(moments_status="failed"),
+    gives_way=True,
 )
 
 

@@ -9,7 +9,7 @@ const numberOf = (progress: Progress, name: string) => typeof progress[name] ===
 
 export const progressLine = (status: string, progress: Progress) => {
   if (status === "stopped") return "Stopped";
-  if (progress.event === "waiting") return "Waiting for its turn";
+  if (progress.event === "waiting") return progress.waits_for_export ? "Paused while your film exports" : "Waiting for its turn";
   if (progress.event === "rating_moments") return "Choosing the best moments";
   if (typeof progress.total_scenes !== "number") return "Getting ready";
   const total = progress.total_scenes;
@@ -54,6 +54,6 @@ export const tabTitle = (name: string, status: string, progress: Progress, /** H
   if (name && draft === "running") return "Writing the story · " + name;
   if (!name || !["queued", "running", "stopped"].includes(status)) return PLAIN_TITLE;
   const percent = percentDone(progress);
-  const state = status === "stopped" ? "Stopped" : progress.event === "waiting" ? "Waiting" : percent === null ? "Getting ready" : percent + "%";
+  const state = status === "stopped" ? "Stopped" : progress.event === "waiting" ? (progress.waits_for_export ? "Paused" : "Waiting") : percent === null ? "Getting ready" : percent + "%";
   return state + " · " + name;
 };
