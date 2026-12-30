@@ -64,15 +64,15 @@ def test_a_draft_opens_by_itself_after_the_upload(
     story.get_by_role("button", name="Change").click()
     expect(page).to_have_title("Frame — AI Video Editor")
 
-    # With another description, the director can be asked again. The film stays.
+    # Another description changes the film only through a new draft.
     page.get_by_role("textbox", name="WHAT'S THE STORY?").fill("A fast film")
     page.get_by_role("button", name="Continue to edit").click()
     expect(story).to_contain_text("You changed the description after the AI director read it")
     expect(title).to_have_value("Nap")
     page.screenshot(path=results_dir / "description-changed.png")
     ollama.director_answer = _story("Lunch", 1, 2, 3)
-    story.get_by_role("button", name="Ask the director again").click()
-    expect(story.get_by_role("heading", name="Lunch")).to_be_visible(timeout=DRAFT_TIMEOUT_MS)
+    story.get_by_role("button", name="Make a new draft").click()
+    expect(title).to_have_value("Lunch", timeout=DRAFT_TIMEOUT_MS)
     expect(story.get_by_text("You changed the description")).to_have_count(0)
 
 

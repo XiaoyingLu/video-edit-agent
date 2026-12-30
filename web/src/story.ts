@@ -3,7 +3,7 @@ import { filmShots, type Shot } from "./edits.ts";
 /** A story from the AI director. */
 export type StoryDraft = { title: string; idea: string; /** Why the director chose it, and the Scenes this is about. */ why: string; why_scene_ids: string[]; beats: { name: string; line: string; scene_ids: string[] }[] };
 /** The story in use, in the person's own words. */
-export type AcceptedStory = { title: string; idea: string; beats: { name: string; line: string }[] };
+export type AcceptedStory = { title: string; idea: string; beats: { name: string; line: string }[]; /** Why the director chose it, and the Scenes this is about. Earlier editors didn't keep these. */ why?: string; why_scene_ids?: string[] };
 
 /** Say that the footage was too short for the length asked for, while the film is still as the draft made it. */
 export const shortFilmNote = (short: { seconds: number; asked: string } | null, filmSeconds: number): string | undefined => {

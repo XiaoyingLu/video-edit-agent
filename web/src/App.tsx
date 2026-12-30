@@ -11,7 +11,7 @@ import { planFilm } from "./film";
 import { EditWorkspace, type Tool } from "./EditWorkspace";
 import { ExportPage, type ExportSettings, type FilmPart } from "./ExportPage";
 import { FilmPreview } from "./FilmPreview";
-import { shortFilmNote, type AcceptedStory, type StoryDraft } from "./story";
+import { shortFilmNote, type AcceptedStory } from "./story";
 import { usePreviewCopies } from "./previewCopies";
 import { projectFileUrl } from "./projectFiles";
 import { ProjectLibrary } from "./ProjectLibrary";
@@ -42,8 +42,11 @@ export default function App() {
   const [savedStory, setSavedStory] = useState<AcceptedStory | null>(null);
   // The film that "Go back" returns to.
   const [previous, setPrevious] = useState<SavedFilm | null>(null);
-  // The film is being cut from a story.
+  // A new draft is being asked for, cancelled or opened.
   const [cutting, setCutting] = useState(false);
+  // Counts the new drafts opened here. The tools start afresh with each, so that what someone is typing doesn't change the new film.
+  const [draftsOpened, setDraftsOpened] = useState(0);
+  const playingFilm = useRef(false);
   const [active, setActive] = useState(1);
   // The open project's details, or those typed for the next project.
   const [details, setDetails] = useState<Details>(emptyDetails);
@@ -100,42 +103,49 @@ export default function App() {
     setNoticeIsError(isError);
     if (!isError) window.setTimeout(() => setNotice(current => current === message ? "" : current), 5000);
   };
-  const { stories, draftOpen, openDraft, ask: askDirector } = useStories(projectId, shots.length > 0, analysisStatus === "completed", saver, announce);
-  const askAgain = async () => {
-    try {
-      await detailsSaver?.finish();  // The director reads the description, which can be waiting to be saved.
-    } catch (error) {
-      announce("The AI director was not asked, because your description isn't saved. " + (error as Error).message, true);
-      return;
-    }
-    if (shownProject.current === projectId) await askDirector();
-  };
+  const { stories, ask: askDirector, cancel: cancelStory, forgetDraft } = useStories(projectId, shots.length > 0, analysisStatus === "completed", saver, announce);
   // The words belong to clips, so they go when none of those clips are left.
   const story = shots.some(shot => shot.beat !== undefined) ? savedStory : null;
   const scenePicture = (sceneId: string) => {
     const frame = scenes.find(scene => scene.scene_id === sceneId)?.observations?.[0]?.frame_path;
     return frame ? projectFileUrl(projectId, "frames", frame) : "";
   };
-  const applyStory = async (draft: StoryDraft) => {
-    if (!projectId || !saver) return;
+  /** Do something about a new draft. Whatever goes wrong, the film stays. */
+  const aboutDraft = async (work: () => Promise<void>, problem: string) => {
     setCutting(true);
     try {
-      await detailsSaver?.finish();  // The film's length can be waiting to be saved.
-      const cut = await saver.useStory(draft);
-      if (shownSaver.current !== saver) return;
-      const ordered = buildShots(projectId, scenes, cut.clips);
-      setShots(ordered);
-      setActive(ordered[0]?.id ?? 0);
-      setShape(cut.shape);
-      setSavedStory(cut.story);
-      setPrevious(cut.previous);
-      openDraft(false);
+      await work();
     } catch (error) {
-      if (shownSaver.current === saver) announce("Your film stays as it was, because the story could not be used. " + (error as Error).message, true);
+      if (shownSaver.current === saver) announce(problem + " " + (error as Error).message, true);
     } finally {
       setCutting(false);
     }
   };
+  const makeNewDraft = () => aboutDraft(async () => {
+    await detailsSaver?.finish();  // The director reads the description, which can be waiting to be saved.
+    if (shownProject.current === projectId) await askDirector();
+  }, "The new draft could not be started.");
+  const cancelNewDraft = () => aboutDraft(cancelStory, "The new draft could not be cancelled.");
+  const openNewDraft = () => aboutDraft(async () => {
+    if (!projectId || !saver || !stories?.new_draft) return;
+    await detailsSaver?.finish();  // The film's length can be waiting to be saved.
+    const cut = await saver.openDraft(stories.new_draft);
+    if (shownSaver.current !== saver) return;
+    const ordered = buildShots(projectId, scenes, cut.clips);
+    setShots(ordered);
+    setActive(ordered[0]?.id ?? 0);
+    setShape(cut.shape);
+    setSavedStory(cut.story);
+    setPrevious(cut.previous);
+    setDraftsOpened(count => count + 1);
+    forgetDraft();
+    setIsNewDraft(true);
+    announce("Your new draft is open. \"Go back\" in Story returns to the film you had.", false);
+  }, "Your film stays as it was, because the new draft could not be opened.");
+  // It opens by itself while the person is editing, but doesn't interrupt someone who is watching the film.
+  useEffect(() => {
+    if (stories?.new_draft && stage === "Edit" && !playingFilm.current) openNewDraft();
+  }, [stories?.new_draft, stage]);
   const goBack = () => {
     if (!projectId || !previous) return;
     setPrevious({ clips: toEditClips(shots), story });
@@ -160,7 +170,7 @@ export default function App() {
     const shots = found ? buildShots(id, scenes, saved.clips) : [];
     const { shape, story, previous } = saved;
     const opened = { shape, story, previous, clips: shots.length ? toEditClips(shots) : saved.clips };
-    return { scenes, failedVideos, shots, saver: new EditSaver(id, saved.revision, opened, saved.short_of_footage) };
+    return { scenes, failedVideos, shots, saver: new EditSaver(id, saved.revision, opened, saved.short_of_footage, saved.drafts?.map(draft => ({ ...draft, clips: toEditClips(buildShots(id, scenes, draft.clips)) }))) };
   };
   const showFilm = ({ scenes, failedVideos, shots, saver }: LoadedFilm) => {
     setScenes(scenes);
@@ -439,7 +449,7 @@ export default function App() {
     };
   }, [isNewDraft]);
 
-  const title = tabTitle(openName, analysisStatus, analysisProgress, isNewDraft ? "ready" : firstDraft?.status);
+  const title = tabTitle(openName, analysisStatus, analysisProgress, isNewDraft || stories?.new_draft ? "ready" : stories?.status === "running" ? "running" : firstDraft?.status);
   useEffect(() => { document.title = title; }, [title]);
 
   // The server is still working on the first film, or on its footage.
@@ -563,7 +573,7 @@ export default function App() {
   };
 
   const tooShort = shortFilmNote(saver?.shortOfFootage ?? null, total);
-  const storyDrafts = stories && <StoryPanel stories={stories} draftOpen={draftOpen} onDraftOpen={openDraft} story={story} pictureOf={scenePicture} onAsk={analysisStatus === "completed" ? askAgain : undefined} onUse={applyStory} using={cutting} onEdit={setSavedStory} onGoBack={previous ? goBack : undefined} tooShort={tooShort} changed={stories.description !== null && stories.description.trim() !== details.brief.trim()}/>;
+  const storyDrafts = stories && <StoryPanel stories={stories} story={story} pictureOf={scenePicture} onNewDraft={analysisStatus === "completed" ? makeNewDraft : undefined} onCancel={cancelNewDraft} onOpenDraft={openNewDraft} busy={cutting} isChanged={() => saver?.changedByHand ?? true} onEdit={setSavedStory} onGoBack={previous ? goBack : undefined} tooShort={tooShort} isNewDescription={stories.description !== null && stories.description.trim() !== details.brief.trim()}/>;
 
   const analysisState = <AnalysisStatus status={analysisStatus} error={analysisError} scenes={scenes} failedVideos={failedVideos} progress={analysisProgress} hasFilm={shots.length > 0} hasMedia={hasMedia} starting={startingAnalysis} onRetry={startAnalysis} onStop={stopAnalysis} onAddFootage={() => setStage("Create")}/>;
 
@@ -587,7 +597,7 @@ export default function App() {
           {waiting && projectId
             ? <WaitingForDraft key={projectId} projectId={projectId} progress={firstDraft ? <DraftStatus draft={firstDraft} busy={changingDraft} onOpen={openFirstDraft} onRetry={retryFirstDraft} onSimpleDraft={makeSimpleDraft}/> : analysisState} isRead={firstDraft?.status === "running" || firstDraft?.status === "ready"} description={details.brief} onDescription={brief => changeDetails({ brief })} scenes={foundScenes} watched={watched} onWatch={setWatchedId} film={watchedFilm} shape={shape} urlOf={mediaUrl} copies={copies} volume={previewVolume} onVolume={setPreviewVolume} onWatching={watching => { watchingScene.current = watching; }}/>
             : analysisState}
-          {shots.length > 0 && <EditWorkspace key={projectId} tool={tool} onTool={setTool} story={{ description: details.brief, onChangeDescription: () => setStage("Create"), drafts: storyDrafts, story, onEdit: setSavedStory }} shots={shots} scenes={scenes} film={film} shape={shape} urlOf={mediaUrl} copies={copies} volume={previewVolume} onVolume={setPreviewVolume} active={active} onActive={setActive} onChange={recut} onDescribeAgain={analysisStatus === "completed" && !startingAnalysis ? startAnalysis : undefined} onAnnounce={message => announce(message, false)} onExport={() => setStage("Export")}/>}
+          {shots.length > 0 && <EditWorkspace key={projectId + "/" + draftsOpened} tool={tool} onTool={setTool} story={{ description: details.brief, onChangeDescription: () => setStage("Create"), drafts: storyDrafts, story, onEdit: setSavedStory }} shots={shots} scenes={scenes} film={film} shape={shape} urlOf={mediaUrl} copies={copies} volume={previewVolume} onVolume={setPreviewVolume} onPlaying={playing => { playingFilm.current = playing; }} active={active} onActive={setActive} onChange={recut} onDescribeAgain={analysisStatus === "completed" && !startingAnalysis ? startAnalysis : undefined} onAnnounce={message => announce(message, false)} onExport={() => setStage("Export")}/>}
         </>}
 
         {stage === "Export" && <ExportPage name={openName} film={film} shots={shots} shape={shape} onShape={setShape} onChangePart={changePart} settings={exportSettings} onSettings={setExportSettings} exporting={exporting} onExport={exportVideo}

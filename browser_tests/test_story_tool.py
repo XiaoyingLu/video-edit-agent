@@ -70,7 +70,7 @@ def test_a_new_project_opens_in_edit_and_shows_its_draft_as_a_script(
     # Without a story there is one part, and it has no name.
     expect(script.get_by_role("textbox")).to_have_count(0)
     expect(script.get_by_role("heading")).to_have_count(0)
-    expect(page.get_by_role("button", name="Make a new draft")).to_have_count(0)
+    expect(page.get_by_role("button", name="Ask the director")).to_have_count(0)
     expect(page.get_by_role("button", name=re.compile("^Go back"))).to_have_count(0)
 
     # The description is changed in Create.
@@ -117,12 +117,9 @@ def test_parts_of_a_story_keep_their_clips_and_words(
     create_project: Callable[..., None],
 ) -> None:
     footage = [make_footage(f"{seconds}.mp4", ["red"], seconds) for seconds in (2, 3, 4, 5)]
+    ollama.director_answer = NAP
     create_project(*footage)
-    expect(page.locator(".strip-clip")).to_have_count(4, timeout=ANALYSIS_TIMEOUT_MS)
-    ollama.answer = NAP
-    page.get_by_role("button", name="Try again").click()
-    page.get_by_role("button", name="Use this story").click(timeout=30_000)
-
+    expect(page.locator(".strip-clip")).to_have_count(3, timeout=ANALYSIS_TIMEOUT_MS)
     parts = _story(page).get_by_role("list", name="Script").locator("> li")
     names = page.get_by_role("textbox", name="Part name")
 
@@ -150,39 +147,30 @@ def test_parts_of_a_story_keep_their_clips_and_words(
     left_out = _story(page).get_by_role("list", name="Left out")
     left_out.get_by_role("button", name="Put back").click()
     expect(left_out).to_have_count(0)
-    expect_parts([], ["2.0", "3.0"], ["4.0"], ["5.0"])
+    expect_parts([], ["2.0", "3.0"], ["4.0"], ["3.8"])
     expect(parts.nth(3)).to_contain_text("Not in a part")
     _strip(page).get_by_role("button", name="Move earlier").click()
-    expect_parts([], ["2.0", "3.0"], ["5.0", "4.0"])
+    expect_parts([], ["2.0", "3.0"], ["3.8", "4.0"])
 
     # A part without Clips can get one again.
     _strip(page).get_by_role("button", name=re.compile(r"^1\. ")).click()
     _strip(page).get_by_role("button", name="Move earlier").click()
-    expect_parts(["2.0"], ["3.0"], ["5.0", "4.0"])
+    expect_parts(["2.0"], ["3.0"], ["3.8", "4.0"])
     expect(page.get_by_text("Clip moved into “Part 2”")).to_be_visible()
 
 
-def test_the_directors_story_stays_open_when_the_tool_changes(
+def test_a_film_without_clips_can_get_one_back(
     page: Page,
     ollama: FakeOllama,
     make_footage: Callable[..., Path],
     open_edit: Callable[..., None],
 ) -> None:
+    ollama.director_answer = NAP
     open_edit(*[make_footage(f"{seconds}.mp4", ["red"], seconds) for seconds in (2, 3, 4)])
-    ollama.answer = NAP
-    _tool(page, "Story").click()
-    page.get_by_role("button", name="Try again").click()
-    expect(page.get_by_text("I noticed a yawn.")).to_be_visible(timeout=30_000)
-    _tool(page, "Clips").click()
-    _tool(page, "Story").click()
-    expect(page.get_by_text("I noticed a yawn.")).to_be_visible()
-    page.get_by_role("button", name="Not now").click()
-    _tool(page, "Clips").click()
-    # Without any Clip in the film, Story still offers a way to put one back.
     for _ in range(3):
         page.get_by_role("button", name="Leave out").click()
     _tool(page, "Story").click()
-    expect(page.get_by_role("button", name="See the director's story")).to_be_visible()
+    expect(page.get_by_role("button", name="Make a new draft")).to_be_visible()
     left_out = _story(page).get_by_role("list", name="Left out")
     expect(left_out.get_by_role("listitem").first).to_contain_text("establishing · serene")
     left_out.get_by_role("button", name="Put back").first.click()

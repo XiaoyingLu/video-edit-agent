@@ -152,6 +152,9 @@ class AcceptedStory(BaseModel):
     title: str = Field(max_length=120)
     idea: str = Field(max_length=500)
     beats: list[AcceptedBeat] = Field(max_length=20)
+    # Why the AI director chose it, and the Scenes that this is about.
+    why: str | None = Field(default=None, max_length=600)
+    why_scene_ids: list[str] | None = Field(default=None, max_length=2000)
 
 
 class PreviousFilm(BaseModel):
@@ -190,7 +193,16 @@ class DirectorStory(AcceptedStory):
 class DraftRequest(BaseModel):
     # The saved revision that the draft replaces.
     revision: int = Field(ge=0)
-    story: DirectorStory
+    # Without a story, the words in the description choose the Scenes.
+    story: DirectorStory | None = None
+    # Cut every Clip again, instead of keeping those that the person changed.
+    start_over: bool = False
+
+    @model_validator(mode="after")
+    def _check(self) -> DraftRequest:
+        if self.story is None and not self.start_over:
+            raise ValueError("A draft without a story starts over")
+        return self
 
 
 class ExportRequest(BaseModel):
@@ -747,22 +759,39 @@ def get_stories(project_id: str) -> dict:
     status = project.get("story_status") or "none"
     if status == "ready" and draft is None:
         status = "none"
+    new_draft = project.get("new_draft")
+    if new_draft == "story":
+        new_draft = {"story": draft} if draft else None
+    elif new_draft == "simple":
+        new_draft = {"story": None}
     return {
         "status": status,
         "progress": project.get("story_progress") if status == "running" else None,
         "error": project.get("story_error") if status == "failed" else None,
         "draft": draft,
+        # Waits for a page to open it in place of the film.
+        "new_draft": new_draft,
         # What the director last read, to tell whether the person has changed it since.
         "description": project.get("story_description"),
     }
 
 
 def _start_story(project: dict) -> None:
-    project.update(story_status="running", story_progress=None, story_error=None)
+    project.update(
+        story_status="running",
+        story_progress=None,
+        story_error=None,
+        story_run=uuid.uuid4().hex,
+        new_draft=None,
+    )
 
 
 @app.post("/api/projects/{project_id}/stories", status_code=202)
 def ask_director(project_id: str) -> dict:
+    """Have the director make the first draft, or a new one if there is a film.
+
+    A new one waits for a page to open it, because only the page has the latest changes.
+    """
     path = _project_path(project_id)
 
     with _project_lock:
@@ -779,18 +808,49 @@ def ask_director(project_id: str) -> dict:
     return get_stories(project_id)
 
 
-def _write_director_story(project_id: str, pause_point: Callable[[], None]) -> None:
-    """Have the director write a story. If the project has no film yet, cut its first one too."""
+@app.post("/api/projects/{project_id}/stories/cancel")
+def cancel_new_draft(project_id: str) -> dict:
+    """Give up a new draft that is being made or waits to be opened. The film stays as it is."""
     path = _project_path(project_id)
+
+    def cancel(project: dict) -> None:
+        if project.get("story_status") == "running":
+            project["story_status"] = "none"
+        project["new_draft"] = None
+
+    with _project_lock:
+        _read_project(path)  # Check that the project exists.
+        if not _read_edit(path)["clips"]:
+            raise HTTPException(status_code=409, detail="There is no film to go on with yet")
+        _update_project(path, cancel)
+    return get_stories(project_id)
+
+
+def _write_director_story(project_id: str, pause_point: Callable[[], None]) -> None:
+    """Have the director write a story for a draft. The first film is cut from it at once."""
+    path = _project_path(project_id)
+    run = _read_project(path).get("story_run")
+
+    def update(change: Callable[[dict], None]) -> dict:
+        """Save something, or end the job if the person cancelled it."""
+
+        def checked(project: dict) -> None:
+            if project.get("story_status") != "running" or project.get("story_run") != run:
+                raise JobStopped
+            change(project)
+
+        return _update_project(path, checked)
 
     def report(scene: int, total: int) -> None:
         pause_point()
         progress = {"scene": scene, "total": total}
-        _update_project(path, lambda project: project.update(story_progress=progress))
+        update(lambda project: project.update(story_progress=progress))
 
-    def finish(status: str, error: str | None = None) -> None:
-        _update_project(
-            path, lambda project: project.update(story_status=status, story_error=error)
+    def finish(status: str, error: str | None = None, new_draft: str | None = None) -> None:
+        update(
+            lambda project: project.update(
+                story_status=status, story_error=error, new_draft=new_draft
+            )
         )
 
     def fail(problem: str) -> None:
@@ -801,10 +861,14 @@ def _write_director_story(project_id: str, pause_point: Callable[[], None]) -> N
         finish("failed", problem)
 
     try:
-        project = _update_project(
-            path, lambda project: project.update(story_description=project.get("brief") or "")
+        project = update(
+            lambda project: project.update(story_description=project.get("brief") or "")
         )
         description = project["story_description"]
+        has_film = bool(_read_edit(path)["clips"])
+        if has_film and not _has_enough_scenes(path):
+            finish("ready", new_draft="simple")
+            return
         understanding = json.loads(
             (path / ".video-agent" / "understanding.json").read_text(encoding="utf-8")
         )
@@ -834,12 +898,14 @@ def _write_director_story(project_id: str, pause_point: Callable[[], None]) -> N
             "draft": story.model_dump(),
             "told": [idea.model_dump() for idea in told[-REMEMBERED_STORIES:]],
         }
-        write_json_atomic(path / DIRECTOR_STORY, saved)
         with _project_lock:
+            update(lambda _project: None)  # Check that it wasn't cancelled.
+            write_json_atomic(path / DIRECTOR_STORY, saved)
             edit = _read_edit(path)
-            if not edit["clips"]:
+            has_film = bool(edit["clips"])
+            if not has_film:
                 _cut_from_story(path, edit, saved["draft"], description, is_first_draft=True)
-        finish("ready")
+            finish("ready", new_draft="story" if has_film else None)
     except (FilmStoryError, ModelClientError) as exc:
         # Without Ollama or a model, the person decides whether to wait for it.
         missing = _missing_for_director()
@@ -993,11 +1059,6 @@ def _as_saved(clips: list[dict]) -> list[dict]:
     return [clip.model_dump(mode="json", exclude_none=True) for clip in checked]
 
 
-def _drafted(clips: list[dict], length: str) -> dict:
-    """Return what to save of a draft."""
-    return {"clips": _as_saved(clips), "short_of_footage": short_of_footage(clips, length)}
-
-
 def _own_cuts(edit: dict, scenes: list[dict]) -> set[Cut]:
     """Return the footage of the Clips that the app cut, unlike those that the person changed."""
     if "own_cuts" in edit:
@@ -1021,6 +1082,11 @@ def _director_makes_first_draft(path: Path) -> bool:
             return False
     except HTTPException:
         return False  # A newer editor saved the film.
+    return _has_enough_scenes(path)
+
+
+def _has_enough_scenes(path: Path) -> bool:
+    """Whether there is enough footage for a story."""
     described = [scene for scene in _found_scenes(path) if not scene.get("problem")]
     return len(described) >= MIN_BEATS
 
@@ -1035,25 +1101,54 @@ def _save_simple_draft(path: Path) -> bool:
             saved = _read_edit(path)
             if saved["clips"]:
                 return False
-            project = _read_project(path)
-            clips = first_draft(
-                _found_scenes(path),
-                project.get("brief") or "",
-                project.get("target_duration") or "",
-                read_ratings(path),
-            )
-            if not clips:
-                return False
-            changes = _drafted(clips, project.get("target_duration") or "")
-            own_cuts = sorted(map(cut_of, clips))
-            _write_edit(path, saved, {**changes, "own_cuts": own_cuts, "is_first_draft": True})
-            return True
+            return _cut_without_story(path, saved, is_first_draft=True) is not None
     except HTTPException as exc:
         _LOGGER.info("Project %s gets no first draft: %s", path.name, exc.detail)
     except Exception:
         # The analysis is still good, and opening the project tries again.
         _LOGGER.exception("Could not make a first draft for project %s", path.name)
     return False
+
+
+def _cut_without_story(path: Path, saved: dict, *, is_first_draft: bool = False) -> dict | None:
+    """Replace the saved Edit with a film chosen by the words of the description.
+
+    Hold the lock since reading it. Returns nothing if there is no footage for one.
+    """
+    project = _read_project(path)
+    length = project.get("target_duration") or ""
+    clips = first_draft(_found_scenes(path), project.get("brief") or "", length, read_ratings(path))
+    if not clips:
+        return None
+    own_cuts = sorted(map(cut_of, clips))
+    return _write_draft(path, saved, clips, None, own_cuts, length, is_first_draft)
+
+
+def _write_draft(
+    path: Path,
+    saved: dict,
+    clips: list[dict],
+    story: dict | None,
+    own_cuts: list[Cut],
+    length: str,
+    is_first_draft: bool,
+) -> dict:
+    """Save a draft as the film, and the film before it for "Go back"."""
+    film = {"clips": _as_saved(clips), "story": story}
+    before = {"clips": saved["clips"], "story": saved["story"]} if saved["clips"] else None
+    return _write_edit(
+        path,
+        saved,
+        {
+            **film,
+            "short_of_footage": short_of_footage(clips, length),
+            "own_cuts": own_cuts,
+            "is_first_draft": is_first_draft,
+            "previous": before,
+            # A film that is the same as one of these has no changes made by hand.
+            "drafts": [film, *sorted(saved.get("drafts", []), key=lambda old: old != before)[:1]],
+        },
+    )
 
 
 @app.post("/api/projects/{project_id}/draft/simple")
@@ -1067,21 +1162,32 @@ def make_simple_draft(project_id: str) -> dict:
 
 
 @app.post("/api/projects/{project_id}/draft")
-def use_story(project_id: str, request: DraftRequest) -> dict:
-    """Cut the film from a story. "Go back" returns to the film that was saved before it."""
+def open_draft(project_id: str, request: DraftRequest) -> dict:
+    """Replace the film with a new draft. "Go back" returns to the one that was saved before it."""
     path = _project_path(project_id)
     with _project_lock:
         description = _read_project(path).get("brief") or ""
         saved = _read_edit(path)
         _check_revision(saved, request.revision)
-        story = request.story.model_dump(mode="json")
-        edit = _cut_from_story(path, saved, story, description)
-        _update_project(path, lambda _project: None)  # Refresh updated_at.
+        if request.story:
+            story = request.story.model_dump(mode="json", exclude_none=True)
+            edit = _cut_from_story(path, saved, story, description, start_over=request.start_over)
+        else:
+            edit = _cut_without_story(path, saved)
+        if edit is None:
+            raise HTTPException(status_code=409, detail="Analyze the footage before making a draft")
+        _update_project(path, lambda project: project.update(new_draft=None))
     return edit
 
 
 def _cut_from_story(
-    path: Path, saved: dict, story: dict, description: str, *, is_first_draft: bool = False
+    path: Path,
+    saved: dict,
+    story: dict,
+    description: str,
+    *,
+    is_first_draft: bool = False,
+    start_over: bool = False,
 ) -> dict:
     """Replace the saved Edit with a film cut from a story. Hold the lock since reading it."""
     try:
@@ -1101,7 +1207,7 @@ def _cut_from_story(
     own_cuts = _own_cuts(saved, scenes)
     cuts_before = set(map(cut_of, saved["clips"]))
     clips = cut_story(
-        saved["clips"],
+        [] if start_over else saved["clips"],
         scenes,
         beats,
         description=description,
@@ -1111,24 +1217,13 @@ def _cut_from_story(
         scene_of=lambda clip: _scene_of(EditClip.model_validate(clip), scenes),
     )
     _check_clips(path, [EditClip.model_validate(clip) for clip in clips])
-    return _write_edit(
-        path,
-        saved,
-        {
-            **_drafted(clips, length),
-            "is_first_draft": is_first_draft,
-            # "Go back" can bring back the film before it, so its cuts are kept too.
-            "own_cuts": sorted(set(map(cut_of, clips)) - cuts_before | cuts_before & own_cuts),
-            "story": {
-                "title": story["title"],
-                "idea": story["idea"],
-                "beats": [{"name": beat["name"], "line": beat["line"]} for beat in beats],
-            },
-            "previous": (
-                {"clips": saved["clips"], "story": saved["story"]} if saved["clips"] else None
-            ),
-        },
-    )
+    words = {
+        name: story[name] for name in ("title", "idea", "why", "why_scene_ids") if name in story
+    }
+    words["beats"] = [{"name": beat["name"], "line": beat["line"]} for beat in beats]
+    # "Go back" can bring back the film before it, so its cuts are kept too.
+    all_cuts = sorted(set(map(cut_of, clips)) - cuts_before | cuts_before & own_cuts)
+    return _write_draft(path, saved, clips, words, all_cuts, length, is_first_draft)
 
 
 def _check_clips(path: Path, clips: list[EditClip]) -> list[dict]:
