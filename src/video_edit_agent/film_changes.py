@@ -97,6 +97,8 @@ class ChangedPart:
     line: str
     scene_ids: list[str]
     needs_words: bool
+    # Whether it was made for the note, and has its name from there.
+    is_new: bool
 
 
 @dataclass
@@ -282,6 +284,7 @@ def change_film(
                 part.line,
                 list(dict.fromkeys(i for clip in part.shown() if (i := scene_id_of(clip)))),
                 part.needs_words,
+                is_new=part.number is None,
             )
             for part in film.parts
         ],

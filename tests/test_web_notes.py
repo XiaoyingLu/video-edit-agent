@@ -129,8 +129,8 @@ def test_changes_made_while_the_director_works_are_in_both_films(film) -> None:
         (
             _answer(_change("begin with", "the dog"), moments=(2,)),
             [2, 3, 1, 4],
-            ["New 1", "Part 3", "Part 1", "Part 4"],
-            "The film now begins with “New 1”.",
+            ["Dog", "Part 3", "Part 1", "Part 4"],
+            "The film now begins with “Dog”.",
         ),
         (
             _answer(_change("end with", "the boat"), moments=(1,)),
@@ -188,6 +188,13 @@ def test_the_number_in_a_note_counts_whichever_way_the_director_took_it(film) ->
     _follow(film, _answer(_change("shorter film")), "Make it 4 seconds")
     _follow(film, _answer(_change("shorter film")), "Make it 5 seconds")
     assert _reply(film) == "The film is now 5 seconds long instead of 4 seconds."
+
+
+def test_a_new_part_never_repeats_the_words_of_another(film) -> None:
+    repeated = [{"name": "Part 3", "line": "Line 3."}]
+    answer = _answer(_change("end with", "the sleepy dog"), moments=(2,), parts=repeated)
+    changed = _follow(film, answer)
+    assert changed["story"]["beats"][-1] == {"name": "Sleepy dog", "line": ""}
 
 
 def test_a_note_about_the_words(film) -> None:

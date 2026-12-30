@@ -290,7 +290,8 @@ class _Director:
                 "- Change only the words that the note asks to change, and repeat all others "
                 "exactly as they are."
                 if rewords
-                else "- These parts are new, so give them words that fit between the other parts."
+                else "- These parts are new, so give them words of their own that fit between the "
+                "others. Don't repeat a name or a line from above."
             ),
         )
         problem: Exception | None = None
@@ -306,6 +307,18 @@ class _Director:
                 ]
                 if len(words) != len(wanted):
                     raise ValueError("The number of parts is wrong")
+                if not rewords:
+                    for given_words, number in zip(words, wanted, strict=True):
+                        # The person's own words say best what is in it.
+                        if changed.parts[number - 1].is_new:
+                            given_words.name = changed.parts[number - 1].name
+                if not rewords and any(
+                    new.line == part.line
+                    for new in words
+                    for part in changed.parts
+                    if not part.needs_words
+                ):
+                    raise ValueError("A new part has the words of another one")
                 title = " ".join(str(answer["title"]).split()) if whole_film else ""
                 idea = " ".join(str(answer["idea"]).split()) if whole_film else ""
                 given = NotePlan(note="", changes=[], title=title or None, idea=idea or None)
