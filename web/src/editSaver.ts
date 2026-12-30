@@ -8,8 +8,8 @@ export type Shape = typeof shapes[number];
 /** The Clips in play order, and the story they tell, if there is one. */
 export type SavedFilm = { clips: ReturnType<typeof toEditClips>; story: AcceptedStory | null };
 
-/** The Scenes that a new draft uses. Without a story, the words in the description choose them. */
-export type NewDraft = { story: StoryDraft | null };
+/** A film that waits to replace the one that is open: a new draft, or this film changed by a note. Without a story, the words in the description choose the Scenes. */
+export type NewDraft = { story: StoryDraft | null } | { note: string };
 
 /** What the person chose for the film, and the film that "Go back" returns to. */
 export type Edit = SavedFilm & { shape: Shape; previous: SavedFilm | null };
@@ -52,10 +52,10 @@ export class EditSaver extends AutoSaver<Edit> {
     return !this.drafts.some(draft => film(draft) === film(this.latest));
   }
 
-  /** Replace the film with a new draft, and return the Edit to show. The film as it is now becomes the one before it. */
+  /** Replace the film with a new draft or a changed film, and return the Edit to show. The film as it is now becomes the one before it. */
   openDraft(draft: NewDraft): Promise<Edit> {
     return this.insteadOfSaving(async () => {
-      const { revision, shape, story: words, previous, clips, short_of_footage, drafts }: SavedEdit = await sendToSave("/api/projects/" + this.projectId + "/draft", "POST", { revision: this.savedRevision, start_over: true, ...draft });
+      const { revision, shape, story: words, previous, clips, short_of_footage, drafts }: SavedEdit = await sendToSave("/api/projects/" + this.projectId + "/draft", "POST", { revision: this.savedRevision, start_over: !("note" in draft), ...draft });
       const cut: Edit = { shape, story: words, previous, clips };
       // What the person changed while waiting isn't in the film that the API kept.
       const now = this.latest;

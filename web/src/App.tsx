@@ -103,7 +103,7 @@ export default function App() {
     setNoticeIsError(isError);
     if (!isError) window.setTimeout(() => setNotice(current => current === message ? "" : current), 5000);
   };
-  const { stories, ask: askDirector, cancel: cancelStory, forgetDraft } = useStories(projectId, shots.length > 0, analysisStatus === "completed", saver, announce);
+  const { stories, ask: askDirector, cancel: cancelStory, forgetDraft, note, typeNote, giveNote, refresh: refreshStories } = useStories(projectId, shots.length > 0, analysisStatus === "completed", saver, announce);
   // The words belong to clips, so they go when none of those clips are left.
   const story = shots.some(shot => shot.beat !== undefined) ? savedStory : null;
   const scenePicture = (sceneId: string) => {
@@ -125,11 +125,17 @@ export default function App() {
     await detailsSaver?.finish();  // The director reads the description, which can be waiting to be saved.
     if (shownProject.current === projectId) await askDirector();
   }, "The new draft could not be started.");
-  const cancelNewDraft = () => aboutDraft(cancelStory, "The new draft could not be cancelled.");
+  const giveTypedNote = () => aboutDraft(async () => {
+    await saver?.finish();  // The director reads the saved film.
+    if (shownProject.current === projectId) await giveNote(note.trim());
+  }, "The note could not be sent.");
+  const cancelNewDraft = () => aboutDraft(cancelStory, stories?.note ? "The note could not be cancelled." : "The new draft could not be cancelled.");
   const openNewDraft = () => aboutDraft(async () => {
     if (!projectId || !saver || !stories?.new_draft) return;
     await detailsSaver?.finish();  // The film's length can be waiting to be saved.
-    const cut = await saver.openDraft(stories.new_draft);
+    const isNoted = "note" in stories.new_draft;
+    // A note that no longer fits the film is given back.
+    const cut = await saver.openDraft(stories.new_draft).catch(error => { if (isNoted) refreshStories(); throw error; });
     if (shownSaver.current !== saver) return;
     const ordered = buildShots(projectId, scenes, cut.clips);
     setShots(ordered);
@@ -139,9 +145,9 @@ export default function App() {
     setPrevious(cut.previous);
     setDraftsOpened(count => count + 1);
     forgetDraft();
-    setIsNewDraft(true);
-    announce("Your new draft is open. \"Go back\" in Story returns to the film you had.", false);
-  }, "Your film stays as it was, because the new draft could not be opened.");
+    setIsNewDraft(!isNoted);
+    announce(isNoted ? "The AI director changed the film. \"Go back\" in Story returns to the film you had." : "Your new draft is open. \"Go back\" in Story returns to the film you had.", false);
+  }, "Your film stays as it was, because the new one could not be opened.");
   // It opens by itself while the person is editing, but doesn't interrupt someone who is watching the film.
   useEffect(() => {
     if (stories?.new_draft && stage === "Edit" && !playingFilm.current) openNewDraft();
@@ -449,7 +455,7 @@ export default function App() {
     };
   }, [isNewDraft]);
 
-  const title = tabTitle(openName, analysisStatus, analysisProgress, isNewDraft || stories?.new_draft ? "ready" : stories?.status === "running" ? "running" : firstDraft?.status);
+  const title = tabTitle(openName, analysisStatus, analysisProgress, isNewDraft || stories?.new_draft ? "ready" : stories?.status === "running" ? (stories.note ? "noted" : "running") : firstDraft?.status);
   useEffect(() => { document.title = title; }, [title]);
 
   // The server is still working on the first film, or on its footage.
@@ -573,7 +579,7 @@ export default function App() {
   };
 
   const tooShort = shortFilmNote(saver?.shortOfFootage ?? null, total);
-  const storyDrafts = stories && <StoryPanel stories={stories} story={story} pictureOf={scenePicture} onNewDraft={analysisStatus === "completed" ? makeNewDraft : undefined} onCancel={cancelNewDraft} onOpenDraft={openNewDraft} busy={cutting} isChanged={() => saver?.changedByHand ?? true} onEdit={setSavedStory} onGoBack={previous ? goBack : undefined} tooShort={tooShort} isNewDescription={stories.description !== null && stories.description.trim() !== details.brief.trim()}/>;
+  const storyDrafts = stories && <StoryPanel stories={stories} story={story} pictureOf={scenePicture} onNewDraft={analysisStatus === "completed" ? makeNewDraft : undefined} note={note} onTypeNote={typeNote} onGiveNote={analysisStatus === "completed" ? giveTypedNote : undefined} onCancel={cancelNewDraft} onOpenDraft={openNewDraft} busy={cutting} isChanged={() => (saver?.changedByHand ?? true) || !!story?.notes?.length} onEdit={setSavedStory} onGoBack={previous ? goBack : undefined} tooShort={tooShort} isNewDescription={stories.description !== null && stories.description.trim() !== details.brief.trim()}/>;
 
   const analysisState = <AnalysisStatus status={analysisStatus} error={analysisError} scenes={scenes} failedVideos={failedVideos} progress={analysisProgress} hasFilm={shots.length > 0} hasMedia={hasMedia} starting={startingAnalysis} onRetry={startAnalysis} onStop={stopAnalysis} onAddFootage={() => setStage("Create")}/>;
 

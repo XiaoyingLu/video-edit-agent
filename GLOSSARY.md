@@ -20,6 +20,10 @@ _Avoid_: Scene, planned scene
 The part of the browser editor that writes a film's story: it watches the footage, reads the description and chooses the Story beats and the Scenes for each. Fixed rules then cut the Clips. Its first story becomes the first draft by itself; later ones only when the person asks for a new draft.
 _Avoid_: AI assistant, story writer, agent
 
+**Note**:
+What the person tells the AI director to change in the film, in their own words. The director turns it into changes, and the film says what each Note changed. It isn't a chat: the director never asks back.
+_Avoid_: Prompt, message, command, feedback
+
 **Shot**:
 A planned moment in the command line's storyboard that needs footage. A Clip fills it. The browser has no Shots.
 _Avoid_: Clip, scene

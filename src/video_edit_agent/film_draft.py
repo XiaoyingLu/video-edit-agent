@@ -57,7 +57,7 @@ def first_draft(scenes: list[Scene], description: str, length: str, ratings: Rat
         whole = (scene["start_seconds"], scene["end_seconds"])
         for moment in [whole] if problem else chosen.get(scene["scene_id"], []):
             if moment[1] > moment[0]:
-                clips.append(_new_clip(len(clips) + 1, scene, moment, included=not problem))
+                clips.append(new_clip(len(clips) + 1, scene, moment, included=not problem))
     return clips
 
 
@@ -100,6 +100,13 @@ def _footage(
     return Footage(found, pace)
 
 
+def cut_footage(
+    scenes: list[Scene], ratings: Ratings, pace: Pace, seconds: float, shown: Iterable[Clip]
+) -> dict[str, list[Stretch]]:
+    """Return the best moments of the Scenes that fill this time, without any already shown."""
+    return _footage(scenes, ratings, pace, shown).cut(seconds)
+
+
 def film_seconds(clips: Iterable[Clip]) -> float:
     """Return how long a film is. Transitions overlap Clips, so they shorten it."""
     included = [(_seconds(clip), clip["transition"]) for clip in clips if clip["included"]]
@@ -117,7 +124,7 @@ def cut_of(clip: Clip) -> Cut:
     return clip["source_video_path"], clip["start_seconds"], clip["end_seconds"]
 
 
-def _new_clip(number: int, scene: Scene, moment: Stretch, **choices: Any) -> Clip:
+def new_clip(number: int, scene: Scene, moment: Stretch, **choices: Any) -> Clip:
     return {
         "clip_id": str(number),
         "scene_id": scene["scene_id"],
@@ -212,7 +219,7 @@ def cut_story(
         spare = _footage([scene], ratings, pace, shown).cut(pace.usual)
         for moment in spare.get(scene["scene_id"], [])[:1]:
             number += 1
-            unused.append(_new_clip(number, scene, moment, included=False))
+            unused.append(new_clip(number, scene, moment, included=False))
 
     for index, part in enumerate(kept):
         left = times[index] - used[index]
@@ -223,7 +230,7 @@ def cut_story(
             if not moments and not earlier:
                 keep_unused(scene)
             for place, moment in enumerate(moments):
-                clip = _new_clip(number + 1, scene, moment)
+                clip = new_clip(number + 1, scene, moment)
                 if place < len(earlier):
                     clip["clip_id"] = earlier[place]["clip_id"]
                 else:

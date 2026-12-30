@@ -8,6 +8,14 @@ semantic-versioning history.
 
 ## Unreleased
 
+- People can tell the AI director what to change, such as "make the ending calmer" or "end with the
+  puppy". A note can change which Scenes are used, their order, the parts, the words, the pace and
+  the length. The director lists the changes and picks the Scenes, and fixed rules make them, so
+  parts that a note isn't about keep their Clips. Story lists the notes and what each one really
+  changed. The film stays open and editable meanwhile, and "Go back" returns to it. A note that
+  can't be followed says why, changes nothing and stays there to be reworded. Notes need `gemma4`,
+  because smaller models often misunderstand them. The web API takes notes at
+  `/api/projects/{project_id}/notes`.
 - Story has "Make a new draft", in place of asking the AI director for a story and then using it.
   It starts over with the current description and target length, and keeps the shape. If the film
   was changed by hand, a warning comes first. The film stays open and editable until the new draft
