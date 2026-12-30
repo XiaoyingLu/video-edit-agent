@@ -85,7 +85,7 @@ export function WaitingForDraft({ projectId, progress, isRead, description, onDe
     <section className="tool-panel panel" aria-label="Your footage">
       <label className="waiting-description"><b>What's the story?</b>
         <textarea rows={3} maxLength={5000} placeholder="A relaxed film with a sense of discovery." value={description} onChange={event => onDescription(event.target.value)}/>
-        <small>{isRead ? "The AI director has read this. If you change it now, you can ask for another story once your draft is open." : "Your first draft follows this, so you can still change it."}</small></label>
+        <small>{isRead ? "The AI director has read this. If you change it now, you can make a new draft once this one is open." : "Your first draft follows this, so you can still change it."}</small></label>
       <h3>Scenes found so far{scenes.length > 0 && " · " + scenes.length}</h3>
       {scenes.length === 0 && <p>They appear here as they are found, and you can watch them while you wait.</p>}
       <ol className="found-scenes" aria-label="Scenes found so far">{scenes.map((scene, index) => {

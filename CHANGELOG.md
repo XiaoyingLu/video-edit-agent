@@ -8,6 +8,12 @@ semantic-versioning history.
 
 ## Unreleased
 
+- Story has "Make a new draft", in place of asking the AI director for a story and then using it.
+  It starts over with the current description and target length, and keeps the shape. If the film
+  was changed by hand, a warning comes first. The film stays open and editable until the new draft
+  takes its place, and "Go back" returns to it, with the changes made meanwhile. A draft can be
+  cancelled, and one that is cancelled or fails changes nothing. Someone who is playing the film
+  isn't interrupted. The film's story says why the director chose it.
 - The first film is made by itself. Once the footage is analyzed, the AI director writes a story
   and the editor opens the film cut from it, in projects that have never had a film. Without a
   description, the story comes from the footage alone. If someone is watching a Scene, the film
@@ -16,7 +22,7 @@ semantic-versioning history.
   words in the description, says so and offers "Try again". Without Ollama or one of its models,
   it says what is missing, and people can try again or choose "Make a simple draft". Footage with
   fewer than three described Scenes becomes a film without a story.
-- If the description changes after the director has read it, Story offers to ask again.
+- If the description changes after the director has read it, Story says that a new draft follows it.
 - Before there is a first draft, Edit shows the Scenes found so far. They can be watched and the
   description can be changed meanwhile. The analysis has one bar, one plain line, such as
   "Describing Scene 6 of 20", and a rough time left once there is enough to go by. The browser

@@ -141,6 +141,7 @@ def write_film_story(
 ) -> FilmStory:
     """Return the director's story, different from the earlier ones.
 
+    on_progress is called before each request for the story too, so that it can stop the work.
     Raises FilmStoryError if there is none.
     """
     if len(scenes) < MIN_BEATS:
@@ -162,6 +163,8 @@ def write_film_story(
     problem: Exception | None = None
     repeated = False
     for _attempt in range(_ATTEMPTS):
+        if on_progress is not None:
+            on_progress(len(scenes), len(scenes))
         try:
             answer = client.chat_json(
                 writer_model,
@@ -178,6 +181,8 @@ def write_film_story(
             continue
         repeated = any(story.is_same_as(idea) for idea in earlier)
         if not repeated:
+            if on_progress is not None:
+                on_progress(len(scenes), len(scenes))
             seen = {scene.scene_id: note for scene, note in zip(scenes, notes, strict=True)}
             return _name_beats(story, seen, film_name, client, writer_model)
     raise FilmStoryError(

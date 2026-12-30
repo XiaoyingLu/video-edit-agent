@@ -8,6 +8,9 @@ export type Shape = typeof shapes[number];
 /** The Clips in play order, and the story they tell, if there is one. */
 export type SavedFilm = { clips: ReturnType<typeof toEditClips>; story: AcceptedStory | null };
 
+/** The Scenes that a new draft uses. Without a story, the words in the description choose them. */
+export type NewDraft = { story: StoryDraft | null };
+
 /** What the person chose for the film, and the film that "Go back" returns to. */
 export type Edit = SavedFilm & { shape: Shape; previous: SavedFilm | null };
 
@@ -15,10 +18,10 @@ export type Edit = SavedFilm & { shape: Shape; previous: SavedFilm | null };
 export type ShortOfFootage = { seconds: number; asked: string };
 
 /** An Edit as the API returns it. Revision 0 means the project has no saved Edit yet. */
-export type SavedEdit = Edit & { revision: number; short_of_footage?: ShortOfFootage | null };
+export type SavedEdit = Edit & { revision: number; short_of_footage?: ShortOfFootage | null; /** The last drafts as they were made, newest first. Earlier editors didn't keep these. */ drafts?: SavedFilm[] };
 
 /** An Edit's content, to tell whether it has changed. The Scene only describes a Clip, and analyzing the footage again can change it. */
-const contentOf = (edit: Edit) => JSON.stringify(edit, (key, value) => key === "scene_id" ? undefined : value);
+const contentOf = (edit: Edit | SavedFilm) => JSON.stringify(edit, (key, value) => key === "scene_id" ? undefined : value);
 
 export const loadEdit = async (projectId: string): Promise<SavedEdit> => {
   const response = await fetch("/api/projects/" + projectId + "/edit");
@@ -33,7 +36,7 @@ export class EditSaver extends AutoSaver<Edit> {
   /** Sent without getting an answer, so it may or may not be saved. */
   private unanswered?: Edit;
 
-  constructor(private projectId: string, private savedRevision: number, opened: Edit, private short: ShortOfFootage | null = null) {
+  constructor(private projectId: string, private savedRevision: number, opened: Edit, private short: ShortOfFootage | null = null, private drafts: SavedFilm[] = []) {
     super(opened, savedRevision > 0);
     this.kept = contentOf(opened);
   }
@@ -43,16 +46,23 @@ export class EditSaver extends AutoSaver<Edit> {
 
   get shortOfFootage() { return this.short; }
 
-  /** Have the film cut from a story, and return the Edit to show. The film as it is now becomes the one before it. */
-  useStory(story: StoryDraft): Promise<Edit> {
+  /** Whether the film isn't as a draft made it. */
+  get changedByHand() {
+    const film = (of: SavedFilm) => contentOf({ clips: of.clips, story: of.story });
+    return !this.drafts.some(draft => film(draft) === film(this.latest));
+  }
+
+  /** Replace the film with a new draft, and return the Edit to show. The film as it is now becomes the one before it. */
+  openDraft(draft: NewDraft): Promise<Edit> {
     return this.insteadOfSaving(async () => {
-      const { revision, shape, story: words, previous, clips, short_of_footage }: SavedEdit = await sendToSave("/api/projects/" + this.projectId + "/draft", "POST", { revision: this.savedRevision, story });
+      const { revision, shape, story: words, previous, clips, short_of_footage, drafts }: SavedEdit = await sendToSave("/api/projects/" + this.projectId + "/draft", "POST", { revision: this.savedRevision, start_over: true, ...draft });
       const cut: Edit = { shape, story: words, previous, clips };
       // What the person changed while waiting isn't in the film that the API kept.
       const now = this.latest;
       this.latest = this.hasChanges() ? { ...cut, shape: now.shape, previous: { clips: now.clips, story: now.story } } : cut;
       this.savedRevision = revision;
       this.short = short_of_footage ?? null;
+      this.drafts = drafts ?? [];
       this.kept = contentOf(cut);
       return this.latest;
     });
