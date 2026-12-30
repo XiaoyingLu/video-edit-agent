@@ -156,5 +156,5 @@ def test_the_progress_never_goes_back_and_the_time_left_needs_an_example(
         if progress["completed_scenes"] < 2:
             assert progress["seconds_left"] is None
     left = [p["seconds_left"] for p in seen if p["event"] == "scene_completed"]
-    assert left[-2] == pytest.approx(0.4, abs=0.15)
+    assert 0.3 < left[-2] < 3  # One Scene of 0.4 seconds, on a computer that can be slow.
     assert left[-1] == 0

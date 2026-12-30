@@ -278,11 +278,11 @@ def test_other_work_waits_for_the_scene_being_described(footage, monkeypatch) ->
     finder = SlowFinder(footage, monkeypatch)
     footage.scenes = {"a.mp4": [(0, 3), (3, 6)]}
     footage.add("a.mp4")
-    answer = threading.Event()
-    footage.during = lambda: answer.wait(20)
+    asked, answer = threading.Event(), threading.Event()
+    footage.during = lambda: (asked.set(), answer.wait(20))
     footage.client.post(f"{footage.url}/analyze")
     finder.go_on()
-    _wait(lambda: _so_far(footage)["scenes"])
+    assert asked.wait(20)
     urgent_ran = _add_urgent_job(footage)
     finder.go_on(2)  # Finding goes on, and reports.
     assert not urgent_ran.wait(0.7)
