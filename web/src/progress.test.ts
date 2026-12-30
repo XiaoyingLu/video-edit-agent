@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { percentDone, progressLine, tabTitle, timeLeft } from "./progress.ts";
+import { directorLine, percentDone, progressLine, tabTitle, timeLeft } from "./progress.ts";
 
 const running = (details: Record<string, unknown>) => ({ event: "scene_started", is_finding: false, ...details });
 
@@ -42,4 +42,13 @@ test("the browser tab says how far it is", () => {
   assert.equal(tabTitle("Trip", "stopped", { event: "stopped", share_done: 0.5 }), "Stopped · Trip");
   assert.equal(tabTitle("Trip", "completed", { event: "completed" }), "Frame — AI Video Editor");
   assert.equal(tabTitle("", "not_started", {}), "Frame — AI Video Editor");
+  assert.equal(tabTitle("Trip", "completed", {}, "running"), "Writing the story · Trip");
+  assert.equal(tabTitle("Trip", "completed", {}, "ready"), "Draft ready · Trip");
+  assert.equal(tabTitle("Trip", "completed", {}, "failed"), "Frame — AI Video Editor");
+});
+
+test("one line says what the AI director is doing", () => {
+  assert.equal(directorLine(null), "The AI director is getting ready");
+  assert.equal(directorLine({ scene: 2, total: 9 }), "The AI director is watching your footage");
+  assert.equal(directorLine({ scene: 9, total: 9 }), "The AI director is writing the story");
 });

@@ -1,13 +1,16 @@
 import { useEffect, useState } from "react";
 import { RefreshCw, Sparkles, Undo2 } from "lucide-react";
+import { directorLine, type StoryProgress } from "./progress";
 import type { AcceptedStory, StoryDraft } from "./story";
 
 type Stories = {
   status: "none" | "running" | "ready" | "failed";
-  progress: { scene: number; total: number } | null;
+  progress: StoryProgress;
   error: string | null;
   /** The AI director's last story, whether or not it is in use. */
   draft: StoryDraft | null;
+  /** What the director last read, or null if it has not read any description. */
+  description: string | null;
 };
 
 const POLL_MS = 2000;
@@ -77,9 +80,11 @@ type Props = {
   onGoBack?: () => void;
   /** Says so when there isn't enough footage for the length asked for. */
   tooShort?: string;
+  /** The description isn't the one that the director read. */
+  changed: boolean;
 };
 
-export function StoryPanel({ stories, draftOpen, onDraftOpen, story, pictureOf, onAsk, onUse, using, onEdit, onGoBack, tooShort }: Props) {
+export function StoryPanel({ stories, draftOpen, onDraftOpen, story, pictureOf, onAsk, onUse, using, onEdit, onGoBack, tooShort, changed }: Props) {
   const { status, progress, error } = stories;
   const idle = status !== "running";
   const draft = idle && (draftOpen ?? !story) ? stories.draft : null;
@@ -89,12 +94,15 @@ export function StoryPanel({ stories, draftOpen, onDraftOpen, story, pictureOf, 
   return <div className="story-panel">
     {status === "running" && <div className="story-writing" role="status">
       <div className="analysis-spinner"/>
-      <div><h2>{progress && progress.scene < progress.total ? "The AI director is watching your footage" : progress ? "The AI director is writing the story" : "The AI director is getting ready"}</h2>
+      <div><h2>{directorLine(progress)}</h2>
         <p>{progress ? "Scene " + progress.scene + " of " + progress.total + ". " : ""}This can take a few minutes. You can keep working.</p></div>
     </div>}
     {status === "failed" && <div className="story-failed"><p>{error}</p><button className="secondary-button" disabled={!onAsk} onClick={onAsk}><RefreshCw size={14}/> Try again</button></div>}
     {status === "none" && !story && <div className="story-start"><div><h2>What story does your footage tell?</h2><p>{onAsk ? "The AI director watches your footage, reads your description and writes the story it thinks is best." : "You can ask the AI director for a story once your footage has been analyzed."}</p></div>
       <button className="primary-button" disabled={!onAsk} onClick={onAsk}><Sparkles size={15}/> Ask the director</button></div>}
+
+    {idle && changed && status !== "failed" && <div className="story-changed"><p>You changed the description after the AI director read it. Your film stays as it is until you use a new story.</p>
+      <button className="secondary-button" disabled={!onAsk} onClick={onAsk}><RefreshCw size={14}/> Ask the director again</button></div>}
 
     {draft && <div className="story-draft">
       <span className="analysis-kicker">THE AI DIRECTOR'S STORY</span>
@@ -106,7 +114,7 @@ export function StoryPanel({ stories, draftOpen, onDraftOpen, story, pictureOf, 
       </li>)}</ol>
       <div className="story-actions">
         <button className="primary-button" disabled={using} onClick={() => onUse(draft)}>Use this story</button>
-        {status !== "failed" && askAgain}
+        {status !== "failed" && !changed && askAgain}
         <button className="story-quiet" onClick={() => onDraftOpen(false)}>{story ? "Keep my story" : "Not now"}</button>
       </div>
       <small>Using a story cuts a new film from it, at the length you asked for. Clips you changed stay as they are. The words stay here for now and don't appear in the film.</small>
@@ -119,7 +127,7 @@ export function StoryPanel({ stories, draftOpen, onDraftOpen, story, pictureOf, 
     {!draft && idle && tooShort && <p className="story-short">{tooShort}</p>}
     {!draft && idle && (story || stories.draft || onGoBack) && <div className="story-actions">
       {stories.draft && <button className="secondary-button" onClick={() => onDraftOpen(true)}>See the director's story</button>}
-      {story && status !== "failed" && askAgain}
+      {story && status !== "failed" && !changed && askAgain}
       {onGoBack && <button className="secondary-button" title="Swap this film with the one before it" onClick={onGoBack}><Undo2 size={14}/> Go back</button>}
     </div>}
   </div>;

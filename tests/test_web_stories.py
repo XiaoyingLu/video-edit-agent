@@ -76,6 +76,7 @@ def test_a_story_is_written_and_returned(project, monkeypatch) -> None:
             "progress": None,
             "error": None,
             "draft": None,
+            "description": None,
         }
 
         stories = _ask(client, url)

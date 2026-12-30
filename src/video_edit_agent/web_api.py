@@ -39,7 +39,7 @@ from .editing.ollama_client import ModelClientError, OllamaClient
 from .editing.timeline_schemas import DraftTimelineClip, ProjectDraftTimeline
 from .editing.web_transitions import plan_transitions
 from .film_draft import Cut, cut_of, cut_story, first_draft, short_of_footage, usable_beats
-from .film_story import FilmStoryError, StoryIdea, choose_models, write_film_story
+from .film_story import MIN_BEATS, FilmStoryError, StoryIdea, choose_models, write_film_story
 from .jobs import JobKind, Jobs, JobStopped, made_progress
 from .media import discover_videos, probe_video
 from .media_runner import MediaError
@@ -483,8 +483,10 @@ def open_project(project_id: str) -> dict:
         project = {**_read_project(path), "opened_at": datetime.now(UTC).isoformat()}
         _write_project(path, project)  # Opening isn't a change, so updated_at stays.
     if project.get("analysis_status") == "completed":
-        # Earlier editors saved a first draft only once the person changed it.
-        _save_first_draft(path)
+        # Earlier editors saved a first draft only once the person changed it. If the AI director
+        # is making it, or could not, there will be one later.
+        if project.get("story_status") not in {"running", "failed"}:
+            _save_simple_draft(path)
         _rate_moments_if_needed(project_id)
     _jobs.open_project(project_id)
     return project
@@ -529,10 +531,17 @@ def _run_project_analysis(project_id: str, pause_point: Callable[[], None]) -> N
             raise JobStopped
 
     def set_analysis(
-        status: str, progress: dict, error: str | None = None, *, saved_work: bool = False
+        status: str,
+        progress: dict,
+        error: str | None = None,
+        *,
+        saved_work: bool = False,
+        ask_director: bool = False,
     ) -> None:
         def change(project: dict) -> None:
             check_wanted(project)
+            if ask_director:
+                _start_story(project)
             if saved_work:
                 made_progress(project, ANALYSIS.name)
             project["analysis_status"] = status
@@ -577,7 +586,10 @@ def _run_project_analysis(project_id: str, pause_point: Callable[[], None]) -> N
         write_json_atomic(artifact, result.model_dump(mode="json"))
         (path / ".video-agent" / "understanding-checkpoint.json").unlink(missing_ok=True)
         remove_unused_frames(path)
-        _save_first_draft(path)
+        director_makes_draft = _director_makes_first_draft(path)
+        if not director_makes_draft:
+            _save_simple_draft(path)
+        # Saved together, so that the page and a restarted server know that a draft is coming.
         set_analysis(
             "completed",
             {
@@ -585,7 +597,10 @@ def _run_project_analysis(project_id: str, pause_point: Callable[[], None]) -> N
                 "video_count": result.video_count,
                 "scene_count": result.scene_count,
             },
+            ask_director=director_makes_draft,
         )
+        if director_makes_draft:
+            _jobs.add(STORY, project_id)
     except Exception as exc:
         remove_unused_frames(path)
         set_analysis("failed", {"event": "failed"}, str(exc))
@@ -737,15 +752,18 @@ def get_stories(project_id: str) -> dict:
         "progress": project.get("story_progress") if status == "running" else None,
         "error": project.get("story_error") if status == "failed" else None,
         "draft": draft,
+        # What the director last read, to tell whether the person has changed it since.
+        "description": project.get("story_description"),
     }
+
+
+def _start_story(project: dict) -> None:
+    project.update(story_status="running", story_progress=None, story_error=None)
 
 
 @app.post("/api/projects/{project_id}/stories", status_code=202)
 def ask_director(project_id: str) -> dict:
     path = _project_path(project_id)
-
-    def start(project: dict) -> None:
-        project.update(story_status="running", story_progress=None, story_error=None)
 
     with _project_lock:
         project = _read_project(path)
@@ -755,13 +773,14 @@ def ask_director(project_id: str) -> dict:
                 raise HTTPException(
                     status_code=409, detail="Analyze the footage before asking the AI director"
                 )
-            _update_project(path, start)
+            _update_project(path, _start_story)
     if asked:
         _jobs.add(STORY, project_id)
     return get_stories(project_id)
 
 
 def _write_director_story(project_id: str, pause_point: Callable[[], None]) -> None:
+    """Have the director write a story. If the project has no film yet, cut its first one too."""
     path = _project_path(project_id)
 
     def report(scene: int, total: int) -> None:
@@ -774,8 +793,18 @@ def _write_director_story(project_id: str, pause_point: Callable[[], None]) -> N
             path, lambda project: project.update(story_status=status, story_error=error)
         )
 
+    def fail(problem: str) -> None:
+        if _save_simple_draft(path):
+            described = (_read_project(path).get("brief") or "").strip()
+            how = "by matching the words in your description" if described else "in filming order"
+            problem += f" The editor made a simpler draft instead, {how}."
+        finish("failed", problem)
+
     try:
-        project = _read_project(path)
+        project = _update_project(
+            path, lambda project: project.update(story_description=project.get("brief") or "")
+        )
+        description = project["story_description"]
         understanding = json.loads(
             (path / ".video-agent" / "understanding.json").read_text(encoding="utf-8")
         )
@@ -793,7 +822,7 @@ def _write_director_story(project_id: str, pause_point: Callable[[], None]) -> N
             path,
             [VideoScene.model_validate(scene) for scene in understanding["scenes"]],
             film_name=project["name"],
-            description=project.get("brief") or "",
+            description=description,
             client=client,
             vision_model=vision_model,
             writer_model=writer_model,
@@ -806,12 +835,27 @@ def _write_director_story(project_id: str, pause_point: Callable[[], None]) -> N
             "told": [idea.model_dump() for idea in told[-REMEMBERED_STORIES:]],
         }
         write_json_atomic(path / DIRECTOR_STORY, saved)
+        with _project_lock:
+            edit = _read_edit(path)
+            if not edit["clips"]:
+                _cut_from_story(path, edit, saved["draft"], description, is_first_draft=True)
         finish("ready")
     except (FilmStoryError, ModelClientError) as exc:
-        finish("failed", str(exc))
+        # Without Ollama or a model, the person decides whether to wait for it.
+        missing = _missing_for_director()
+        finish("failed", missing) if missing else fail(str(exc))
     except Exception:
         _LOGGER.exception("Could not write a story for project %s", project_id)
-        finish("failed", "Something went wrong while the AI director was working. Try again.")
+        fail("Something went wrong while the AI director was working. Try again.")
+
+
+def _missing_for_director() -> str | None:
+    """Say what the AI director needs before it can work."""
+    try:
+        choose_models(OllamaClient())
+    except (FilmStoryError, ModelClientError) as exc:
+        return str(exc)
+    return None
 
 
 def _give_up_story(project: dict) -> None:
@@ -900,6 +944,9 @@ def save_edit(project_id: str, request: EditSave) -> dict:
     }
     if changes.get("previous"):
         changes["previous"].setdefault("story", None)
+    if "clips" not in changes:
+        # A page without a film has no story either. The first draft may have brought one since.
+        changes = {name: value for name, value in changes.items() if value is not None}
     # Hold the lock so that two tabs can't both save changes to the same revision.
     with _project_lock:
         _read_project(path)  # Check that the project exists.
@@ -967,13 +1014,27 @@ def _own_cuts(edit: dict, scenes: list[dict]) -> set[Cut]:
     return trimmed | {cut_of(scene) for scene in scenes}
 
 
-def _save_first_draft(path: Path) -> None:
-    """Give a project its first film, chosen from the description, if it has never had one."""
+def _director_makes_first_draft(path: Path) -> bool:
+    """Whether the first film is still to be made, with enough footage for a story."""
+    try:
+        if _read_edit(path)["clips"]:
+            return False
+    except HTTPException:
+        return False  # A newer editor saved the film.
+    described = [scene for scene in _found_scenes(path) if not scene.get("problem")]
+    return len(described) >= MIN_BEATS
+
+
+def _save_simple_draft(path: Path) -> bool:
+    """Choose a project's first film by the words of its description, without the AI director.
+
+    Returns whether it made one. A project that has a film keeps it.
+    """
     try:
         with _project_lock:
             saved = _read_edit(path)
             if saved["clips"]:
-                return
+                return False
             project = _read_project(path)
             clips = first_draft(
                 _found_scenes(path),
@@ -981,15 +1042,28 @@ def _save_first_draft(path: Path) -> None:
                 project.get("target_duration") or "",
                 read_ratings(path),
             )
-            if clips:
-                changes = _drafted(clips, project.get("target_duration") or "")
-                own_cuts = sorted(map(cut_of, clips))
-                _write_edit(path, saved, {**changes, "own_cuts": own_cuts, "is_first_draft": True})
+            if not clips:
+                return False
+            changes = _drafted(clips, project.get("target_duration") or "")
+            own_cuts = sorted(map(cut_of, clips))
+            _write_edit(path, saved, {**changes, "own_cuts": own_cuts, "is_first_draft": True})
+            return True
     except HTTPException as exc:
         _LOGGER.info("Project %s gets no first draft: %s", path.name, exc.detail)
     except Exception:
         # The analysis is still good, and opening the project tries again.
         _LOGGER.exception("Could not make a first draft for project %s", path.name)
+    return False
+
+
+@app.post("/api/projects/{project_id}/draft/simple")
+def make_simple_draft(project_id: str) -> dict:
+    """Make the first film without the AI director, for people who don't want to wait for it."""
+    path = _project_path(project_id)
+    if _read_project(path).get("analysis_status") != "completed":
+        raise HTTPException(status_code=409, detail="Analyze the footage before making a draft")
+    _save_simple_draft(path)
+    return _read_edit(path)
 
 
 @app.post("/api/projects/{project_id}/draft")
@@ -997,52 +1071,64 @@ def use_story(project_id: str, request: DraftRequest) -> dict:
     """Cut the film from a story. "Go back" returns to the film that was saved before it."""
     path = _project_path(project_id)
     with _project_lock:
-        project = _read_project(path)
+        description = _read_project(path).get("brief") or ""
         saved = _read_edit(path)
         _check_revision(saved, request.revision)
-        try:
-            scenes = _found_scenes(path)
-        except FileNotFoundError as exc:
-            raise HTTPException(
-                status_code=409, detail="Analyze the footage before using a story"
-            ) from exc
         story = request.story.model_dump(mode="json")
-        beats = usable_beats(story["beats"], scenes)
-        if not beats:
-            raise HTTPException(
-                status_code=409,
-                detail="None of this story's Scenes can be used any more. Ask the AI director "
-                "for another story.",
-            )
-        length = project.get("target_duration") or ""
-        own_cuts = _own_cuts(saved, scenes)
-        cuts_before = set(map(cut_of, saved["clips"]))
-        clips = cut_story(
-            saved["clips"],
-            scenes,
-            beats,
-            description=project.get("brief") or "",
-            length=length,
-            own_cuts=own_cuts,
-            ratings=read_ratings(path),
-            scene_of=lambda clip: _scene_of(EditClip.model_validate(clip), scenes),
-        )
-        _check_clips(path, [EditClip.model_validate(clip) for clip in clips])
-        words = [{"name": beat["name"], "line": beat["line"]} for beat in beats]
-        before = {"clips": saved["clips"], "story": saved["story"]} if saved["clips"] else None
-        edit = _write_edit(
-            path,
-            saved,
-            {
-                **_drafted(clips, length),
-                # "Go back" can bring back the film before it, so its cuts are kept too.
-                "own_cuts": sorted(set(map(cut_of, clips)) - cuts_before | cuts_before & own_cuts),
-                "story": {**story, "beats": words},
-                "previous": before,
-            },
-        )
+        edit = _cut_from_story(path, saved, story, description)
         _update_project(path, lambda _project: None)  # Refresh updated_at.
     return edit
+
+
+def _cut_from_story(
+    path: Path, saved: dict, story: dict, description: str, *, is_first_draft: bool = False
+) -> dict:
+    """Replace the saved Edit with a film cut from a story. Hold the lock since reading it."""
+    try:
+        scenes = _found_scenes(path)
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=409, detail="Analyze the footage before using a story"
+        ) from exc
+    beats = usable_beats(story["beats"], scenes)
+    if not beats:
+        raise HTTPException(
+            status_code=409,
+            detail="None of this story's Scenes can be used any more. Ask the AI director "
+            "for another story.",
+        )
+    length = _read_project(path).get("target_duration") or ""
+    own_cuts = _own_cuts(saved, scenes)
+    cuts_before = set(map(cut_of, saved["clips"]))
+    clips = cut_story(
+        saved["clips"],
+        scenes,
+        beats,
+        description=description,
+        length=length,
+        own_cuts=own_cuts,
+        ratings=read_ratings(path),
+        scene_of=lambda clip: _scene_of(EditClip.model_validate(clip), scenes),
+    )
+    _check_clips(path, [EditClip.model_validate(clip) for clip in clips])
+    return _write_edit(
+        path,
+        saved,
+        {
+            **_drafted(clips, length),
+            "is_first_draft": is_first_draft,
+            # "Go back" can bring back the film before it, so its cuts are kept too.
+            "own_cuts": sorted(set(map(cut_of, clips)) - cuts_before | cuts_before & own_cuts),
+            "story": {
+                "title": story["title"],
+                "idea": story["idea"],
+                "beats": [{"name": beat["name"], "line": beat["line"]} for beat in beats],
+            },
+            "previous": (
+                {"clips": saved["clips"], "story": saved["story"]} if saved["clips"] else None
+            ),
+        },
+    )
 
 
 def _check_clips(path: Path, clips: list[EditClip]) -> list[dict]:

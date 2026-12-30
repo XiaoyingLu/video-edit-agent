@@ -8,6 +8,15 @@ semantic-versioning history.
 
 ## Unreleased
 
+- The first film is made by itself. Once the footage is analyzed, the AI director writes a story
+  and the editor opens the film cut from it, in projects that have never had a film. Without a
+  description, the story comes from the footage alone. If someone is watching a Scene, the film
+  waits behind "Your draft is ready". The browser tab's title says "Draft ready".
+- If the director finds no story in two tries, the editor makes a simpler draft by matching the
+  words in the description, says so and offers "Try again". Without Ollama or one of its models,
+  it says what is missing, and people can try again or choose "Make a simple draft". Footage with
+  fewer than three described Scenes becomes a film without a story.
+- If the description changes after the director has read it, Story offers to ask again.
 - Before there is a first draft, Edit shows the Scenes found so far. They can be watched and the
   description can be changed meanwhile. The analysis has one bar, one plain line, such as
   "Describing Scene 6 of 20", and a rough time left once there is enough to go by. The browser

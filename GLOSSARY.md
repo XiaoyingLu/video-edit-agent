@@ -17,7 +17,7 @@ A part of the story, such as the opening or the ending. In the browser it holds 
 _Avoid_: Scene, planned scene
 
 **AI director**:
-The part of the browser editor that writes a film's story: it watches the footage, reads the description and chooses the Story beats and the Scenes for each. Fixed rules then cut the Clips.
+The part of the browser editor that writes a film's story: it watches the footage, reads the description and chooses the Story beats and the Scenes for each. Fixed rules then cut the Clips. Its first story becomes the first draft by itself; later ones change the film only when the person uses them.
 _Avoid_: AI assistant, story writer, agent
 
 **Shot**:

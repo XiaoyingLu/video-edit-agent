@@ -41,7 +41,9 @@
 .analysis-meter i { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--accent); transition: width .35s ease; }
 .analysis-meter-unknown i { position: absolute; inset: 0 auto 0 -35%; width: 35%; animation: analysis-sweep 1.5s ease-in-out infinite; }
 .analysis-card-heading h2 { margin: 4px 0 5px; font: 700 16px Manrope, sans-serif; }
-.analysis-card-heading .secondary-button { flex: none; margin-left: auto; }
+.analysis-card-heading > :is(.primary-button, .secondary-button) { flex: none; margin-left: auto; }
+.analysis-card-heading .story-actions { margin-top: 12px; }
+.analysis-card-heading + .analysis-reassurance { margin-top: 10px; }
 .analysis-card-heading p { margin: 0; color: var(--soft); font-size: 12px; line-height: 1.5; }
 .analysis-card-heading details { margin-top: 6px; color: var(--muted); font-size: 10px; overflow-wrap: anywhere; }
 .analysis-card-heading summary { cursor: pointer; }
@@ -128,7 +130,8 @@
 .tool-panel .story-panel p { margin: 0; }
 .story-panel small { font-size: 11px; display: block; color: var(--soft); line-height: 1.5; margin-top: 12px; }
 .story-writing { display: flex; gap: 14px; }
-.story-start, .story-failed { display: grid; justify-items: start; gap: 12px; }
+.story-start, .story-failed, .story-changed { display: grid; justify-items: start; gap: 12px; }
+.story-changed { margin-bottom: 14px; }
 .story-why { display: grid; gap: 8px; margin-top: 14px; font-size: 12px; }
 .tool-panel .story-why p { font-size: 12px; }
 .story-draft ol { list-style: none; margin: 18px 0; padding: 0; display: grid; gap: 12px; }

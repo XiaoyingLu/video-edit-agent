@@ -160,7 +160,8 @@ def cut_story(
 
     Clips that the person changed stay as they are. The others, whose footage is in own_cuts, are
     cut again. The beats share the time, and within a beat, Clips are in filming order. What the
-    story leaves out goes to the end, switched off, so that nothing is lost.
+    story leaves out goes to the end, switched off, so that nothing is lost. In a first film, that
+    is every other Scene.
     """
     pace = pace_of(description)
     by_id = {scene["scene_id"]: scene for scene in scenes}
@@ -203,7 +204,16 @@ def cut_story(
 
     number = max((_number(clip) for group in existing.values() for clip in group), default=0)
     film: list[Clip] = []
-    no_time: list[Clip] = []
+    unused: list[Clip] = []
+
+    def keep_unused(scene: Scene) -> None:
+        """Add a Clip that the person can still switch on."""
+        nonlocal number
+        spare = _footage([scene], ratings, pace, shown).cut(pace.usual)
+        for moment in spare.get(scene["scene_id"], [])[:1]:
+            number += 1
+            unused.append(_new_clip(number, scene, moment, included=False))
+
     for index, part in enumerate(kept):
         left = times[index] - used[index]
         cuts = footage[index].cut(left) if left >= pace.shortest or not part else {}
@@ -211,13 +221,7 @@ def cut_story(
             moments = cuts.get(scene["scene_id"], [])
             earlier = existing.get(scene["scene_id"], [])
             if not moments and not earlier:
-                # The person can still switch it on.
-                spare = _footage([scene], ratings, pace, shown).cut(pace.usual)
-                number += 1
-                no_time += [
-                    _new_clip(number, scene, moment, included=False)
-                    for moment in spare.get(scene["scene_id"], [])[:1]
-                ]
+                keep_unused(scene)
             for place, moment in enumerate(moments):
                 clip = _new_clip(number + 1, scene, moment)
                 if place < len(earlier):
@@ -230,6 +234,11 @@ def cut_story(
         if first and first["transition"] == "Cut" and pace.dissolves and film:
             first["transition"] = GIVEN_TRANSITION
         film += [{**clip, "beat": index} for clip in part]
+    if not clips:
+        in_story = {scene_id for beat in beats for scene_id in beat["scene_ids"]}
+        for scene in scenes:
+            if scene["scene_id"] not in in_story:
+                keep_unused(scene)
     in_film = {clip["clip_id"] for clip in film}
     left_out = [
         {**{name: value for name, value in clip.items() if name != "beat"}, "included": False}
@@ -237,7 +246,7 @@ def cut_story(
         if not any(clip["clip_id"] in in_film for clip in group)
         for clip in group
     ]
-    return film + left_out + no_time
+    return film + left_out + unused
 
 
 def _without_given_dissolves(clips: list[Clip]) -> list[Clip]:
