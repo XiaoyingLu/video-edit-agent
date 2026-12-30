@@ -3,7 +3,7 @@ import { AlertCircle, ArrowRight, Check, Film, RefreshCw, WandSparkles } from "l
 const phaseOf = (event: string) => {
   if (event === "waiting") return { title: "Waiting for its turn", detail: "The computer is working on something else first. This continues by itself.", stage: 0 };
   if (event === "queued" || event === "starting") return { title: "Getting analysis ready", detail: "Preparing your footage and vision model.", stage: 0 };
-  if (event.startsWith("scene_detection")) return { title: "Finding scene boundaries", detail: "Scanning the video for meaningful cuts and changes. This step can take a while on long footage.", stage: 0 };
+  if (event.startsWith("scene_detection")) return { title: "Finding scene boundaries", detail: "Scanning the video for meaningful cuts and changes. Scenes are described as they are found.", stage: 0 };
   if (event === "scene_workload_ready" || event === "scene_started") return { title: "Extracting key frames", detail: "Selecting representative moments from each detected scene.", stage: 1 };
   if (event === "frame_extraction_completed" || event === "scene_description_started") return { title: "Understanding what happens", detail: "The vision model is describing this scene's key frames and movement.", stage: 2 };
   if (event === "scene_completed") return { title: "Scene analysis completed", detail: "This scene is finished. Moving on to the next one.", stage: 2 };
@@ -76,19 +76,21 @@ function AnalysisProgress({ queued, progress }: { queued: boolean; progress: Rec
   const numberOf = (name: string) => typeof progress[name] === "number" ? progress[name] as number : 0;
   const scanning = event === "scene_detection_progress" && numberOf("total_frames") > 0;
   const rating = event === "rating_moments";
-  const total = numberOf(scanning ? "total_frames" : rating ? "total_videos" : "total_scenes");
+  const total = numberOf(scanning ? "total_frames" : event.startsWith("scene_detection") ? "" : rating ? "total_videos" : "total_scenes");
   const done = numberOf(scanning ? "frames_processed" : rating ? "completed_videos" : "completed_scenes");
   const percent = total > 0 ? Math.min(100, Math.round(done / total * 100)) : null;
   const label = scanning ? done.toLocaleString() + " of " + total.toLocaleString() + " frames scanned"
     : rating ? done + " of " + total + (total === 1 ? " video" : " videos") + " checked"
     : event === "waiting" ? "Nothing is lost while it waits" : percent === null ? "Preparing workload…" : done + " of " + total + (total === 1 ? " scene" : " scenes") + " described";
   const remaining = numberOf("estimated_remaining_seconds");
+  // Scenes are described while others are still being found.
+  const meanwhile = event.startsWith("scene_detection") && numberOf("completed_scenes") > 0 ? " · " + numberOf("completed_scenes") + (numberOf("completed_scenes") === 1 ? " scene" : " scenes") + " described" : "";
 
   return <section className="analysis-card panel" aria-live="polite">
     <div className="analysis-card-heading"><div className="analysis-spinner"/><div><span className="analysis-kicker">{queued ? "QUEUED" : "ANALYSIS IN PROGRESS"}</span><h2>{phase.title}</h2><p>{phase.detail}</p></div></div>
     <div className="analysis-meter">
       {percent === null ? <div className="analysis-meter-indeterminate"><i/></div> : <div className="analysis-meter-track"><i style={{ width: percent + "%" }}/></div>}
-      <div className="analysis-meter-label"><span>{label}</span><b>{event === "waiting" ? "Waiting" : percent === null ? "In progress" : percent + "%"}</b></div>
+      <div className="analysis-meter-label"><span>{label}{meanwhile}</span><b>{event === "waiting" ? "Waiting" : percent === null ? "In progress" : percent + "%"}</b></div>
     </div>
     <div className="analysis-steps">{steps.map((name, index) => {
       const state = index < phase.stage ? "done" : index === phase.stage ? "active" : "";

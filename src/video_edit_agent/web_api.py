@@ -49,6 +49,7 @@ from .rendering.shot_renderer import RenderError, render_approved_shot_timeline
 from .runtime_capabilities import probe_runtime_capabilities
 from .storage_cleanup import remove_unused_frames
 from .understanding.pipeline import understand_folder
+from .understanding.saved_progress import analysis_so_far
 from .understanding.schemas import VideoScene, VideoUnderstanding
 
 _LOGGER = logging.getLogger(__name__)
@@ -520,10 +521,11 @@ def _run_project_analysis(project_id: str, pause_point: Callable[[], None]) -> N
     """Run the existing resumable understanding pipeline as a job."""
     path = _project_path(project_id)
 
-    def set_analysis(status: str, progress: dict, error: str | None = None) -> None:
+    def set_analysis(
+        status: str, progress: dict, error: str | None = None, *, saved_work: bool = False
+    ) -> None:
         def change(project: dict) -> None:
-            done = progress["event"] == "scene_completed"
-            if done and progress["described"] and not progress["reused"]:
+            if saved_work:
                 made_progress(project, ANALYSIS.name)
             project["analysis_status"] = status
             project["analysis_progress"] = progress
@@ -531,9 +533,26 @@ def _run_project_analysis(project_id: str, pause_point: Callable[[], None]) -> N
 
         _update_project(path, change)
 
+    # Scenes are described while others are being found, and both report. The page shows one step
+    # at a time: finding until it is done, with the number of Scenes described meanwhile.
+    finding: dict = {}
+    reporting = threading.Lock()
+
     def report(event: str, details: dict) -> None:
         pause_point()
-        set_analysis("running", {"event": event, **details})
+        if event == "waiting_for_scene":
+            return
+        saved_work = event == "scene_detection_completed" or (
+            event == "scene_completed" and details["described"] and not details["reused"]
+        )
+        with reporting:
+            progress = {"event": event, **details}
+            if event.startswith("scene_detection"):
+                finding.update(progress)
+            elif finding and details.get("is_finding"):
+                counts = ("completed_scenes", "total_scenes")
+                progress = {**finding, **{name: details[name] for name in counts}}
+            set_analysis("running", progress, saved_work=saved_work)
 
     set_analysis("running", {"event": "starting"})
     try:
@@ -1152,6 +1171,15 @@ def get_project_analysis(project_id: str) -> dict:
     if not artifact.is_file():
         raise HTTPException(status_code=404, detail="Analysis is not available yet")
     return json.loads(artifact.read_text(encoding="utf-8"))
+
+
+@app.get("/api/projects/{project_id}/analysis/so-far")
+def get_analysis_so_far(project_id: str) -> dict:
+    """Return the Scenes found so far, described or not, and how far each video is."""
+    path = _project_path(project_id)
+    _read_project(path)  # Check that the project exists.
+    videos = [video.relative_to(path).as_posix() for video in discover_videos(path)]
+    return analysis_so_far(path, videos)
 
 
 @app.get("/api/projects/{project_id}/frames/{frame_path:path}")

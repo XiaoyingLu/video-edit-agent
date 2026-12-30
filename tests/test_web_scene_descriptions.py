@@ -427,4 +427,6 @@ def test_progress_counts_scenes(trip) -> None:
             counted.append((progress["completed_scenes"], progress["total_scenes"]))
         time.sleep(0.02)
 
-    assert list(dict.fromkeys(counted))[:2] == [(0, 2), (1, 2)]
+    # The total grows while Scenes are being found.
+    assert counted == sorted(counted)
+    assert (1, 2) in counted

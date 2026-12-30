@@ -127,8 +127,8 @@ def understand(
         def report_progress(event: str, details: dict) -> None:
             if event == "scene_workload_ready":
                 console.print(
-                    f"[dim]{details['total_scenes']} Scene(s) to describe. "
-                    "The time left appears after the first one.[/dim]"
+                    f"[dim]All {details['total_scenes']} Scene(s) found, "
+                    f"{details['completed_scenes']} described.[/dim]"
                 )
             elif event == "scene_detection_started":
                 console.print(f"[cyan]Detecting scene boundaries:[/cyan] {details['video_path']}")
@@ -139,8 +139,8 @@ def understand(
                 )
             elif event == "scene_started":
                 console.print(
-                    f"[bold cyan]Scene {details['scene_index']}/"
-                    f"{details['scene_count']}[/bold cyan] "
+                    f"[bold cyan]Scene {details['scene_index']}[/bold cyan] "
+                    f"of {details['video_path']} "
                     f"({details['start_seconds']:.1f}s–{details['end_seconds']:.1f}s)"
                 )
             elif event == "frame_extraction_completed":
@@ -151,16 +151,18 @@ def understand(
             elif event == "scene_description_started":
                 console.print("  Describing the pictures and the movement...")
             elif event == "scene_completed":
-                done = f"{details['completed_scenes']}/{details['total_scenes']} Scenes"
+                so_far = " so far" if details["is_finding"] else ""
+                done = f"{details['completed_scenes']}/{details['total_scenes']} Scenes{so_far}"
                 if not details["described"]:
                     console.print(f"  [yellow]No description[/yellow] · {done}")
                 elif details["reused"]:
                     console.print(f"  [dim]Already described · {done}[/dim]")
                 else:
+                    # Nobody knows how many Scenes will follow while they are being found.
+                    left = details["estimated_remaining_seconds"] / 60
                     console.print(
                         f"  [green]Scene described[/green] in {details['elapsed_seconds']:.1f}s · "
-                        f"{done} · about "
-                        f"{details['estimated_remaining_seconds'] / 60:.1f} min left"
+                        f"{done}" + ("" if so_far else f" · about {left:.1f} min left")
                     )
 
         understanding = understand_folder(

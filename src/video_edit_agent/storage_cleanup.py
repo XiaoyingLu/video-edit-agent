@@ -82,9 +82,12 @@ def remove_unused_frames(folder: Path) -> None:
             path = root / ".video-agent" / name
             if not path.is_file():
                 continue
-            scenes = json.loads(path.read_text(encoding="utf-8"))["scenes"]
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            scenes = saved["scenes"]
             if isinstance(scenes, dict):  # Unfinished work is saved by Scene, then by picture.
                 named = [picture for scene in scenes.values() for picture in scene["frames"]]
+                found = [scene for v in saved.get("videos", {}).values() for scene in v["scenes"]]
+                named += [seen["frame_path"] for scene in found for seen in scene["pictures"]]
             else:
                 named = [seen["frame_path"] for scene in scenes for seen in scene["observations"]]
             used.update((root / picture).resolve() for picture in named)
