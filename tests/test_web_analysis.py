@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import time
@@ -237,13 +238,17 @@ def test_pictures_no_analysis_uses_are_removed(footage) -> None:
     first = set(footage.pictures())
     assert footage.stored() == first
 
-    # Two attempts fail, each finding other Scenes.
-    for scenes in ([(0, 2), (2, 4), (4, 6)], [(0, 1), (1, 6)]):
+    # Two attempts fail, each finding other Scenes because the video was replaced.
+    video = footage.root / "source" / "a.mp4"
+    for later, scenes in enumerate(([(0, 2), (2, 4), (4, 6)], [(0, 1), (1, 6)]), start=1):
         footage.scenes = {"a.mp4": scenes}
+        os.utime(video, (video.stat().st_atime, video.stat().st_mtime + later))
         assert footage.analyze(works_for=1) == "failed"
-        [frames] = footage.described
-        described = {path.relative_to(footage.root).as_posix() for path in frames}
-        assert footage.stored() == first | described
+        assert len(footage.described) == 1
+        # Scenes that were found but not described keep their pictures too.
+        so_far = footage.client.get(f"{footage.url}/analysis/so-far").json()["scenes"]
+        found = {seen["frame_path"] for scene in so_far for seen in scene["observations"]}
+        assert footage.stored() == first | found
 
     assert footage.analyze() == "completed"
     assert footage.stored() == set(footage.pictures())

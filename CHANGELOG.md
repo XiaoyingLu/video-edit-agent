@@ -8,6 +8,10 @@ semantic-versioning history.
 
 ## Unreleased
 
+- Scenes are described while later ones are still being found, instead of after every video has
+  been searched. Found Scenes are saved with their pictures, so stopping the editor partway loses
+  neither found nor described Scenes. The web API gives the Scenes found so far and how far each
+  video is, at `/api/projects/{project_id}/analysis/so-far`. The finished analysis is the same.
 - Drafts have a pace and come close to the target length. The description sets the pace: slow
   (Clips of 4 to 8 seconds), moderate (2.5 to 5) or fast (1 to 3.5). Story beats share the time,
   so that one of them can't take most of the film. The first Clip of a later beat enters with a

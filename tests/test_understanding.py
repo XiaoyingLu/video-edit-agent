@@ -385,7 +385,7 @@ def test_vision_analyzer_normalizes_missing_editorial_fields_to_unknown(
 
 
 def test_scene_editorial_labels_use_most_common_known_value() -> None:
-    from video_edit_agent.understanding.pipeline import _dominant_label
+    from video_edit_agent.understanding.scenes import _dominant_label
     from video_edit_agent.understanding.schemas import FrameObservation
 
     observations = [

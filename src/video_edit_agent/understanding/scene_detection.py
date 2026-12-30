@@ -2,7 +2,8 @@
 
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +53,21 @@ def _open_video(video_path: Path):
     return video
 
 
+def _as_intervals(
+    detected: Iterable[tuple[Any, Any]], duration_seconds: float
+) -> list[tuple[float, float]]:
+    """Turn detected Scenes into seconds. The first one starts with the video."""
+    intervals = [
+        (max(0.0, start.get_seconds()), min(duration_seconds, end.get_seconds()))
+        for start, end in detected
+        if end.get_seconds() > start.get_seconds()
+    ]
+    intervals = [(start, end) for start, end in intervals if end - start >= 0.05]
+    if intervals and intervals[0][0] > 0.05:
+        intervals.insert(0, (0.0, intervals[0][0]))
+    return intervals
+
+
 def detect_scenes(
     video_path: Path,
     duration_seconds: float,
@@ -59,6 +75,8 @@ def detect_scenes(
     min_scene_seconds: float = 1.0,
     show_progress: bool = False,
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
+    on_scene: Callable[[tuple[float, float]], None] | None = None,
+    check_stop: Callable[[], None] | None = None,
 ) -> list[tuple[float, float]]:
     """Return scene intervals in seconds, falling back to the whole clip.
 
@@ -66,7 +84,10 @@ def detect_scenes(
     footage. OpenCV is used if PyAV cannot open a particular video.
 
     When requested, report frame-level progress approximately once per second.
-    The progress wrapper delegates all detection work to ContentDetector unchanged.
+    The wrapper delegates all detection work to ContentDetector unchanged.
+
+    on_scene gets each Scene as soon as the next one begins, so all but the last. The detector
+    never takes a cut back. check_stop is called for every picture, and can raise to stop.
     """
     try:
         from scenedetect import ContentDetector, SceneManager
@@ -87,19 +108,39 @@ def detect_scenes(
             "threshold": threshold,
             "min_scene_len": max(1, round(min_scene_seconds * video.frame_rate)),
         }
-        if progress_callback is None:
+        if progress_callback is None and on_scene is None and check_stop is None:
             detector = ContentDetector(**detector_options)
         else:
             total_frames = int(video.duration.frame_num) if video.duration is not None else 0
             report_interval = max(1, round(video.frame_rate))
             detection_started = time.perf_counter()
+            # Where the Scenes found so far begin and end.
+            edges: list[Any] = []
+            given = 0
+
+            def give_scenes(position: Any, cuts: list[Any]) -> None:
+                nonlocal given
+                if not edges:
+                    edges.append(position)
+                if on_scene is None or not cuts:
+                    return
+                edges.extend(cuts)
+                found = _as_intervals(pairwise(edges), duration_seconds)
+                for interval in found[given:]:
+                    on_scene(interval)
+                given = len(found)
 
             class ProgressContentDetector(ContentDetector):
-                """ContentDetector that emits throttled progress without changing results."""
+                """ContentDetector that says how far it is, without changing results."""
 
                 def process_frame(self, *args, **kwargs):
+                    if check_stop is not None:
+                        check_stop()
                     cuts = super().process_frame(*args, **kwargs)
                     frame_position = args[0] if args else kwargs.get("frame_num")
+                    give_scenes(frame_position, cuts)
+                    if progress_callback is None:
+                        return cuts
                     if hasattr(frame_position, "get_frames"):
                         frames_processed = int(frame_position.get_frames()) + 1
                     else:
@@ -142,16 +183,9 @@ def detect_scenes(
             if close is not None:
                 close()
 
-    intervals = [
-        (max(0.0, start.get_seconds()), min(duration_seconds, end.get_seconds()))
-        for start, end in detected
-        if end.get_seconds() > start.get_seconds()
-    ]
-    intervals = [(start, end) for start, end in intervals if end - start >= 0.05]
+    intervals = _as_intervals(detected, duration_seconds)
     if not intervals:
         return [(0.0, duration_seconds)]
-    if intervals[0][0] > 0.05:
-        intervals.insert(0, (0.0, intervals[0][0]))
     if duration_seconds - intervals[-1][1] > 0.05:
         intervals.append((intervals[-1][1], duration_seconds))
     return intervals

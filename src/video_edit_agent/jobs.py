@@ -35,7 +35,8 @@ class JobKind:
     # Lower goes first, whichever project is open.
     order: int
     # Does the work, given the project's ID and a function to call whenever it can pause. It must
-    # save how it ended, including failures.
+    # save how it ended, including failures. Its other threads can call that function too: they
+    # only wait there until it is the job's turn. They must end before the job does.
     run: Callable[[str, Callable[[], None]], None]
     # Whether a project is waiting for this work, or it was going on when the server stopped.
     is_active: Callable[[dict], bool]
@@ -156,6 +157,12 @@ class Jobs:
 
         def pause_point() -> None:
             with self._changed:
+                if threading.current_thread() is not job.thread:
+                    # The job's own thread gives the turn away, once it has finished a step.
+                    self._changed.wait_for(lambda: self._turn is job or self._closing)
+                    if self._closing:
+                        raise JobStopped
+                    return
                 if not self._closing and self._first() is job:
                     return
                 if self._turn is job:
