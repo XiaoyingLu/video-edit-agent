@@ -52,12 +52,12 @@ def test_a_new_project_opens_in_edit_and_shows_its_draft_as_a_script(
     steps = page.get_by_role("navigation", name="Steps").get_by_role("button")
     expect(steps).to_have_text([re.compile("^Create"), re.compile("^Edit"), re.compile("^Export")])
     expect(steps.nth(1)).to_have_attribute("aria-current", "step")
-    expect(page.get_by_text("ANALYSIS IN PROGRESS")).to_be_visible()
+    expect(page.get_by_role("progressbar", name="Analysis")).to_be_visible()
 
     # The first draft takes its place, with Story open.
     story = _story(page)
     expect(story).to_be_visible(timeout=ANALYSIS_TIMEOUT_MS)
-    expect(page.get_by_text("ANALYSIS IN PROGRESS")).to_have_count(0)
+    expect(page.get_by_role("progressbar", name="Analysis")).to_have_count(0)
     expect(_tool(page, "Story")).to_have_attribute("aria-current", "true")
     expect(story).to_contain_text("Two days in Oslo")
     script = story.get_by_role("list", name="Script")
@@ -197,7 +197,7 @@ def test_a_failed_first_analysis_can_be_retried_in_edit(
 ) -> None:
     ollama.delay_seconds = 60  # The analysis waits until Ollama stops.
     create_project(make_footage("footage.mp4", ["red"], seconds=3))
-    expect(page.get_by_text("ANALYSIS IN PROGRESS")).to_be_visible()
+    expect(page.get_by_role("progressbar", name="Analysis")).to_be_visible()
     ollama.stop()
 
     expect(page.get_by_text("Analysis needs another try")).to_be_visible(timeout=60_000)

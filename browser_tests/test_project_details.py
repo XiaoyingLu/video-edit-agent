@@ -128,7 +128,7 @@ def test_a_first_draft_is_kept_when_only_the_shape_was_saved_before_it(
 ) -> None:
     ollama.delay_seconds = 1.5  # Leave time to change the shape during the analysis.
     create_project(make_footage("footage.mp4", ["red", "blue"], seconds=40))
-    expect(page.get_by_text("ANALYSIS IN PROGRESS")).to_be_visible()
+    expect(page.get_by_role("progressbar", name="Analysis")).to_be_visible()
     _show_create(page)
     _shape(page).select_option("9:16")
     expect(page.get_by_text("All changes saved")).to_be_visible()

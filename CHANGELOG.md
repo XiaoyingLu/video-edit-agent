@@ -8,6 +8,12 @@ semantic-versioning history.
 
 ## Unreleased
 
+- Before there is a first draft, Edit shows the Scenes found so far. They can be watched and the
+  description can be changed meanwhile. The analysis has one bar, one plain line, such as
+  "Describing Scene 6 of 20", and a rough time left once there is enough to go by. The browser
+  tab's title shows the progress too. Beside a film, the progress is one row above it.
+- "Stop" ends an analysis and keeps what is finished, and "Continue" carries on from there. A
+  stopped analysis stays stopped after a restart.
 - Scenes are described while later ones are still being found, instead of after every video has
   been searched. Found Scenes are saved with their pictures, so stopping the editor partway loses
   neither found nor described Scenes. The web API gives the Scenes found so far and how far each

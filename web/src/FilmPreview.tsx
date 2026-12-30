@@ -17,6 +17,8 @@ type Props = {
   onVolume: (volume: number) => void;
   /** The Clip to start on. Without one, the film starts at its beginning. */
   startOn?: number;
+  /** What it plays. */
+  name?: "Film" | "Scene";
 };
 
 export type FilmPreviewHandle = {
@@ -24,6 +26,7 @@ export type FilmPreviewHandle = {
   showClip: (id: number) => void;
   /** Go to the middle of the Transition into a Clip, unless the film is playing. */
   showTransition: (id: number) => void;
+  playFromStart: () => void;
 };
 
 /** What to say in place of a video that can't be played. */
@@ -33,7 +36,7 @@ const stuckMessage = (copy: CopyState | undefined) => "This browser can't play t
   : "It will still be in the exported film.");
 
 /** The whole film, played live. */
-export const FilmPreview = forwardRef<FilmPreviewHandle, Props>(({ film, shape, urlOf, copies, volume, onVolume, startOn }, ref) => {
+export const FilmPreview = forwardRef<FilmPreviewHandle, Props>(({ film, shape, urlOf, copies, volume, onVolume, startOn, name = "Film" }, ref) => {
   const box = useRef<HTMLDivElement>(null);
   const first = useRef<HTMLVideoElement>(null);
   const second = useRef<HTMLVideoElement>(null);
@@ -48,7 +51,11 @@ export const FilmPreview = forwardRef<FilmPreviewHandle, Props>(({ film, shape, 
     const place = clipPlace(film, id);
     if (place && !state.playing) player.current?.seek(place.middle);
   };
-  useImperativeHandle(ref, () => ({ showClip, showTransition }));
+  const playFromStart = () => {
+    player.current?.seek(0);
+    player.current?.play();
+  };
+  useImperativeHandle(ref, () => ({ showClip, showTransition, playFromStart }));
 
   const latestUrlOf = useRef(urlOf);
   latestUrlOf.current = urlOf;
@@ -74,7 +81,7 @@ export const FilmPreview = forwardRef<FilmPreviewHandle, Props>(({ film, shape, 
     const change = fullScreen ? document.exitFullscreen() : box.current?.requestFullscreen();
     change?.catch(() => {});
   };
-  return <div className="film-preview" ref={box} role="group" aria-label="Film preview">
+  return <div className="film-preview" ref={box} role="group" aria-label={name + " preview"}>
     <div className="film-screen" style={{ "--shape": shapeRatio(shape) } as React.CSSProperties}>
       <video ref={first}/><video ref={second}/>
       {empty ? <div className="film-message"><FilmIcon size={28}/><b>No Clips to play yet</b><span>Analyze your footage and keep at least one Clip in the film to preview it.</span></div>
@@ -84,7 +91,7 @@ export const FilmPreview = forwardRef<FilmPreviewHandle, Props>(({ film, shape, 
     <div className="player-controls">
       <button aria-label={state.playing ? "Pause" : "Play"} disabled={empty} onClick={() => state.playing ? player.current?.pause() : player.current?.play()}>{state.playing ? <Pause size={16}/> : <Play size={16} fill="currentColor"/>}</button>
       <span className="player-time">{formatTime(state.time)}</span>
-      <input className="player-position" type="range" aria-label="Position in the film" aria-valuetext={`${formatTime(state.time)} of ${formatTime(film.seconds)}`} min={0} max={film.seconds || 1} step="any" value={Math.min(state.time, film.seconds)} disabled={empty} onChange={event => player.current?.seek(Number(event.target.value))}/>
+      <input className="player-position" type="range" aria-label={"Position in the " + name.toLowerCase()} aria-valuetext={`${formatTime(state.time)} of ${formatTime(film.seconds)}`} min={0} max={film.seconds || 1} step="any" value={Math.min(state.time, film.seconds)} disabled={empty} onChange={event => player.current?.seek(Number(event.target.value))}/>
       <span className="player-time">{formatTime(film.seconds)}</span>
       {volume > 0 ? <Volume2 size={16}/> : <VolumeX size={16}/>}
       <input className="player-volume" type="range" aria-label="Preview volume" title="Changes only what you hear, not the film" min={0} max={1} step={0.05} value={volume} onChange={event => onVolume(Number(event.target.value))}/>

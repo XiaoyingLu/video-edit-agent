@@ -52,6 +52,12 @@ def test_start_project_analysis_requires_uploaded_media(tmp_path: Path, monkeypa
     assert exc_info.value.status_code == 400
 
 
+def _run_analysis(path: Path) -> None:
+    """Run the analysis here, as the job does once someone asked for it."""
+    web_api._update_project(path, lambda project: project.update(analysis_status="queued"))
+    web_api._run_project_analysis(path.name, lambda: None)
+
+
 def test_background_analysis_persists_result_and_status(tmp_path: Path, monkeypatch) -> None:
     project = _create_project(tmp_path, monkeypatch)
 
@@ -74,7 +80,7 @@ def test_background_analysis_persists_result_and_status(tmp_path: Path, monkeypa
     )
     monkeypatch.setattr(web_api, "understand_folder", fake_understand_folder)
 
-    web_api._run_project_analysis(project["id"], lambda: None)
+    _run_analysis(tmp_path / project["id"])
 
     saved = web_api.get_project(project["id"])
     assert saved["analysis_status"] == "completed"
@@ -328,7 +334,7 @@ def test_background_analysis_fails_closed_when_runtime_capabilities_are_missing(
     monkeypatch.setattr(web_api, "probe_runtime_capabilities", unavailable)
     monkeypatch.setattr(web_api, "understand_folder", unexpected_understand)
 
-    web_api._run_project_analysis(project["id"], lambda: None)
+    _run_analysis(tmp_path / project["id"])
 
     saved = web_api.get_project(project["id"])
     assert saved["analysis_status"] == "failed"
@@ -427,7 +433,7 @@ def test_analysis_keeps_project_changes_made_while_running(tmp_path: Path, monke
     )
     monkeypatch.setattr(web_api, "understand_folder", fake_understand_folder)
 
-    web_api._run_project_analysis(project["id"], lambda: None)
+    _run_analysis(tmp_path / project["id"])
 
     saved = web_api.get_project(project["id"])
     assert saved["name"] == "Renamed"

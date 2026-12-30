@@ -158,11 +158,10 @@ def understand(
                 elif details["reused"]:
                     console.print(f"  [dim]Already described · {done}[/dim]")
                 else:
-                    # Nobody knows how many Scenes will follow while they are being found.
-                    left = details["estimated_remaining_seconds"] / 60
+                    left = details["seconds_left"]
                     console.print(
                         f"  [green]Scene described[/green] in {details['elapsed_seconds']:.1f}s · "
-                        f"{done}" + ("" if so_far else f" · about {left:.1f} min left")
+                        f"{done}" + ("" if left is None else f" · about {left / 60:.1f} min left")
                     )
 
         understanding = understand_folder(

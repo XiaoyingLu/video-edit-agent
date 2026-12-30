@@ -259,7 +259,7 @@ def test_understanding_pipeline_builds_timestamped_scenes(monkeypatch, tmp_path:
     assert (workload["completed_scenes"], workload["total_scenes"]) == (0, 1)
     assert (finished["completed_scenes"], finished["total_scenes"]) == (1, 1)
     assert finished["elapsed_seconds"] >= 0
-    assert finished["estimated_remaining_seconds"] == 0
+    assert finished["seconds_left"] in {None, 0}
 
 
 def test_ollama_analyzer_accepts_markdown_wrapped_json(monkeypatch, tmp_path: Path) -> None:

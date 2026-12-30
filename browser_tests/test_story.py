@@ -221,7 +221,7 @@ def test_a_story_stays_during_an_analysis(
     expect(page.get_by_role("button", name="Ask for another story")).to_be_disabled()
     page.get_by_role("button", name="Use this story").click()
     page.get_by_role("button", name="Retry analysis").click()
-    expect(page.get_by_text("ANALYSIS IN PROGRESS")).to_be_visible()
+    expect(page.get_by_role("progressbar", name="Analysis")).to_be_visible()
     line.fill("My own words")
 
     expect(page.get_by_text("Analysis complete")).to_be_visible(timeout=60_000)

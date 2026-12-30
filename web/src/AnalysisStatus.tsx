@@ -1,19 +1,5 @@
-import { AlertCircle, ArrowRight, Check, Film, RefreshCw, WandSparkles } from "lucide-react";
-
-const phaseOf = (event: string) => {
-  if (event === "waiting") return { title: "Waiting for its turn", detail: "The computer is working on something else first. This continues by itself.", stage: 0 };
-  if (event === "queued" || event === "starting") return { title: "Getting analysis ready", detail: "Preparing your footage and vision model.", stage: 0 };
-  if (event.startsWith("scene_detection")) return { title: "Finding scene boundaries", detail: "Scanning the video for meaningful cuts and changes. Scenes are described as they are found.", stage: 0 };
-  if (event === "scene_workload_ready" || event === "scene_started") return { title: "Extracting key frames", detail: "Selecting representative moments from each detected scene.", stage: 1 };
-  if (event === "frame_extraction_completed" || event === "scene_description_started") return { title: "Understanding what happens", detail: "The vision model is describing this scene's key frames and movement.", stage: 2 };
-  if (event === "scene_completed") return { title: "Scene analysis completed", detail: "This scene is finished. Moving on to the next one.", stage: 2 };
-  if (event === "rating_moments") return { title: "Finding the best moments", detail: "Looking for the sharpest, steadiest and best-lit parts of each scene.", stage: 3 };
-  if (event === "completed") return { title: "Analysis completed", detail: "Your footage has been analyzed.", stage: 3 };
-  if (event === "failed") return { title: "Analysis needs attention", detail: "The analysis stopped before it could finish.", stage: 0 };
-  return { title: "Analyzing footage", detail: "Working through your video.", stage: 0 };
-};
-
-const steps = ["Detect scene boundaries", "Extract representative frames", "Describe scenes with AI", "Get your film ready"];
+import { AlertCircle, ArrowRight, CirclePause, Film, Play, RefreshCw, Square, WandSparkles } from "lucide-react";
+import { percentDone, progressLine, timeLeft, type Progress } from "./progress";
 
 /** A video that the analysis couldn't read. */
 export type FailedVideo = { path: string; reason: string; detail: string };
@@ -25,19 +11,20 @@ type Props = {
   /** What the last finished analysis found. */
   scenes: any[];
   failedVideos: FailedVideo[];
-  progress: Record<string, unknown>;
+  progress: Progress;
   /** Whether the page shows a film. Otherwise this takes the film's place. */
   hasFilm: boolean;
   hasMedia: boolean;
-  /** A retry has been asked for, but hasn't started yet. */
+  /** Starting or stopping has been asked for, but hasn't happened yet. */
   starting: boolean;
   onRetry: () => void;
+  onStop: () => void;
   onAddFootage: () => void;
 };
 
 /** How the analysis of the footage is going, or what is needed before there is a film. */
-export function AnalysisStatus({ status, error, scenes, failedVideos, progress, hasFilm, hasMedia, starting, onRetry, onAddFootage }: Props) {
-  if (status === "queued" || status === "running") return <AnalysisProgress queued={status === "queued"} progress={progress}/>;
+export function AnalysisStatus({ status, error, scenes, failedVideos, progress, hasFilm, hasMedia, starting, onRetry, onStop, onAddFootage }: Props) {
+  if (["queued", "running", "stopped"].includes(status)) return <AnalysisProgress compact={hasFilm} status={status} progress={progress} starting={starting} onStop={onStop} onContinue={onRetry}/>;
   const failed = status === "failed";
   const undescribed = scenes.filter(scene => scene.problem);
   if (status === "completed" && (undescribed.length || failedVideos.length)) return <Unfinished undescribed={undescribed} failedVideos={failedVideos} starting={starting} onRetry={onRetry}/>;
@@ -70,37 +57,18 @@ function Unfinished({ undescribed, failedVideos, starting, onRetry }: { undescri
   </section>;
 }
 
-function AnalysisProgress({ queued, progress }: { queued: boolean; progress: Record<string, unknown> }) {
-  const event = String(progress.event ?? "starting");
-  const phase = phaseOf(event);
-  const numberOf = (name: string) => typeof progress[name] === "number" ? progress[name] as number : 0;
-  const scanning = event === "scene_detection_progress" && numberOf("total_frames") > 0;
-  const rating = event === "rating_moments";
-  const total = numberOf(scanning ? "total_frames" : event.startsWith("scene_detection") ? "" : rating ? "total_videos" : "total_scenes");
-  const done = numberOf(scanning ? "frames_processed" : rating ? "completed_videos" : "completed_scenes");
-  const percent = total > 0 ? Math.min(100, Math.round(done / total * 100)) : null;
-  const label = scanning ? done.toLocaleString() + " of " + total.toLocaleString() + " frames scanned"
-    : rating ? done + " of " + total + (total === 1 ? " video" : " videos") + " checked"
-    : event === "waiting" ? "Nothing is lost while it waits" : percent === null ? "Preparing workload…" : done + " of " + total + (total === 1 ? " scene" : " scenes") + " described";
-  const remaining = numberOf("estimated_remaining_seconds");
-  // Scenes are described while others are still being found.
-  const meanwhile = event.startsWith("scene_detection") && numberOf("completed_scenes") > 0 ? " · " + numberOf("completed_scenes") + (numberOf("completed_scenes") === 1 ? " scene" : " scenes") + " described" : "";
-
-  return <section className="analysis-card panel" aria-live="polite">
-    <div className="analysis-card-heading"><div className="analysis-spinner"/><div><span className="analysis-kicker">{queued ? "QUEUED" : "ANALYSIS IN PROGRESS"}</span><h2>{phase.title}</h2><p>{phase.detail}</p></div></div>
-    <div className="analysis-meter">
-      {percent === null ? <div className="analysis-meter-indeterminate"><i/></div> : <div className="analysis-meter-track"><i style={{ width: percent + "%" }}/></div>}
-      <div className="analysis-meter-label"><span>{label}{meanwhile}</span><b>{event === "waiting" ? "Waiting" : percent === null ? "In progress" : percent + "%"}</b></div>
+/** How far the analysis is, with the button that stops or continues it. */
+function AnalysisProgress({ compact, status, progress, starting, onStop, onContinue }: { /** Leaves the room to the film. */ compact: boolean; status: string; progress: Progress; starting: boolean; onStop: () => void; onContinue: () => void }) {
+  const stopped = status === "stopped";
+  const line = progressLine(status, progress);
+  const percent = percentDone(progress);
+  return <section className={"analysis-card panel" + (compact ? " analysis-compact" : "")} aria-label="Analyzing your footage">
+    <div className="analysis-card-heading">
+      {stopped || progress.event === "waiting" ? <CirclePause size={22}/> : <div className="analysis-spinner"/>}
+      <div><h2 aria-live="polite">{line}</h2><p>{stopped ? "What is finished is kept. Continue whenever you like." : progress.event === "waiting" ? "The computer is working on something else first. This continues by itself." : timeLeft(progress) || "Making sense of your footage"}</p></div>
+      <button className="secondary-button" disabled={starting} onClick={stopped ? onContinue : onStop}>{stopped ? <Play size={14}/> : <Square size={13}/>}{stopped ? "Continue" : "Stop"}</button>
     </div>
-    <div className="analysis-steps">{steps.map((name, index) => {
-      const state = index < phase.stage ? "done" : index === phase.stage ? "active" : "";
-      return <div key={name} className={"analysis-step " + state}><span className="analysis-step-icon">{state === "done" ? <Check size={12}/> : state === "active" ? <span className="analysis-step-dot"/> : index + 1}</span><span>{name}</span></div>;
-    })}</div>
-    {Boolean(progress.video_path || progress.scene_index) && <div className="analysis-current">
-      {typeof progress.video_path === "string" && <span><b>Video</b> {progress.video_path}</span>}
-      {typeof progress.scene_index === "number" && <span><b>Scene</b> {progress.scene_index}{typeof progress.scene_count === "number" ? " of " + progress.scene_count : ""}</span>}
-    </div>}
-    {remaining > 0 && <p className="analysis-eta">Estimated time remaining: about {Math.max(1, Math.ceil(remaining / 60))} min</p>}
-    <p className="analysis-reassurance">You can close this tab. Keep your computer awake, and Docker and Ollama open. If the computer sleeps or the editor restarts, the analysis continues by itself.</p>
+    <div className={"analysis-meter" + (percent === null && !stopped ? " analysis-meter-unknown" : "")} role="progressbar" aria-label="Analysis" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined} aria-valuetext={line}><i style={percent === null ? undefined : { width: percent + "%" }}/></div>
+    {!stopped && <p className="analysis-reassurance">You can close this tab. Keep your computer awake, and Docker and Ollama open.</p>}
   </section>;
 }

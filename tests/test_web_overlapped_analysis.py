@@ -258,13 +258,13 @@ def test_found_scenes_survive_a_killed_server(editor, two_scenes) -> None:  # no
     ]
 
 
-def _add_urgent_job(footage: Footage) -> threading.Event:
+def _add_urgent_job(footage: Footage, work=lambda: None) -> threading.Event:
     """Add work that goes before the analysis. The event says when it ran."""
     ran = threading.Event()
     kind = JobKind(
         name="urgent",
         order=-1,
-        run=lambda *_: ran.set(),
+        run=lambda *_: (ran.set(), work()),
         is_active=lambda _project: False,
         show_waiting=lambda _project: None,
         give_up=lambda _project: None,
@@ -278,11 +278,11 @@ def test_other_work_waits_for_the_scene_being_described(footage, monkeypatch) ->
     finder = SlowFinder(footage, monkeypatch)
     footage.scenes = {"a.mp4": [(0, 3), (3, 6)]}
     footage.add("a.mp4")
-    answer = threading.Event()
-    footage.during = lambda: answer.wait(20)
+    asked, answer = threading.Event(), threading.Event()
+    footage.during = lambda: (asked.set(), answer.wait(20))
     footage.client.post(f"{footage.url}/analyze")
     finder.go_on()
-    _wait(lambda: _so_far(footage)["scenes"])
+    assert asked.wait(20)
     urgent_ran = _add_urgent_job(footage)
     finder.go_on(2)  # Finding goes on, and reports.
     assert not urgent_ran.wait(0.7)
