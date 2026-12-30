@@ -8,7 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Page, Route, expect
+from playwright.sync_api import Download, Page, Route, expect
 
 from tests.fake_ollama import FakeOllama
 
@@ -26,13 +26,6 @@ def _open_edit(page: Page) -> None:
 
 def _expect_end(page: Page, seconds: str) -> None:
     expect(page.get_by_role("spinbutton", name="OUT")).to_have_value(seconds)
-
-
-def _export(page: Page) -> None:
-    page.get_by_role("button", name="Preview film").click()
-    with page.expect_download(timeout=120_000) as download:
-        page.get_by_role("button", name="Render & download MP4").click()
-    assert download.value.path().stat().st_size > 0
 
 
 @pytest.fixture
@@ -221,7 +214,7 @@ def test_the_film_stays_the_same_when_its_scenes_move(
 
 
 def test_a_saved_film_opens_after_a_failed_analysis(
-    film: Page, fail_analysis: Callable[[], Path]
+    film: Page, fail_analysis: Callable[[], Path], export_video: Callable[[], Download]
 ) -> None:
     film.get_by_role("spinbutton", name="OUT").fill("2.5")
     expect(film.get_by_text("All changes saved")).to_be_visible()
@@ -237,7 +230,8 @@ def test_a_saved_film_opens_after_a_failed_analysis(
     expect(film.get_by_text("All changes saved")).to_be_visible()
     _open_edit(film)
     _expect_end(film, "2")
-    _export(film)
+    film.get_by_role("button", name="Preview film").click()
+    assert export_video().path().stat().st_size > 0
 
 
 def test_a_saved_film_can_be_changed_during_an_analysis(
@@ -285,7 +279,10 @@ def test_a_saved_film_can_be_changed_during_an_analysis(
 
 
 def test_a_film_can_be_exported_during_an_analysis_that_then_fails(
-    film: Page, ollama: FakeOllama, fail_analysis: Callable[[], Path]
+    film: Page,
+    ollama: FakeOllama,
+    fail_analysis: Callable[[], Path],
+    export_video: Callable[[], Download],
 ) -> None:
     film.get_by_role("spinbutton", name="OUT").fill("2.5")
     expect(film.get_by_text("All changes saved")).to_be_visible()
@@ -295,7 +292,8 @@ def test_a_film_can_be_exported_during_an_analysis_that_then_fails(
     film.get_by_role("button", name="Retry analysis").click()
     expect(film.get_by_role("progressbar", name="Analysis")).to_be_visible()
     film.get_by_role("button", name="Clips", exact=True).click()
-    _export(film)
+    film.get_by_role("button", name="Preview film").click()
+    assert export_video().path().stat().st_size > 0
     assert json.loads(project.read_text())["analysis_status"] == "running"
 
     ollama.stop()

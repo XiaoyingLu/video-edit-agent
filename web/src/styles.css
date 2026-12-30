@@ -193,6 +193,20 @@
 .film-summary span { flex: 1; color: var(--soft); }
 .film-summary b { font-variant-numeric: tabular-nums; }
 .film-summary .secondary-button { padding: 7px 10px; font-size: 11px; }
+.export-list { margin: 12px 0 0; padding: 0; list-style: none; font-size: 12px; }
+.export-list li { padding: 11px 0; border-top: 1px solid var(--line); }
+.export-row { display: flex; align-items: center; gap: 11px; }
+.export-row > div:not(.analysis-spinner) { flex: 1; min-width: 0; }
+.export-row > svg { flex: none; color: var(--accent); }
+.export-row .analysis-spinner { width: 17px; height: 17px; flex-basis: 17px; margin: 0; }
+.export-row small { display: block; margin-top: 3px; color: var(--muted); }
+.export-row .secondary-button { flex: none; padding: 7px 10px; font-size: 11px; text-decoration: none; }
+.export-list p { margin: 8px 0 0; color: var(--soft); line-height: 1.5; overflow-wrap: anywhere; }
+.export-list .analysis-meter { margin: 9px 0 3px; }
+.export-list .export-clip { margin-top: 8px; padding: 7px 10px; font-size: 11px; }
+.export-list details { margin-top: 8px; color: var(--muted); font-size: 11px; }
+.export-list details p { max-height: 180px; overflow-y: auto; }
+.export-list summary { cursor: pointer; }
 /* FFmpeg's reasons can be long. */
 .toast { max-width: min(560px, calc(100vw - 28px)); max-height: 50vh; overflow-y: auto; overflow-wrap: anywhere; }
 .toast > svg { flex: none; }

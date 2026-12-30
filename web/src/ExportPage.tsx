@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Download, Pencil } from "lucide-react";
+import { Clapperboard, Pencil } from "lucide-react";
 import { formatMoment, type Shot } from "./edits";
 import { shapes, type Shape } from "./editSaver";
 import type { Film } from "./film";
@@ -22,12 +22,15 @@ type Props = {
   onChangePart: (part: FilmPart) => void;
   settings: ExportSettings;
   onSettings: (settings: ExportSettings) => void;
-  exporting: boolean;
+  /** An export has been asked for, but isn't in the list yet. */
+  starting: boolean;
   onExport: () => void;
+  /** The videos made so far. */
+  videos: ReactNode;
 };
 
 /** The whole film and what is in it, then the choices for this export. */
-export function ExportPage({ name, preview, film, shots, shape, onShape, onChangePart, settings, onSettings, exporting, onExport }: Props) {
+export function ExportPage({ name, preview, film, shots, shape, onShape, onChangePart, settings, onSettings, starting, onExport, videos }: Props) {
   const clips = film.stretches.reduce((count, stretch) => count + stretch.clips.length, 0);
   const leftOut = shots.filter(shot => !shot.selected).length;
   const parts: { part: FilmPart; label: string; value: string | number; change: string }[] = [
@@ -62,9 +65,10 @@ export function ExportPage({ name, preview, film, shots, shape, onShape, onChang
         <select id="export-frame-rate" className="text-input" value={settings.frameRate} onChange={event => onSettings({ ...settings, frameRate: Number(event.target.value) })}>
           <option value={24}>24 fps · Cinematic</option><option value={30}>30 fps · Standard</option><option value={60}>60 fps · Smooth</option>
         </select>
-        <button className="primary-button export-button" disabled={!clips || exporting} onClick={onExport}><Download size={16}/> {exporting ? "Rendering video…" : "Render & download MP4"}</button>
-        <small className="export-note">{exporting ? "Rendering and checking your film. This may take a few minutes." : "Your film will be rendered into a downloadable MP4."}</small>
+        <button className="primary-button export-button" disabled={!clips || starting} onClick={onExport}><Clapperboard size={16}/> {starting ? "Starting..." : "Export video"}</button>
+        <small className="export-note">The video shows your film as it is now. Meanwhile you can keep editing or close this tab.</small>
       </section>
+      {videos}
     </div>
   </div>;
 }

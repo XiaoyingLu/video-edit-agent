@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from web_export import export_film
 
 from video_edit_agent import web_api
 from video_edit_agent.storage_cleanup import cleanup_generated_storage
@@ -134,9 +135,7 @@ def _save_and_export(footage: Footage, revision: int, end: float) -> None:
     saved = footage.client.put(f"{footage.url}/edit", json=edit)
     assert saved.status_code == 200, saved.text
     assert footage.client.get(f"{footage.url}/edit").json() == saved.json()
-    export = {"revision": revision + 1, "resolution": "720p"}
-    exported = footage.client.post(f"{footage.url}/export", json=export)
-    assert exported.status_code == 200, exported.text
+    export_film(footage.client, footage.url, revision=revision + 1, resolution="720p")
 
 
 def test_a_saved_film_still_works_after_footage_is_added(footage) -> None:

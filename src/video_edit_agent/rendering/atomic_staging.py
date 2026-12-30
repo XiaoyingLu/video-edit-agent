@@ -23,14 +23,21 @@ def sha256_file(path: Path) -> str:
 class RunWorkspace:
     """Isolated staging area whose contents are removed unless explicitly promoted."""
 
-    def __init__(self, project_root: Path):
+    def __init__(self, project_root: Path, name: str | None = None):
+        """Give a name to replace what a run of the same name left behind when it was killed."""
+        self.name = name
         self.root = project_root.expanduser().resolve() / ".video-agent" / "workspaces"
         self.path: Path | None = None
         self.checksums: dict[str, str] = {}
 
     def __enter__(self) -> RunWorkspace:
         self.root.mkdir(parents=True, exist_ok=True)
-        self.path = Path(tempfile.mkdtemp(prefix="run-", dir=self.root))
+        if self.name:
+            self.path = self.root / self.name
+            shutil.rmtree(self.path, ignore_errors=True)
+            self.path.mkdir()
+        else:
+            self.path = Path(tempfile.mkdtemp(prefix="run-", dir=self.root))
         return self
 
     def stage_path(self, name: str) -> Path:

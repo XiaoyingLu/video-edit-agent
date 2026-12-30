@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 from urllib.request import urlopen
 
 import pytest
-from playwright.sync_api import Browser, Page, Route, expect, sync_playwright
+from playwright.sync_api import Browser, Download, Page, Route, expect, sync_playwright
 
 from tests.fake_ollama import FakeOllama
 
@@ -191,6 +191,26 @@ def open_edit(page: Page, create_project: Callable[..., None]) -> Callable[..., 
         page.get_by_role("button", name="Clips", exact=True).click()
 
     return open_edit
+
+
+@pytest.fixture
+def export_video(page: Page) -> Callable[[], Download]:
+    """Export the film on the Export step, and download the newest video once it is ready."""
+
+    def export() -> Download:
+        newest = page.get_by_role("region", name="Your videos").get_by_role("listitem").first
+        page.get_by_role("button", name="Export video").click()
+        # The one before it can be finished already.
+        expect(newest.get_by_role("button", name="Cancel")).to_be_visible()
+        download = newest.get_by_role("link", name="Download")
+        problem = page.get_by_role("alert")
+        expect(download.or_(problem).first).to_be_visible(timeout=180_000)
+        assert not problem.is_visible(), f"The editor reported: {problem.inner_text()}"
+        with page.expect_download() as video:
+            download.click()
+        return video.value
+
+    return export
 
 
 @pytest.fixture

@@ -1,4 +1,6 @@
+import shutil
 import subprocess
+import time
 
 import pytest
 
@@ -82,3 +84,30 @@ def test_run_ffmpeg_preserves_binary_stdout(monkeypatch):
     result = run_ffmpeg(["ffmpeg"], timeout=10, label="raw audio decode", text=False)
 
     assert result.stdout == b"\x00\x01"
+
+
+def test_a_watched_command_reports_what_it_made_and_can_be_ended(tmp_path):
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("FFmpeg is required to watch it")
+    output = tmp_path / "output.mp4"
+    # Slowed down to four times the speed of the video, so that it takes a moment.
+    command = ["ffmpeg", "-y", "-readrate", "4", "-f", "lavfi", "-i", "testsrc=duration=8"]
+    seen: list[float] = []
+
+    run_ffmpeg([*command, str(output)], timeout=60, label="render", watch=seen.append)
+
+    assert seen == sorted(seen)
+    assert len({seconds for seconds in seen if 0 < seconds <= 8}) >= 2
+
+    class Enough(Exception):
+        pass
+
+    def end(_seconds: float) -> None:
+        raise Enough
+
+    began = time.monotonic()
+    with pytest.raises(Enough):
+        run_ffmpeg([*command, str(output)], timeout=60, label="render", watch=end)
+    assert time.monotonic() - began < 1
+    with pytest.raises(MediaError, match="render timed out after 0.2 seconds"):
+        run_ffmpeg([*command, str(output)], timeout=0.2, label="render", watch=seen.append)
