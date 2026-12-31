@@ -66,6 +66,8 @@
 .trouble-message > div { flex: 1; min-width: 0; }
 .trouble-message p { margin: 0; font-size: 13px; line-height: 1.5; }
 .trouble-message > .secondary-button { flex: none; }
+:is(.create-panel, .export-settings) .trouble-message { margin: 14px 0 0; padding: 12px 14px; }
+:is(.create-panel, .export-settings) .trouble-message p { font-size: 12px; }
 :is(.trouble-message, .analysis-card, .empty-film, .story-panel) a { color: var(--accent); }
 .error-details { margin-top: 8px; color: var(--muted); font-size: 11px; }
 .error-details summary { cursor: pointer; }

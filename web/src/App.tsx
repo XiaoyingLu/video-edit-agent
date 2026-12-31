@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, Check, Clapperboard, Film, FolderOpen, Scissors, Sparkles, X } from "lucide-react";
 import { useAiHelper, type Trouble } from "./aiHelper";
 import { AnalysisStatus, type FailedVideo } from "./AnalysisStatus";
-import { useExports } from "./exports";
 import { notResponding, problemIn, sendToSave } from "./autoSaver";
 import { CreatePage } from "./CreatePage";
 import { detailsOf, DetailsSaver, emptyDetails, type Details } from "./detailsSaver";
@@ -20,6 +19,8 @@ import { projectFileUrl } from "./projectFiles";
 import { ProjectLibrary } from "./ProjectLibrary";
 import { StoryPanel, useStories } from "./StoryPanel";
 import { tabTitle } from "./progress";
+import { checkSpace, uploadCheck, useSpaceCheck } from "./diskSpace";
+import { isActive, useExports } from "./exports";
 import { AiHelperMessage } from "./TroubleMessage";
 import { ModelDownload, useAiModels } from "./ModelDownload";
 import { TopBar } from "./TopBar";
@@ -229,6 +230,12 @@ export default function App() {
       if (saver?.latest === film && detailsSaver?.latest === typed) return loaded;
     }
   };
+  /** Refuse videos that don't fit before anything is made or sent. */
+  const checkFootageFits = async () => {
+    const url = uploadCheck(selectedFiles);
+    const problem = url && await checkSpace(url);
+    if (problem) throw new Error(problem.message);
+  };
   /** Add the chosen videos to a project without any. Returns whether analyzing them has started. */
   const uploadFootage = async (id: string) => {
     const form = new FormData();
@@ -254,6 +261,7 @@ export default function App() {
     setBusy(true);
     let created = false;
     try {
+      await checkFootageFits();
       const response = await fetch("/api/projects", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -283,6 +291,7 @@ export default function App() {
     if (!projectId) return;
     setBusy(true);
     try {
+      await checkFootageFits();
       const started = await uploadFootage(projectId);
       announce("Footage added. " + analysisNotice(started));
       setStage("Edit");
@@ -577,6 +586,10 @@ export default function App() {
       setStartingExport(false);
     }
   };
+  // Not while something is being saved, because that takes the space meanwhile.
+  const noSpace = useSpaceCheck(stage === "Create" && !hasMedia && !busy ? uploadCheck(selectedFiles) : null);
+  const littleSpace = useSpaceCheck(stage === "Export" && projectId && film.stretches.length && !startingExport && !exports.some(isActive)
+    ? "/api/projects/" + projectId + "/exports/space?" + new URLSearchParams({ resolution: exportSettings.resolution, frame_rate: String(exportSettings.frameRate) }) : null);
   const stopExport = (exportId: string) => {
     if (projectId) cancelExport(projectId, exportId).catch(error => announce("The export could not be cancelled. " + error.message, true));
   };
@@ -630,7 +643,7 @@ export default function App() {
 
         {stage === "Create" && <AiHelperMessage helper={aiHelper}/>}
         {stage === "Create" && aiModels.needed && <ModelDownload panel name="needed" models={aiModels} onAsk={askForModels}/>}
-        {stage === "Create" && <CreatePage details={details} onChange={changeDetails} shape={shape} onShape={setShape} open={projectId !== null} hasMedia={hasMedia} files={selectedFiles} onFiles={setSelectedFiles} onProblem={message => announce(message, true)} busy={busy} onCreate={createProject} onAddFootage={addFootage} onContinue={() => setStage("Edit")}/>}
+        {stage === "Create" && <CreatePage details={details} onChange={changeDetails} shape={shape} onShape={setShape} open={projectId !== null} hasMedia={hasMedia} files={selectedFiles} onFiles={setSelectedFiles} noSpace={noSpace} onProblem={message => announce(message, true)} busy={busy} onCreate={createProject} onAddFootage={addFootage} onContinue={() => setStage("Edit")}/>}
 
         {stage === "Edit" && <>
           {waiting && projectId
@@ -639,7 +652,7 @@ export default function App() {
           {shots.length > 0 && <EditWorkspace key={projectId + "/" + draftsOpened} tool={tool} onTool={setTool} story={{ description: details.brief, onChangeDescription: () => setStage("Create"), drafts: storyDrafts, story, onEdit: setSavedStory }} shots={shots} scenes={scenes} film={film} shape={shape} urlOf={mediaUrl} copies={copies} volume={previewVolume} onVolume={setPreviewVolume} onPlaying={playing => { playingFilm.current = playing; }} active={active} onActive={setActive} onChange={recut} onDescribeAgain={analysisStatus === "completed" && !startingAnalysis ? startAnalysis : undefined} onAnnounce={message => announce(message, false)} onExport={() => setStage("Export")}/>}
         </>}
 
-        {stage === "Export" && <ExportPage name={openName} film={film} shots={shots} shape={shape} onShape={setShape} onChangePart={changePart} settings={exportSettings} onSettings={setExportSettings} starting={startingExport} onExport={() => exportVideo(exportSettings)}
+        {stage === "Export" && <ExportPage name={openName} film={film} shots={shots} shape={shape} onShape={setShape} onChangePart={changePart} settings={exportSettings} onSettings={setExportSettings} starting={startingExport} littleSpace={littleSpace} onExport={() => exportVideo(exportSettings)}
           videos={projectId && <ExportList projectId={projectId} exports={exports} placeOf={placeInFilm} onGoToClip={goToClip} onCancel={stopExport} onTryAgain={film.stretches.length && !startingExport ? ({ resolution, frame_rate }) => exportVideo({ resolution, frameRate: frame_rate }) : undefined}/>}
           preview={<FilmPreview key={projectId} film={film} shape={shape} urlOf={mediaUrl} copies={copies} volume={previewVolume} onVolume={setPreviewVolume}/>}/>}
         <footer className="page-footer"><span>Made for the moments that matter.</span><span>FRAME <span className="footer-dot">●</span> AI VIDEO EDITOR</span></footer>

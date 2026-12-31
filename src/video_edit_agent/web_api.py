@@ -22,10 +22,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal, get_args
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import (
     BaseModel,
     Field,
@@ -40,6 +40,7 @@ from .ai_helper import AiHelperError, Trouble
 from .ai_models import ModelDownloads, NotEnoughSpaceError, Offer, OfferName
 from .atomic_io import write_json_atomic
 from .config import get_setting
+from .disk_space import FULL, free_bytes, is_full, needed_and_free
 from .editing.ollama_client import ModelClientError, OllamaClient
 from .editing.timeline_schemas import DraftTimelineClip, ProjectDraftTimeline
 from .editing.web_transitions import plan_transitions
@@ -59,18 +60,24 @@ from .media import discover_videos, probe_video
 from .media_runner import MediaError
 from .moments import measure_videos, read_ratings, unmeasured
 from .preview_copies import CopyMaker, copy_path
-from .rendering.shot_renderer import RenderError, render_approved_shot_timeline
+from .rendering.shot_renderer import (
+    RenderError,
+    estimate_render_bytes,
+    render_approved_shot_timeline,
+)
 from .runtime_capabilities import probe_runtime_capabilities
 from .storage_cleanup import remove_unused_frames
 from .understanding.pipeline import understand_folder
 from .understanding.saved_progress import analysis_so_far, finish_without_ai
 from .understanding.schemas import VideoScene, VideoUnderstanding
+from .uploads import ArrivedFile, UploadError, receive_files
 
 _LOGGER = logging.getLogger(__name__)
 
 PROJECTS_DIR = Path(os.environ.get("VIDEO_PROJECTS_DIR", "/workspace/projects")).resolve()
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024 * 1024
-CHUNK_SIZE = 1024 * 1024
+# In the names of the folders that uploads arrive in, beside the projects.
+UPLOAD_FOLDER = "-upload-"
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".mkv", ".avi", ".webm"}
 
 # A video can be replaced by another one with the same name, so browsers must ask before
@@ -147,6 +154,13 @@ app.add_middleware(
 # Reject other host names so a website cannot reach this API through DNS rebinding.
 # "web-api" is the Compose service name that the Vite development proxy sends.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "web-api"])
+
+
+@app.exception_handler(OSError)
+async def _say_if_the_disk_is_full(_request: Request, exc: OSError) -> JSONResponse:
+    if not is_full(exc):
+        raise exc
+    return JSONResponse({"detail": FULL}, status_code=507)
 
 
 class EditClip(BaseModel):
@@ -259,11 +273,15 @@ class NoteRequest(BaseModel):
     note: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 
 
+Resolution = Literal["720p", "1080p", "4k"]
+FrameRate = Literal[24, 30, 60]
+
+
 class ExportRequest(BaseModel):
     # The saved revision to export, so that the film is the one the person sees.
     revision: int = Field(ge=0)
-    resolution: Literal["720p", "1080p", "4k"] = "1080p"
-    frame_rate: Literal[24, 30, 60] = 30
+    resolution: Resolution = "1080p"
+    frame_rate: FrameRate = 30
 
 
 ProjectName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
@@ -339,6 +357,7 @@ def _continue_jobs() -> None:
     """Continue what the server was doing when it stopped."""
     if not PROJECTS_DIR.is_dir():
         return
+    _remove_unfinished_uploads()
     projects = {}
     for directory in PROJECTS_DIR.iterdir():
         if (directory / "project.json").is_file():
@@ -460,75 +479,74 @@ def create_project(request: ProjectCreate) -> dict:
     return project
 
 
-async def _save_uploads(
-    project_id: str, path: Path, prepared: list[tuple[UploadFile, str, str]]
-) -> dict:
-    """Add a validated upload batch to the project, or leave the project unchanged."""
+def _check_upload(file: ArrivedFile) -> None:
+    """Refuse a file as soon as it is clear that it can't be added."""
+    if not file.name or Path(file.name).suffix.lower() not in VIDEO_EXTENSIONS:
+        name = file.name or "unnamed file"
+        raise HTTPException(status_code=400, detail=f"Unsupported video file: {name}")
+    if file.size > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail=f"{file.name} exceeds the 20 GB upload limit")
+
+
+def _upload_problem(size: int) -> str | None:
+    """Say so if videos of this size clearly don't fit."""
+    free = free_bytes(PROJECTS_DIR)
+    if free is None or free >= size:
+        return None
+    needs, has = needed_and_free(size, free)
+    return (
+        f"These videos need {needs}, but only {has} is free. "
+        "Free up some space, or choose fewer videos."
+    )
+
+
+@app.get("/api/disk-space")
+def check_disk_space(upload_bytes: Annotated[int, Query(ge=0)]) -> dict:
+    """Say whether videos of this size fit, before anybody waits for their upload."""
+    message = _upload_problem(upload_bytes)
+    return {"problem": Trouble(message, "") if message else None}
+
+
+async def _save_uploads(project_id: str, path: Path, request: Request) -> dict:
+    """Add a batch of videos to the project, or leave the project unchanged."""
     source_dir = path / "source"
     source_dir.mkdir(parents=True, exist_ok=True)
-    reserved_names: set[str] = set()
-    destinations = []
-    for upload, original_name, extension in prepared:
-        destination = source_dir / original_name
-        if destination.exists() or destination.name in reserved_names:
-            stem = Path(original_name).stem
-            while True:
-                candidate = source_dir / f"{stem}-{uuid.uuid4().hex[:8]}{extension}"
-                if not candidate.exists() and candidate.name not in reserved_names:
-                    destination = candidate
-                    break
-        reserved_names.add(destination.name)
-        destinations.append((upload, original_name, destination))
-
     promoted: list[Path] = []
     try:
         # Stage the complete batch outside the project folder so analysis cannot
         # discover partially uploaded media. Promote files only after every
         # upload has passed validation and its size limit.
         with tempfile.TemporaryDirectory(
-            prefix=f".{project_id}-upload-",
-            dir=PROJECTS_DIR,
+            prefix=f".{project_id}{UPLOAD_FOLDER}", dir=PROJECTS_DIR
         ) as staging_directory:
-            staging_path = Path(staging_directory)
-            staged_files = []
-            for index, (upload, original_name, destination) in enumerate(destinations):
-                staged_file = staging_path / f"{index:04d}.upload"
-                size = 0
-                with staged_file.open("xb") as output:
-                    while chunk := await upload.read(CHUNK_SIZE):
-                        size += len(chunk)
-                        if size > MAX_UPLOAD_BYTES:
-                            raise HTTPException(
-                                status_code=413,
-                                detail=f"{original_name} exceeds the 20 GB upload limit",
-                            )
-                        output.write(chunk)
-                staged_files.append((staged_file, destination, original_name, size))
-
-            committed_files = []
-            for staged_file, destination, original_name, size in staged_files:
+            content_type = request.headers.get("content-type", "")
+            files = await receive_files(
+                content_type, request.stream(), Path(staging_directory), _check_upload
+            )
+            if not files:
+                raise HTTPException(status_code=400, detail="Choose at least one video file")
+            saved = []
+            for file in files:
+                destination = source_dir / file.name
                 while True:
                     try:
                         # Hard-link promotion is atomic and fails rather than
                         # overwriting a filename created by a concurrent upload.
-                        os.link(staged_file, destination)
+                        os.link(file.path, destination)
                         break
                     except FileExistsError:
-                        stem = Path(original_name).stem
-                        extension = Path(original_name).suffix.lower()
-                        candidate = source_dir / f"{stem}-{uuid.uuid4().hex[:8]}{extension}"
-                        if candidate.name in reserved_names:
-                            continue
-                        destination = candidate
-                        reserved_names.add(destination.name)
+                        name = Path(file.name)
+                        unique = f"{name.stem}-{uuid.uuid4().hex[:8]}{name.suffix.lower()}"
+                        destination = source_dir / unique
                 promoted.append(destination)
-                staged_file.unlink()
-                committed_files.append((destination, size))
-
-            saved = [
-                {"name": destination.name, "size_bytes": size, "path": str(destination)}
-                for destination, size in committed_files
-            ]
+                file.path.unlink()
+                saved.append(
+                    {
+                        "name": destination.name,
+                        "size_bytes": file.size,
+                        "path": str(destination),
+                    }
+                )
 
             def add_media(project: dict) -> None:
                 project["media"].extend(saved)
@@ -536,49 +554,44 @@ async def _save_uploads(
                 project["analysis_progress"] = {}
 
             return _update_project(path, add_media)
-    except Exception:
+    except Exception as exc:
         # If promotion or metadata persistence fails, leave neither orphaned
         # source files nor a partially committed upload batch.
         for destination in promoted:
             destination.unlink(missing_ok=True)
+        if isinstance(exc, UploadError):
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if is_full(exc):
+            detail = "Your disk filled up, so these videos weren't added. "
+            detail += "Free up some space and try again."
+            raise HTTPException(status_code=507, detail=detail) from exc
         raise
-    finally:
-        for upload, _, _ in prepared:
-            await upload.close()
+
+
+def _remove_unfinished_uploads() -> None:
+    """Remove what is left of uploads that ended with the server."""
+    for folder in PROJECTS_DIR.iterdir():
+        if re.match(rf"\.[0-9a-f]{{32}}{UPLOAD_FOLDER}", folder.name):
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 @app.post("/api/projects/{project_id}/media", status_code=201)
-async def upload_media(
-    project_id: str,
-    files: Annotated[list[UploadFile], File()],
-) -> dict:
+async def upload_media(project_id: str, request: Request) -> dict:
+    """Add videos, sent as the "files" of a form. They are saved while they arrive."""
     path = _project_path(project_id)
-    _read_project(path)
-    if not files:
-        raise HTTPException(status_code=400, detail="Choose at least one video file")
-
-    prepared = []
-    for upload in files:
-        original_name = Path((upload.filename or "").replace("\\", "/")).name
-        extension = Path(original_name).suffix.lower()
-        if not original_name or extension not in VIDEO_EXTENSIONS:
-            for pending in files:
-                await pending.close()
-            raise HTTPException(
-                status_code=400,
-                detail=f"Unsupported video file: {original_name or 'unnamed file'}",
-            )
-        prepared.append((upload, original_name, extension))
-
     # Register the upload under the lock so that analysis cannot start part-way through it.
     with _project_lock:
         if _read_project(path).get("analysis_status") in ACTIVE_ANALYSIS_STATUSES:
             raise HTTPException(
                 status_code=409, detail="Wait for analysis to finish before adding footage"
             )
+        size = request.headers.get("content-length", "")
+        problem = _upload_problem(int(size)) if size.isdigit() else None
+        if problem:
+            raise HTTPException(status_code=507, detail=problem)
         _active_uploads[project_id] += 1
     try:
-        return await _save_uploads(project_id, path, prepared)
+        return await _save_uploads(project_id, path, request)
     finally:
         with _project_lock:
             _active_uploads[project_id] -= 1
@@ -733,7 +746,8 @@ def _run_project_analysis(project_id: str, pause_point: Callable[[], None]) -> N
         set_analysis("paused", progress, exc.trouble.message, details=exc.trouble.details)
     except Exception as exc:
         remove_unused_frames(path)
-        trouble = ai_helper.explain(exc) or Trouble(str(exc), "")
+        known = Trouble(FULL, str(exc)) if is_full(exc) else ai_helper.explain(exc)
+        trouble = known or Trouble(str(exc), "")
         set_analysis(
             "failed", {"event": "failed"}, trouble.message, details=trouble.details or None
         )
@@ -1820,6 +1834,40 @@ def get_exports(project_id: str) -> dict:
     return _exports_for_page(_project_path(project_id))
 
 
+@app.get("/api/projects/{project_id}/exports/space")
+def check_export_space(
+    project_id: str,
+    resolution: Resolution = "1080p",
+    frame_rate: Annotated[int, Query(ge=1, le=60)] = 30,
+) -> dict:
+    """Warn if a video of the saved film may not fit. It can be exported anyway."""
+    path = _project_path(project_id)
+    _read_project(path)  # Check that the project exists.
+    film = Edit.model_validate(_read_edit(path))
+    clips = [
+        (path / clip.source_video_path, clip.end_seconds - clip.start_seconds)
+        for clip in film.clips
+        if clip.included
+    ]
+    free = free_bytes(path)
+    if not clips or free is None:
+        return {"warning": None}
+    try:
+        needed = estimate_render_bytes(clips, film.shape, resolution, frame_rate)
+    except (OSError, ValueError, MediaError) as exc:
+        # The export itself says what is wrong with a video.
+        _LOGGER.info("Could not estimate an export of project %s: %s", project_id, exc)
+        return {"warning": None}
+    if free >= needed:
+        return {"warning": None}
+    needs, has = needed_and_free(needed, free)
+    message = (
+        f"This video may not fit. Making it can take up to {needs}, and {has} is free. "
+        "Free up some space, or export it anyway."
+    )
+    return {"warning": Trouble(message, "")}
+
+
 @app.post("/api/projects/{project_id}/exports", status_code=202)
 def start_export(project_id: str, request: ExportRequest) -> dict:
     """Export the saved film as it is now, once the exports before it are done."""
@@ -1940,18 +1988,21 @@ def _make_export(
         _LOGGER.exception("Could not export project %s", path.name)
         problem = _general_export_problem(exc)
         outcome = {"status": "failed", "error": problem, "details": str(exc)}
-    # It can still be cancelled while the finished video is being checked.
-    if not _end_export(path, export["id"], outcome) or outcome["status"] != "completed":
+    # First make room, because a full disk can't save how it ended either.
+    if outcome["status"] != "completed":
         video.unlink(missing_ok=True)
     _forget_export_files(path, export["id"])
+    # It can still be cancelled while the finished video is being checked.
+    if not _end_export(path, export["id"], outcome):
+        video.unlink(missing_ok=True)
 
 
 def _general_export_problem(exc: Exception) -> str:
     """Say what went wrong with the computer, if that is known."""
     if isinstance(exc, MediaError) and exc.out_of_memory:
         return "Your computer ran out of memory. Close some apps and try again."
-    if "No space left on device" in str(exc):
-        return "Your disk is full. Free some space and try again."
+    if is_full(exc):
+        return FULL
     return "The video could not be made."
 
 

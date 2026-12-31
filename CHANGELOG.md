@@ -8,6 +8,13 @@ semantic-versioning history.
 
 ## Unreleased
 
+- The editor says that something won't fit on the disk before anybody waits for it. Create refuses
+  videos that clearly don't fit, before a project is made, and says how much space they need and how
+  much is free. Export warns when a video may not fit, with the most it can take, and still makes it.
+  Both messages go by themselves once there is space. If the disk fills up midway, the unfinished
+  file is removed, everything from before stays, and the message says so. Uploads are now saved
+  once instead of twice, so they need half the space. The web API has the checks at
+  `/api/disk-space` and `/api/projects/{id}/exports/space`, and answers 507 when the disk is full.
 - A film can be made without the AI. While an analysis waits for the AI helper, or after "Stop",
   "Continue without AI" makes a draft of the Scenes found so far, in filming order and with no
   story. "Describe the Scenes" adds descriptions later and leaves the film as it is. If the AI

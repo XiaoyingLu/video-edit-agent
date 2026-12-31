@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 import { Clapperboard, Pencil } from "lucide-react";
+import type { Trouble } from "./aiHelper";
+import { TroubleMessage } from "./TroubleMessage";
 import { formatMoment, type Shot } from "./edits";
 import { shapes, type Shape } from "./editSaver";
 import type { Film } from "./film";
@@ -24,13 +26,15 @@ type Props = {
   onSettings: (settings: ExportSettings) => void;
   /** An export has been asked for, but isn't in the list yet. */
   starting: boolean;
+  /** The video may not fit on the disk. It can be exported anyway. */
+  littleSpace: Trouble | null;
   onExport: () => void;
   /** The videos made so far. */
   videos: ReactNode;
 };
 
 /** The whole film and what is in it, then the choices for this export. */
-export function ExportPage({ name, preview, film, shots, shape, onShape, onChangePart, settings, onSettings, starting, onExport, videos }: Props) {
+export function ExportPage({ name, preview, film, shots, shape, onShape, onChangePart, settings, onSettings, starting, littleSpace, onExport, videos }: Props) {
   const clips = film.stretches.reduce((count, stretch) => count + stretch.clips.length, 0);
   const leftOut = shots.filter(shot => !shot.selected).length;
   const parts: { part: FilmPart; label: string; value: string | number; change: string }[] = [
@@ -65,6 +69,7 @@ export function ExportPage({ name, preview, film, shots, shape, onShape, onChang
         <select id="export-frame-rate" className="text-input" value={settings.frameRate} onChange={event => onSettings({ ...settings, frameRate: Number(event.target.value) })}>
           <option value={24}>24 fps · Cinematic</option><option value={30}>30 fps · Standard</option><option value={60}>60 fps · Smooth</option>
         </select>
+        {littleSpace && <TroubleMessage about="Disk space" trouble={littleSpace}/>}
         <button className="primary-button export-button" disabled={!clips || starting} onClick={onExport}><Clapperboard size={16}/> {starting ? "Starting..." : "Export video"}</button>
         <small className="export-note">The video shows your film as it is now. Meanwhile you can keep editing or close this tab.</small>
       </section>

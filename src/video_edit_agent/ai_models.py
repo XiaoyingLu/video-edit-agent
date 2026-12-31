@@ -23,6 +23,7 @@ from . import ai_helper
 from .ai_helper import AiHelperError, Trouble
 from .atomic_io import write_json_atomic
 from .config import DEFAULT_OLLAMA_MODEL, get_setting
+from .disk_space import needed_and_free
 from .editing.ollama_client import (
     CHECK_TIMEOUT_SECONDS,
     ModelClientError,
@@ -316,9 +317,9 @@ class ModelDownloads:
         free = free_bytes(self._folder())
         if free is None or free >= needed:
             return None
+        needs, has = needed_and_free(needed, free)
         return Trouble(
-            f"This needs {needed / _GB:.1f} GB, but only {free / _GB:.1f} GB is free. "
-            "Free up some space and try again.",
+            f"This needs {needs}, but only {has} is free. Free up some space and try again.",
             "",
         )
 
