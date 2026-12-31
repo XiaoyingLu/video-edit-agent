@@ -29,6 +29,8 @@ from .visual_analyzer import OllamaVisionAnalyzer, SceneNotDescribedError, Visio
 _FINDING_SHARE = 0.1
 # How much footage must be searched to say how many Scenes there will be.
 _ENOUGH_SEARCHED = 0.25
+# How long to wait before asking again whether the model can work.
+_CHECK_AGAIN_SECONDS = 3
 
 
 def _frame_fingerprint(path: Path) -> dict[str, int]:
@@ -126,13 +128,13 @@ class _SceneFinder:
         self._stop.set()
         self._thread.join()
 
-    def __iter__(self) -> Iterator[FoundScene]:
-        """Wait for each Scene. Raises what went wrong in the thread."""
+    def __iter__(self) -> Iterator[FoundScene | None]:
+        """Give each Scene, or None while there isn't one yet. Raises what went wrong."""
         while True:
             try:
                 scene = self._queue.get(timeout=0.5)
             except queue.Empty:
-                self._report("waiting_for_scene")  # Other work can go first meanwhile.
+                yield None
                 continue
             if scene is None or self._error is not None:
                 break
@@ -265,6 +267,35 @@ class _SceneFinder:
         return given
 
 
+class _Readiness:
+    """Knows whether the model can work now, without asking before every Scene."""
+
+    def __init__(self, check: Callable[[], None] | None) -> None:
+        """Take a function that raises an error while the model can't work."""
+        self._check = check
+        self._checked_at: float | None = None
+        self.error: Exception | None = None
+
+    def is_ready(self) -> bool:
+        """Ask before the first Scene, and every few seconds while the model can't work."""
+        if self._checked_at is None:
+            return self.ask()
+        if self.error is None:
+            return True
+        waited = time.monotonic() - self._checked_at
+        return waited >= _CHECK_AGAIN_SECONDS and self.ask()
+
+    def ask(self) -> bool:
+        error = None
+        if self._check is not None:
+            try:
+                self._check()
+            except Exception as exc:
+                error = exc
+        self.error, self._checked_at = error, time.monotonic()
+        return self.error is None
+
+
 class _SceneDescriber:
     """Describes Scenes, reusing finished ones and saving after each.
 
@@ -278,13 +309,18 @@ class _SceneDescriber:
         progress: SavedProgress,
         samples_per_scene: int,
         report: Callable[..., None],
+        readiness: _Readiness,
     ) -> None:
         self._root, self._analyzer, self._progress = root, analyzer, progress
         self._samples_per_scene, self._report = samples_per_scene, report
+        self._readiness = readiness
         self.durations: list[float] = []
 
-    def describe(self, scene: FoundScene) -> tuple[VideoScene, dict[str, Any]]:
-        """Return the described Scene, and what to report about it."""
+    def describe(self, scene: FoundScene) -> tuple[VideoScene, dict[str, Any]] | None:
+        """Return the described Scene, and what to report about it.
+
+        Returns None if the model can't work now. That isn't a problem of the Scene.
+        """
         place = {
             "video_path": scene.relative_path,
             "scene_id": scene.scene_id,
@@ -325,13 +361,21 @@ class _SceneDescriber:
         if saved is not None:
             observations, dynamics = saved
         elif problem is None:
+            if not self._readiness.is_ready():
+                return None
             self._report("scene_description_started", frame_count=len(frames), **place)
             description_started = time.perf_counter()
             try:
                 described = self._analyzer.describe_scene(frames)
             except SceneNotDescribedError as exc:
+                if not self._readiness.ask():
+                    return None
                 problem = str(exc)
                 described = {"observations": [{"description": ""} for _ in frames]}
+            except VisionModelError:
+                if not self._readiness.ask():
+                    return None
+                raise
             elapsed = time.perf_counter() - description_started
             self.durations.append(elapsed)
             observations = [
@@ -410,6 +454,7 @@ def understand_folder(
     extend: VideoUnderstanding | None = None,
     progress_callback: Callable[[str, dict[str, Any]], None] | None = None,
     check_memory: bool = True,
+    check_model: Callable[[], None] | None = None,
 ) -> VideoUnderstanding:
     """Detect Scenes and describe them at the same time, saving after each one.
 
@@ -418,6 +463,8 @@ def understand_folder(
     Pass an earlier result as extend to keep what it described and analyze only the rest: the
     other videos, those that couldn't be read, and the Scenes without a description.
     Pass check_memory=False to try Ollama even if there seems to be too little memory for it.
+    Pass check_model, which raises an error while the model can't work, to find all Scenes and
+    their pictures even then. If it still can't work after that, its error ends the analysis.
 
     A video or Scene that fails is named in the result. Raises an error if nothing worked.
     """
@@ -454,6 +501,9 @@ def understand_folder(
     again = _scenes_to_describe_again(root, kept)
     kept = [scene for scene in kept if scene.problem is None]
     described: dict[FoundScene, VideoScene] = {}
+    # Scenes that can't be described until the model works again.
+    waiting: list[FoundScene] = []
+    readiness = _Readiness(check_model)
     share_done = 0.0
 
     def report(event: str, **details: Any) -> None:
@@ -472,6 +522,8 @@ def understand_folder(
         seconds_left = None
         if done == total and not is_finding:
             seconds_left = 0.0
+        elif readiness.error is not None:
+            pass  # Nobody knows when the model will work again.
         elif len(durations) >= 2 and (not is_finding or searched >= _ENOUGH_SEARCHED):
             seconds_left = sum(durations) / len(durations) * (expected - done)
         counts: dict[str, Any] = {
@@ -479,6 +531,8 @@ def understand_folder(
             "total_scenes": total,
             # More Scenes can follow.
             "is_finding": is_finding,
+            # False while the model can't work.
+            "is_describing": readiness.error is None,
             # From 0 to 1, and never less than before.
             "share_done": share_done,
             # None until there is enough to estimate from.
@@ -494,13 +548,29 @@ def understand_folder(
         report,
         show_progress=progress_callback is not None,
     )
-    describer = _SceneDescriber(root, analyzer, progress, samples_per_scene, report)
+    describer = _SceneDescriber(root, analyzer, progress, samples_per_scene, report, readiness)
+
+    def describe(scene: FoundScene) -> bool:
+        """Describe a Scene, unless the model can't work now."""
+        result = describer.describe(scene)
+        if result is None:
+            return False
+        described[scene], outcome = result
+        report("scene_completed", **outcome)
+        return True
+
     try:
         progress.save()
         with finder:
             for scene in chain(again, finder):
-                described[scene], outcome = describer.describe(scene)
-                report("scene_completed", **outcome)
+                if scene is None:
+                    report("waiting_for_scene")  # Other work can go first meanwhile.
+                elif not describe(scene):
+                    waiting.append(scene)
+                while waiting and readiness.is_ready() and describe(waiting[0]):
+                    waiting.pop(0)
+        if waiting and readiness.error is not None:
+            raise readiness.error
         failed_videos = finder.failed_videos
         if failed_videos and len(failed_videos) == len(videos):
             named = " ".join(f"{Path(video.path).name}: {video.reason}" for video in failed_videos)

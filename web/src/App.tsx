@@ -95,7 +95,7 @@ export default function App() {
   shownProject.current = projectId;
   const film = useMemo(() => planFilm(shots), [shots]);
   // Until there is a film, people can watch the Scenes found so far.
-  const waiting = !shots.length && (firstDraft !== null || ["queued", "running", "stopped"].includes(analysisStatus));
+  const waiting = !shots.length && (firstDraft !== null || ["queued", "running", "paused", "stopped"].includes(analysisStatus));
   const foundScenes = useFoundScenes(projectId, waiting);
   const [watchedId, setWatchedId] = useState("");
   const watched = waiting ? foundScenes.find(scene => scene.scene_id === watchedId) ?? foundScenes.at(0) : undefined;
@@ -467,8 +467,8 @@ export default function App() {
   const title = tabTitle(openName, analysisStatus, analysisProgress, isNewDraft || stories?.new_draft ? "ready" : stories?.status === "running" ? (stories.note ? "noted" : "running") : firstDraft?.status);
   useEffect(() => { document.title = title; }, [title]);
 
-  // The server is still working on the first film, or on its footage.
-  const working = ["queued", "running"].includes(analysisStatus) || firstDraft?.status === "running";
+  // The server is still working on the first film or on its footage, or carries on by itself later.
+  const working = ["queued", "running", "paused"].includes(analysisStatus) || firstDraft?.status === "running";
   useEffect(() => {
     if (!projectId || !working) return;
     let cancelled = false;

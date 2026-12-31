@@ -46,7 +46,7 @@ from .film_changes import NO_DIFFERENCE, ChangedFilm, change_film
 from .film_draft import Cut, cut_of, cut_story, first_draft, short_of_footage, usable_beats
 from .film_notes import NotePlan, choose_note_models, plan_note
 from .film_story import MIN_BEATS, FilmStoryError, StoryIdea, choose_models, write_film_story
-from .jobs import JobKind, Jobs, JobStopped, made_progress
+from .jobs import JobKind, Jobs, JobStopped, Watch, made_progress
 from .media import discover_videos, probe_video
 from .media_runner import MediaError
 from .moments import measure_videos, read_ratings, unmeasured
@@ -73,6 +73,8 @@ CHECK_FOR_CHANGES = {"Cache-Control": "no-cache"}
 EXPORTED_FILMS = Path(".video-agent") / "exports"
 
 ACTIVE_ANALYSIS_STATUSES = {"queued", "running"}
+# How often to look whether the AI helper can go on with the analyses that wait for it.
+CHECK_PAUSED_SECONDS = 3
 # The export allows the same, because a video's length is rounded.
 VIDEO_END_TOLERANCE = 0.01
 EDIT = "edit.json"
@@ -98,11 +100,14 @@ OLD_SAMPLE_BRIEF = (
 # while adding a job.
 _project_lock = threading.RLock()
 _active_uploads: Counter[str] = Counter()
+# Projects whose analysis waits for the AI helper. It has no job meanwhile, so it holds up nothing.
+_paused_analyses: set[str] = set()
 _copies = CopyMaker()
 # Exports have their own line, because a story can be written beside one. The oldest always goes
 # first. Analysis waits until there are none, so that the film is ready sooner.
 _exports = Jobs(lambda project_id, change: _note(_project_path(project_id), change))
 _jobs = Jobs(lambda project_id, change: _note(_project_path(project_id), change), ahead=_exports)
+_paused_watch = Watch(lambda: _continue_paused_analyses(), lambda: CHECK_PAUSED_SECONDS)
 
 
 @asynccontextmanager
@@ -110,7 +115,9 @@ async def _lifespan(_app: FastAPI):
     _jobs.start()
     _exports.start()
     _continue_jobs()
+    _paused_watch.start()
     yield
+    _paused_watch.close()
     _jobs.close()
     _exports.close()
     _copies.close()
@@ -326,6 +333,11 @@ def _continue_jobs() -> None:
                 projects[directory.name] = _read_project(directory)
             except (OSError, ValueError) as exc:
                 _LOGGER.warning("Could not check project %s at startup: %s", directory.name, exc)
+    with _project_lock:
+        _paused_analyses.clear()
+        _paused_analyses.update(
+            name for name, project in projects.items() if project.get("analysis_status") == "paused"
+        )
     # Exports first, so that no analysis begins only to wait for them.
     exporting = {name: _waiting_exports(project) for name, project in projects.items()}
     asked = {name: exports[0]["created_at"] for name, exports in exporting.items() if exports}
@@ -618,6 +630,8 @@ def _run_project_analysis(project_id: str, pause_point: Callable[[], None]) -> N
             project["analysis_progress"] = progress
             project["analysis_error"] = error
             project["analysis_error_details"] = details
+            if status == "paused":
+                _paused_analyses.add(project_id)
 
         _update_project(path, change)
 
@@ -635,15 +649,13 @@ def _run_project_analysis(project_id: str, pause_point: Callable[[], None]) -> N
     try:
         capabilities = probe_runtime_capabilities(path)
         capabilities.require("inspect_media", "scene_understanding", "visual_analysis")
-        provider = get_setting("VISION_PROVIDER") or "ollama"
-        if provider.strip().lower() == "ollama":
-            ai_helper.check()
         result = understand_folder(
             path,
-            provider=provider,
+            provider=get_setting("VISION_PROVIDER") or "ollama",
             extend=_analysis_to_extend(path),
             progress_callback=report,
             check_memory=False,
+            check_model=ai_helper.check_for_analysis if _analyzes_with_ollama() else None,
         )
         # Before the result is saved, so that a restart meanwhile continues from the checkpoint.
         measure_videos(
@@ -675,6 +687,10 @@ def _run_project_analysis(project_id: str, pause_point: Callable[[], None]) -> N
         )
         if director_makes_draft:
             _jobs.add(STORY, project_id)
+    except AiHelperError as exc:
+        # The Scenes are found. The rest continues once the AI helper can work.
+        progress = {**_read_project(path).get("analysis_progress", {}), "event": "paused"}
+        set_analysis("paused", progress, exc.trouble.message, details=exc.trouble.details)
     except Exception as exc:
         remove_unused_frames(path)
         trouble = ai_helper.explain(exc) or Trouble(str(exc), "")
@@ -683,16 +699,55 @@ def _run_project_analysis(project_id: str, pause_point: Callable[[], None]) -> N
         )
 
 
+def _analyzes_with_ollama() -> bool:
+    return (get_setting("VISION_PROVIDER") or "ollama").strip().lower() == "ollama"
+
+
+def _queue_analysis(project: dict) -> None:
+    project["analysis_status"] = "queued"
+    project["analysis_run"] = uuid.uuid4().hex
+    project["analysis_error"] = None
+    project["analysis_error_details"] = None
+    project["analysis_progress"] = {"event": "queued"}
+
+
+def _continue_paused_analyses() -> None:
+    """Continue the analyses that wait for the AI helper, once it can work."""
+    if not _paused_analyses:
+        return
+    problem = ai_helper.find_analysis_problem() if _analyzes_with_ollama() else None
+    for project_id in list(_paused_analyses):
+        try:
+            _continue_paused_analysis(project_id, problem)
+        except (OSError, ValueError, HTTPException) as exc:
+            _LOGGER.warning("Could not continue project %s: %s", project_id, exc)
+
+
+def _continue_paused_analysis(project_id: str, problem: Trouble | None) -> None:
+    path = _project_path(project_id)
+    with _project_lock:
+        project = _read_project(path)
+        if project.get("analysis_status") != "paused":
+            _paused_analyses.discard(project_id)  # The person stopped it or started it again.
+            return
+        if problem is not None:
+            if project.get("analysis_error") != problem.message:
+                trouble = {
+                    "analysis_error": problem.message,
+                    "analysis_error_details": problem.details,
+                }
+                _note(path, lambda project: project.update(trouble))
+            return
+        if project_id in _active_uploads or project.get("story_status") == "running":
+            return  # It continues after that.
+        _update_project(path, _queue_analysis)
+        _paused_analyses.discard(project_id)
+    _jobs.add(ANALYSIS, project_id)
+
+
 @app.post("/api/projects/{project_id}/analyze", status_code=202)
 def start_project_analysis(project_id: str) -> dict:
     path = _project_path(project_id)
-
-    def queue(project: dict) -> None:
-        project["analysis_status"] = "queued"
-        project["analysis_run"] = uuid.uuid4().hex
-        project["analysis_error"] = None
-        project["analysis_error_details"] = None
-        project["analysis_progress"] = {"event": "queued"}
 
     with _project_lock:
         project = _read_project(path)
@@ -706,7 +761,7 @@ def start_project_analysis(project_id: str) -> dict:
             raise HTTPException(status_code=409, detail="Wait for the AI director to finish first")
         if not project.get("media"):
             raise HTTPException(status_code=400, detail="Upload at least one video before analysis")
-        _update_project(path, queue)
+        _update_project(path, _queue_analysis)
     _jobs.add(ANALYSIS, project_id)
     return _read_project(path)
 
@@ -719,7 +774,7 @@ def stop_project_analysis(project_id: str) -> dict:
     """
 
     def stop(project: dict) -> None:
-        if project.get("analysis_status") in ACTIVE_ANALYSIS_STATUSES:
+        if project.get("analysis_status") in {*ACTIVE_ANALYSIS_STATUSES, "paused"}:
             project["analysis_status"] = "stopped"
             project["analysis_progress"] = {
                 **project.get("analysis_progress", {}),

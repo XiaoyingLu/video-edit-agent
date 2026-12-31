@@ -110,7 +110,7 @@ def _make_footage(client: TestClient, projects: Path, tmp_path: Path, monkeypatc
             return True
 
     monkeypatch.setattr(pipeline, "OllamaVisionAnalyzer", Model)
-    monkeypatch.setattr(web_api.ai_helper, "check", lambda: None)
+    monkeypatch.setattr(web_api.ai_helper, "check_for_analysis", lambda: None)
     monkeypatch.setattr(
         pipeline, "detect_scenes", lambda video, *_args, **_kwargs: footage.scenes[video.name]
     )

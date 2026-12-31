@@ -8,7 +8,7 @@ export type FailedVideo = { path: string; reason: string; detail: string };
 
 type Props = {
   status: string;
-  /** Why the last analysis failed. */
+  /** Why the analysis failed or is paused. */
   error: Trouble | null;
   /** What the last finished analysis found. */
   scenes: any[];
@@ -26,7 +26,7 @@ type Props = {
 
 /** How the analysis of the footage is going, or what is needed before there is a film. */
 export function AnalysisStatus({ status, error, scenes, failedVideos, progress, hasFilm, hasMedia, starting, onRetry, onStop, onAddFootage }: Props) {
-  if (["queued", "running", "stopped"].includes(status)) return <AnalysisProgress compact={hasFilm} status={status} progress={progress} starting={starting} onStop={onStop} onContinue={onRetry}/>;
+  if (["queued", "running", "paused", "stopped"].includes(status)) return <AnalysisProgress compact={hasFilm && status !== "paused"} status={status} trouble={status === "paused" ? error : null} progress={progress} starting={starting} onStop={onStop} onContinue={onRetry}/>;
   const failed = status === "failed";
   const undescribed = scenes.filter(scene => scene.problem);
   if (status === "completed" && (undescribed.length || failedVideos.length)) return <Unfinished undescribed={undescribed} failedVideos={failedVideos} starting={starting} onRetry={onRetry}/>;
@@ -61,17 +61,21 @@ function Unfinished({ undescribed, failedVideos, starting, onRetry }: { undescri
 }
 
 /** How far the analysis is, with the button that stops or continues it. */
-function AnalysisProgress({ compact, status, progress, starting, onStop, onContinue }: { /** Leaves the room to the film. */ compact: boolean; status: string; progress: Progress; starting: boolean; onStop: () => void; onContinue: () => void }) {
+function AnalysisProgress({ compact, status, trouble, progress, starting, onStop, onContinue }: { /** Leaves the room to the film. */ compact: boolean; status: string; /** What it waits for. */ trouble: Trouble | null; progress: Progress; starting: boolean; onStop: () => void; onContinue: () => void }) {
   const stopped = status === "stopped";
+  const paused = status === "paused";
+  const { completed_scenes: done, total_scenes: total } = progress;
+  const found = typeof total === "number" && total > 0 ? `${total === 1 ? "1 Scene" : total + " Scenes"} found, ${done ? done : "none"} described. ` : "";
   const line = progressLine(status, progress);
   const percent = percentDone(progress);
-  return <section className={"analysis-card panel" + (compact ? " analysis-compact" : "")} aria-label="Analyzing your footage">
+  return <section className={"analysis-card panel" + (compact ? " analysis-compact" : "") + (paused ? " analysis-paused" : "")} aria-label="Analyzing your footage">
     <div className="analysis-card-heading">
-      {stopped || progress.event === "waiting" ? <CirclePause size={22}/> : <div className="analysis-spinner"/>}
-      <div><h2 aria-live="polite">{line}</h2><p>{stopped ? "What is finished is kept. Continue whenever you like." : progress.event === "waiting" ? (progress.waits_for_export ? "Your video is ready sooner this way. This continues by itself." : "The computer is working on something else first. This continues by itself.") : timeLeft(progress) || "Making sense of your footage"}</p></div>
+      {stopped || paused || progress.event === "waiting" ? <CirclePause size={22}/> : <div className="analysis-spinner"/>}
+      <div><h2 aria-live="polite">{line}</h2><p>{paused ? found + "This continues by itself." : stopped ? "What is finished is kept. Continue whenever you like." : progress.event === "waiting" ? (progress.waits_for_export ? "Your video is ready sooner this way. This continues by itself." : "The computer is working on something else first. This continues by itself.") : timeLeft(progress) || "Making sense of your footage"}</p>
+        {trouble && <><p><MessageText>{trouble.message}</MessageText></p><ErrorDetails lines={trouble.details ? [trouble.details] : []}/></>}</div>
       <button className="secondary-button" disabled={starting} onClick={stopped ? onContinue : onStop}>{stopped ? <Play size={14}/> : <Square size={13}/>}{stopped ? "Continue" : "Stop"}</button>
     </div>
-    <div className={"analysis-meter" + (percent === null && !stopped ? " analysis-meter-unknown" : "")} role="progressbar" aria-label="Analysis" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined} aria-valuetext={line}><i style={percent === null ? undefined : { width: percent + "%" }}/></div>
-    {!stopped && <p className="analysis-reassurance">You can close this tab. Keep your computer awake, and Docker and Ollama open.</p>}
+    <div className={"analysis-meter" + (percent === null && !stopped && !paused ? " analysis-meter-unknown" : "")} role="progressbar" aria-label="Analysis" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined} aria-valuetext={line}><i style={percent === null ? undefined : { width: percent + "%" }}/></div>
+    {!stopped && !paused && <p className="analysis-reassurance">You can close this tab. Keep your computer awake, and Docker and Ollama open.</p>}
   </section>;
 }

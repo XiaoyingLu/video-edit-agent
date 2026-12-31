@@ -278,11 +278,12 @@ def test_a_saved_film_can_be_changed_during_an_analysis(
     expect(page.locator(".strip-clip small")).to_have_text(["2.5s", "2.0s"])
 
 
-def test_a_film_can_be_exported_during_an_analysis_that_then_fails(
+def test_a_film_stays_during_an_analysis_that_waits_for_ollama(
     film: Page,
     ollama: FakeOllama,
     fail_analysis: Callable[[], Path],
     export_video: Callable[[], Download],
+    results_dir: Path,
 ) -> None:
     film.get_by_role("spinbutton", name="OUT").fill("2.5")
     expect(film.get_by_text("All changes saved")).to_be_visible()
@@ -299,8 +300,15 @@ def test_a_film_can_be_exported_during_an_analysis_that_then_fails(
     ollama.stop()
 
     film.get_by_role("button", name="Edit Polish your film").click()
-    expect(film.get_by_text("Analysis needs another try")).to_be_visible(timeout=60_000)
-    expect(film.get_by_role("button", name="Retry analysis")).to_be_enabled()
+    paused = film.get_by_text("Paused until the AI helper is ready")
+    expect(paused).to_be_visible(timeout=60_000)
+    film.screenshot(path=results_dir / "analysis-paused-with-film.png")
+    film.get_by_role("button", name="Play", exact=True).click()  # Nothing covers it.
+    expect(film.locator(".strip-clip small")).to_have_text(["2.5s"])
+    ollama.delay_seconds = 0
+    ollama.start()
+    expect(film.get_by_text("Analysis complete")).to_be_visible(timeout=60_000)
+    expect(paused).to_have_count(0)
     expect(film.locator(".strip-clip small")).to_have_text(["2.5s"])
 
 
