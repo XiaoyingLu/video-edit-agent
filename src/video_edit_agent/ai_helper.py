@@ -107,14 +107,15 @@ def find_analysis_problem() -> Trouble | None:
             return None
     except ModelClientError:
         return find_problem()  # It stopped just now, or else it is too busy to say.
-    install = f"ollama pull {model}"
-    if not _runs_on_a_mac():
-        install = f"docker compose exec ollama {install}"
     return Trouble(
-        f"Analysis needs the model {model}. You can still edit and export. "
-        f"Install it with: {install}",
+        "Analysis needs an AI model that isn't downloaded yet. You can still edit and export.",
         f"Ollama at {OllamaClient().base_url} doesn't have {model}.",
     )
+
+
+def is_used_for_analysis() -> bool:
+    """Whether Ollama describes the Scenes. Another program can do that instead."""
+    return (get_setting("VISION_PROVIDER") or "ollama").strip().lower() == "ollama"
 
 
 def check_for_analysis() -> None:

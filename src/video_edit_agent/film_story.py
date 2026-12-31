@@ -10,14 +10,14 @@ from __future__ import annotations
 import base64
 import json
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 
 from pydantic import BaseModel, Field, ValidationError
 
 from .atomic_io import write_json_atomic
 from .config import get_setting
-from .editing.ollama_client import ModelClient, ModelClientError, OllamaClient
+from .editing.ollama_client import ModelClient, ModelClientError, OllamaClient, is_installed
 from .film_pace import asks_for_filming_order
 from .understanding.schemas import VideoScene
 
@@ -28,7 +28,7 @@ _MAX_SCENES = 40  # About as many notes as fit in the context.
 # The best of the models tried, at both noticing what is going on and writing about it. It is a
 # large download, so without it the footage model looks and a small model writes.
 BEST_MODEL = "gemma4:latest"
-_SMALL_WRITER_MODEL = "granite4.2:3b"
+SMALL_WRITER_MODEL = "granite4.2:3b"
 
 _LOOK_PROMPT = """This is a moment from a home film called "{film}". \
 A friend can't see it and asks "what are they up to?"
@@ -85,17 +85,30 @@ class FilmStoryError(RuntimeError):
     """Raised when the AI director can't make a story from the footage."""
 
 
+class ModelMissingError(FilmStoryError):
+    """Raised when the AI director needs a model that isn't downloaded."""
+
+
+def director_models(installed: Collection[str]) -> tuple[str, str]:
+    """Return the models that should look at the footage and write the story.
+
+    That depends on what is installed, because the best one is optional.
+    """
+    best = BEST_MODEL if BEST_MODEL in installed else None
+    vision = get_setting("VIDEO_STORY_VISION_MODEL") or best or get_setting("OLLAMA_MODEL")
+    writer = get_setting("VIDEO_STORY_MODEL") or best or SMALL_WRITER_MODEL
+    assert vision is not None  # OLLAMA_MODEL has a default.
+    return vision, writer
+
+
 def choose_models(client: OllamaClient) -> tuple[str, str]:
     """Return the models that look at the footage and write the story."""
     installed = client.installed_models()
-    best = BEST_MODEL if BEST_MODEL in installed else None
-    vision = get_setting("VIDEO_STORY_VISION_MODEL") or best or get_setting("OLLAMA_MODEL")
-    writer = get_setting("VIDEO_STORY_MODEL") or best or _SMALL_WRITER_MODEL
-    assert vision is not None  # OLLAMA_MODEL has a default.
+    vision, writer = director_models(installed)
     for model in (vision, writer):
-        if model not in installed:
-            raise FilmStoryError(
-                f"The AI director needs the model {model}. Install it with: ollama pull {model}"
+        if not is_installed(model, installed):
+            raise ModelMissingError(
+                f"The AI director needs the model {model}, which isn't downloaded yet."
             )
     return vision, writer
 

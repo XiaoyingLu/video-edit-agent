@@ -131,7 +131,7 @@ def test_a_missing_model_is_explained(project, monkeypatch) -> None:
         stories = _ask(client, url)
 
     assert stories["status"] == "failed"
-    assert "ollama pull granite4.2:3b" in stories["error"]
+    assert "the model granite4.2:3b, which isn't downloaded yet" in stories["error"]
 
 
 def test_a_failure_keeps_the_earlier_story(project, monkeypatch) -> None:

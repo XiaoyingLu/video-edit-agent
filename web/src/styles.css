@@ -46,6 +46,19 @@
 .analysis-card-heading + .analysis-reassurance { margin-top: 10px; }
 .analysis-card-heading p { margin: 0; color: var(--soft); font-size: 12px; line-height: 1.5; }
 
+/* AI models to download, alone or inside what needs them */
+.model-download { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; text-align: left; }
+.model-download.panel { max-width: 1050px; margin: 0 auto 18px; padding: 16px 18px; }
+.model-download-heading { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; }
+.model-download-heading > div { flex: 1 1 200px; min-width: 0; }
+.model-download-heading > button { flex: none; }
+.model-download h3, .tool-panel .model-download h3 { margin: 0 0 4px; font: 700 14px Manrope, sans-serif; }
+.model-download p, .tool-panel .story-panel .model-download p { margin: 0; color: var(--soft); font-size: 12px; line-height: 1.5; }
+.model-download p[role=alert], .tool-panel .story-panel .model-download p[role=alert] { color: #e8c468; }
+.model-download p + p[role=alert] { margin-top: 6px; }
+.model-download + p { margin-top: 12px; }
+.model-download .analysis-meter { margin: 12px 0 2px; }
+
 /* What is wrong, with the technical error behind "Show details" */
 .trouble-message { display: flex; align-items: flex-start; gap: 12px; max-width: 1050px; margin: 0 auto 18px; padding: 15px 18px; border-color: #6b5a2c; }
 .trouble-message > svg { flex: none; margin-top: 1px; color: #e8c468; }

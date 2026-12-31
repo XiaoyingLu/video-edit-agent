@@ -56,7 +56,7 @@ def _wait_for(trip: Trip, status: str, seconds: float = 20) -> dict:
     ("what", "says"),
     [
         ("stopped", NOT_RUNNING),
-        ("missing model", f"ollama pull {MODEL}"),
+        ("missing model", "isn't downloaded yet"),
         ("old", "Update Ollama."),
     ],
 )
@@ -164,7 +164,7 @@ def test_the_message_changes_with_the_problem(trip) -> None:
 
     trip.ollama.missing_models.add(MODEL)
     trip.ollama.start()
-    wait_until(lambda: MODEL in trip.client.get(trip.url).json()["analysis_error"])
+    wait_until(lambda: MODEL in trip.client.get(trip.url).json()["analysis_error_details"])
     assert trip.client.get(trip.url).json()["analysis_status"] == "paused"
 
 

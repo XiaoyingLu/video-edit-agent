@@ -43,6 +43,9 @@ services:
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3-vl:2b-instruct}
       OLLAMA_MIN_MEMORY_GB: ${OLLAMA_MIN_MEMORY_GB:-}
       VISION_PROVIDER: ${VISION_PROVIDER:-ollama}
+      # Other models for the AI director, if you prefer them.
+      VIDEO_STORY_MODEL: ${VIDEO_STORY_MODEL:-}
+      VIDEO_STORY_VISION_MODEL: ${VIDEO_STORY_VISION_MODEL:-}
     depends_on:
       ollama:
         condition: service_healthy

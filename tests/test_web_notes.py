@@ -262,7 +262,7 @@ def test_without_the_larger_model_the_note_is_kept(film) -> None:
     film.ollama.extra_models.clear()
     stories = _note(film, _answer(_change("slower")))
     assert (stories["status"], stories["note"]) == ("failed", "Change it")
-    assert "ollama pull gemma4:latest" in stories["error"]
+    assert "the model gemma4:latest, which isn't downloaded yet" in stories["error"]
     assert film.questions() == []
 
 

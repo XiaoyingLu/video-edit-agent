@@ -211,7 +211,7 @@ def test_without_ollama_the_draft_waits_for_the_person(film, problem) -> None:
     if problem == "missing model":
         film.ollama.missing_models.add("granite4.2:3b")
         film.make()
-        reason = "ollama pull granite4.2:3b"
+        reason = "the model granite4.2:3b, which isn't downloaded yet"
     else:
         film.ollama.delay_seconds = 0.1
         film.analyze()

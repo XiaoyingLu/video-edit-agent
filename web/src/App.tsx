@@ -21,6 +21,7 @@ import { ProjectLibrary } from "./ProjectLibrary";
 import { StoryPanel, useStories } from "./StoryPanel";
 import { tabTitle } from "./progress";
 import { AiHelperMessage } from "./TroubleMessage";
+import { ModelDownload, useAiModels } from "./ModelDownload";
 import { TopBar } from "./TopBar";
 import { useFoundScenes, WaitingForDraft } from "./WaitingForDraft";
 
@@ -464,11 +465,14 @@ export default function App() {
     };
   }, [isNewDraft]);
 
+  // Something that lacks a model may just have failed.
+  const { models: aiModels, ask: askForModels } = useAiModels(stage !== "Export", analysisStatus + firstDraft?.status + stories?.status);
+
   const title = tabTitle(openName, analysisStatus, analysisProgress, isNewDraft || stories?.new_draft ? "ready" : stories?.status === "running" ? (stories.note ? "noted" : "running") : firstDraft?.status);
   useEffect(() => { document.title = title; }, [title]);
 
   // The server is still working on the first film or on its footage, or carries on by itself later.
-  const working = ["queued", "running", "paused"].includes(analysisStatus) || firstDraft?.status === "running";
+  const working = ["queued", "running", "paused"].includes(analysisStatus) || firstDraft?.status === "running" || !!firstDraft?.needsModel;
   useEffect(() => {
     if (!projectId || !working) return;
     let cancelled = false;
@@ -487,7 +491,7 @@ export default function App() {
           // The film on the page stays, with everything the person is doing. Only its descriptions change.
           found = await loadAnalysis(projectId);
           if (!found) throw new Error("Could not load the analysis");
-        } else if (project.analysis_status === "completed" && project.story_status === "running") {
+        } else if (project.analysis_status === "completed" && (project.story_status === "running" || project.story_status === "failed" && project.story_needs_model)) {
           draft = firstDraftOf(project);
         } else if (project.analysis_status === "completed") {
           await saver?.finish().catch(() => undefined);
@@ -532,7 +536,7 @@ export default function App() {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [projectId, analysisStatus, firstDraft?.status, saver]);
+  }, [projectId, analysisStatus, firstDraft?.status, firstDraft?.needsModel, saver]);
 
   const { exports, start: startExport, cancel: cancelExport } = useExports(projectId, ended => {
     if (ended.status === "completed") announce("Your video is ready. Download it in Export.", false);
@@ -581,9 +585,12 @@ export default function App() {
   };
 
   const tooShort = shortFilmNote(saver?.shortOfFootage ?? null, total);
-  const storyDrafts = stories && <StoryPanel stories={stories} story={story} pictureOf={scenePicture} onNewDraft={analysisStatus === "completed" ? makeNewDraft : undefined} note={note} onTypeNote={typeNote} onGiveNote={analysisStatus === "completed" ? giveTypedNote : undefined} onCancel={cancelNewDraft} onOpenDraft={openNewDraft} busy={cutting} isChanged={() => (saver?.changedByHand ?? true) || !!story?.notes?.length} onEdit={setSavedStory} onGoBack={previous ? goBack : undefined} tooShort={tooShort} isNewDescription={stories.description !== null && stories.description.trim() !== details.brief.trim()}/>;
+  const neededModels = <ModelDownload name="needed" models={aiModels} onAsk={askForModels}/>;
+  const betterDirector = <ModelDownload name="better_director" models={aiModels} onAsk={askForModels}/>;
 
-  const analysisState = <AnalysisStatus status={analysisStatus} error={analysisError} scenes={scenes} failedVideos={failedVideos} progress={analysisProgress} hasFilm={shots.length > 0} hasMedia={hasMedia} starting={startingAnalysis} onRetry={startAnalysis} onStop={stopAnalysis} onAddFootage={() => setStage("Create")}/>;
+  const storyDrafts = stories && <StoryPanel models={<>{neededModels}{betterDirector}</>} stories={stories} story={story} pictureOf={scenePicture} onNewDraft={analysisStatus === "completed" ? makeNewDraft : undefined} note={note} onTypeNote={typeNote} onGiveNote={analysisStatus === "completed" ? giveTypedNote : undefined} onCancel={cancelNewDraft} onOpenDraft={openNewDraft} busy={cutting} isChanged={() => (saver?.changedByHand ?? true) || !!story?.notes?.length} onEdit={setSavedStory} onGoBack={previous ? goBack : undefined} tooShort={tooShort} isNewDescription={stories.description !== null && stories.description.trim() !== details.brief.trim()}/>;
+
+  const analysisState = <AnalysisStatus status={analysisStatus} error={analysisError} models={neededModels} scenes={scenes} failedVideos={failedVideos} progress={analysisProgress} hasFilm={shots.length > 0} hasMedia={hasMedia} starting={startingAnalysis} onRetry={startAnalysis} onStop={stopAnalysis} onAddFootage={() => setStage("Create")}/>;
 
   const stages: { name: Stage; detail: string; icon: typeof Film }[] = [
     { name: "Create", detail: "Add your footage", icon: FolderOpen },
@@ -600,11 +607,12 @@ export default function App() {
         <nav className="stepper" aria-label="Steps">{stages.map((s, i) => <button key={s.name} aria-current={stage === s.name ? "step" : undefined} disabled={busy || s.name !== "Create" && !projectId} className={`step ${stage === s.name ? "current" : ""} ${stages.findIndex(x=>x.name===stage)>i ? "complete" : ""}`} onClick={() => setStage(s.name)}><span className="step-icon">{stages.findIndex(x=>x.name===stage)>i ? <Check size={15}/> : <s.icon size={15}/>}</span><span className="step-copy"><b>{s.name}</b><small>{s.detail}</small></span></button>)}</nav>
 
         {stage === "Create" && <AiHelperMessage helper={aiHelper}/>}
+        {stage === "Create" && aiModels.needed && <ModelDownload panel name="needed" models={aiModels} onAsk={askForModels}/>}
         {stage === "Create" && <CreatePage details={details} onChange={changeDetails} shape={shape} onShape={setShape} open={projectId !== null} hasMedia={hasMedia} files={selectedFiles} onFiles={setSelectedFiles} onProblem={message => announce(message, true)} busy={busy} onCreate={createProject} onAddFootage={addFootage} onContinue={() => setStage("Edit")}/>}
 
         {stage === "Edit" && <>
           {waiting && projectId
-            ? <WaitingForDraft key={projectId} projectId={projectId} progress={firstDraft ? <DraftStatus draft={firstDraft} busy={changingDraft} onOpen={openFirstDraft} onRetry={retryFirstDraft} onSimpleDraft={makeSimpleDraft}/> : analysisState} isRead={firstDraft?.status === "running" || firstDraft?.status === "ready"} description={details.brief} onDescription={brief => changeDetails({ brief })} scenes={foundScenes} watched={watched} onWatch={setWatchedId} film={watchedFilm} shape={shape} urlOf={mediaUrl} copies={copies} volume={previewVolume} onVolume={setPreviewVolume} onWatching={watching => { watchingScene.current = watching; }}/>
+            ? <WaitingForDraft key={projectId} projectId={projectId} progress={firstDraft ? <DraftStatus draft={firstDraft} models={neededModels} busy={changingDraft} onOpen={openFirstDraft} onRetry={retryFirstDraft} onSimpleDraft={makeSimpleDraft}/> : analysisState} isRead={firstDraft?.status === "running" || firstDraft?.status === "ready"} description={details.brief} onDescription={brief => changeDetails({ brief })} scenes={foundScenes} watched={watched} onWatch={setWatchedId} film={watchedFilm} shape={shape} urlOf={mediaUrl} copies={copies} volume={previewVolume} onVolume={setPreviewVolume} onWatching={watching => { watchingScene.current = watching; }}/>
             : analysisState}
           {shots.length > 0 && <EditWorkspace key={projectId + "/" + draftsOpened} tool={tool} onTool={setTool} story={{ description: details.brief, onChangeDescription: () => setStage("Create"), drafts: storyDrafts, story, onEdit: setSavedStory }} shots={shots} scenes={scenes} film={film} shape={shape} urlOf={mediaUrl} copies={copies} volume={previewVolume} onVolume={setPreviewVolume} onPlaying={playing => { playingFilm.current = playing; }} active={active} onActive={setActive} onChange={recut} onDescribeAgain={analysisStatus === "completed" && !startingAnalysis ? startAnalysis : undefined} onAnnounce={message => announce(message, false)} onExport={() => setStage("Export")}/>}
         </>}

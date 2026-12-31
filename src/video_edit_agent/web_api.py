@@ -37,6 +37,7 @@ from pydantic import (
 
 from . import ai_helper
 from .ai_helper import AiHelperError, Trouble
+from .ai_models import ModelDownloads, NotEnoughSpaceError, Offer, OfferName
 from .atomic_io import write_json_atomic
 from .config import get_setting
 from .editing.ollama_client import ModelClientError, OllamaClient
@@ -45,7 +46,14 @@ from .editing.web_transitions import plan_transitions
 from .film_changes import NO_DIFFERENCE, ChangedFilm, change_film
 from .film_draft import Cut, cut_of, cut_story, first_draft, short_of_footage, usable_beats
 from .film_notes import NotePlan, choose_note_models, plan_note
-from .film_story import MIN_BEATS, FilmStoryError, StoryIdea, choose_models, write_film_story
+from .film_story import (
+    MIN_BEATS,
+    FilmStoryError,
+    ModelMissingError,
+    StoryIdea,
+    choose_models,
+    write_film_story,
+)
 from .jobs import JobKind, Jobs, JobStopped, Watch, made_progress
 from .media import discover_videos, probe_video
 from .media_runner import MediaError
@@ -102,12 +110,15 @@ _project_lock = threading.RLock()
 _active_uploads: Counter[str] = Counter()
 # Projects whose analysis waits for the AI helper. It has no job meanwhile, so it holds up nothing.
 _paused_analyses: set[str] = set()
+# Projects whose first draft waits for a model to be downloaded.
+_waiting_drafts: set[str] = set()
+_model_downloads = ModelDownloads(lambda: PROJECTS_DIR)
 _copies = CopyMaker()
 # Exports have their own line, because a story can be written beside one. The oldest always goes
 # first. Analysis waits until there are none, so that the film is ready sooner.
 _exports = Jobs(lambda project_id, change: _note(_project_path(project_id), change))
 _jobs = Jobs(lambda project_id, change: _note(_project_path(project_id), change), ahead=_exports)
-_paused_watch = Watch(lambda: _continue_paused_analyses(), lambda: CHECK_PAUSED_SECONDS)
+_paused_watch = Watch(lambda: _continue_waiting_work(), lambda: CHECK_PAUSED_SECONDS)
 
 
 @asynccontextmanager
@@ -115,9 +126,11 @@ async def _lifespan(_app: FastAPI):
     _jobs.start()
     _exports.start()
     _continue_jobs()
+    _model_downloads.continue_after_restart()
     _paused_watch.start()
     yield
     _paused_watch.close()
+    _model_downloads.close()
     _jobs.close()
     _exports.close()
     _copies.close()
@@ -338,6 +351,10 @@ def _continue_jobs() -> None:
         _paused_analyses.update(
             name for name, project in projects.items() if project.get("analysis_status") == "paused"
         )
+        _waiting_drafts.clear()
+        _waiting_drafts.update(
+            name for name, project in projects.items() if project.get("story_needs_model")
+        )
     # Exports first, so that no analysis begins only to wait for them.
     exporting = {name: _waiting_exports(project) for name, project in projects.items()}
     asked = {name: exports[0]["created_at"] for name, exports in exporting.items() if exports}
@@ -369,6 +386,32 @@ def get_ai_helper() -> dict[str, Trouble | None]:
     """Say what keeps the AI from working now, or else what may go wrong. Editing always works."""
     problem = ai_helper.find_problem()
     return {"problem": problem, "warning": None if problem else ai_helper.find_warning()}
+
+
+@app.get("/api/ai-models")
+def get_ai_models() -> dict[OfferName, Offer | None]:
+    """Say which AI models can be downloaded, how large they are and how far a download is."""
+    return _model_downloads.offers()
+
+
+@app.post("/api/ai-models/{offer}/download", status_code=202)
+def download_ai_models(offer: OfferName) -> dict[OfferName, Offer | None]:
+    """Start a download, or continue one. It goes on without the page."""
+    PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        _model_downloads.start(offer)
+    except AiHelperError as exc:
+        raise HTTPException(status_code=409, detail=exc.trouble.message) from exc
+    except NotEnoughSpaceError as exc:
+        raise HTTPException(status_code=507, detail=str(exc)) from exc
+    return _model_downloads.offers()
+
+
+@app.post("/api/ai-models/{offer}/stop")
+def stop_ai_models(offer: OfferName) -> dict[OfferName, Offer | None]:
+    """Stop a download. The next one goes on from there."""
+    _model_downloads.stop(offer)
+    return _model_downloads.offers()
 
 
 @app.get("/api/projects/{project_id}/capabilities")
@@ -655,7 +698,7 @@ def _run_project_analysis(project_id: str, pause_point: Callable[[], None]) -> N
             extend=_analysis_to_extend(path),
             progress_callback=report,
             check_memory=False,
-            check_model=ai_helper.check_for_analysis if _analyzes_with_ollama() else None,
+            check_model=ai_helper.check_for_analysis if ai_helper.is_used_for_analysis() else None,
         )
         # Before the result is saved, so that a restart meanwhile continues from the checkpoint.
         measure_videos(
@@ -699,10 +742,6 @@ def _run_project_analysis(project_id: str, pause_point: Callable[[], None]) -> N
         )
 
 
-def _analyzes_with_ollama() -> bool:
-    return (get_setting("VISION_PROVIDER") or "ollama").strip().lower() == "ollama"
-
-
 def _queue_analysis(project: dict) -> None:
     project["analysis_status"] = "queued"
     project["analysis_run"] = uuid.uuid4().hex
@@ -711,11 +750,37 @@ def _queue_analysis(project: dict) -> None:
     project["analysis_progress"] = {"event": "queued"}
 
 
+def _continue_waiting_work() -> None:
+    _continue_paused_analyses()
+    _continue_waiting_drafts()
+
+
+def _continue_waiting_drafts() -> None:
+    """Make the first drafts that needed a model, once it is downloaded."""
+    if not _waiting_drafts or _missing_for_director():
+        return
+    for project_id in list(_waiting_drafts):
+        try:
+            path = _project_path(project_id)
+            with _project_lock:
+                _waiting_drafts.discard(project_id)
+                project = _read_project(path)
+                # The person may have tried again, or chosen a simple draft.
+                waits = project.get("story_needs_model") and project.get("story_status") == "failed"
+                can_start = waits and project.get("analysis_status") == "completed"
+                if not can_start or not _director_makes_first_draft(path):
+                    continue
+                _update_project(path, _start_story)
+            _jobs.add(STORY, project_id)
+        except (OSError, ValueError, HTTPException) as exc:
+            _LOGGER.warning("Could not make a draft for project %s: %s", project_id, exc)
+
+
 def _continue_paused_analyses() -> None:
     """Continue the analyses that wait for the AI helper, once it can work."""
     if not _paused_analyses:
         return
-    problem = ai_helper.find_analysis_problem() if _analyzes_with_ollama() else None
+    problem = ai_helper.find_analysis_problem() if ai_helper.is_used_for_analysis() else None
     for project_id in list(_paused_analyses):
         try:
             _continue_paused_analysis(project_id, problem)
@@ -927,6 +992,7 @@ def _start_story(project: dict, note: str | None = None) -> None:
         story_progress=None,
         story_error=None,
         story_error_details=None,
+        story_needs_model=False,
         story_run=uuid.uuid4().hex,
         new_draft=None,
     )
@@ -1022,15 +1088,20 @@ def _direct(project_id: str, pause_point: Callable[[], None]) -> None:
         error: str | None = None,
         new_draft: str | None = None,
         details: str | None = None,
+        needs_model: bool = False,
     ) -> None:
-        update(
-            lambda project: project.update(
+        def change(project: dict) -> None:
+            project.update(
                 story_status=status,
                 story_error=error,
                 story_error_details=details,
+                story_needs_model=needs_model,
                 new_draft=new_draft,
             )
-        )
+            if needs_model:
+                _waiting_drafts.add(project_id)
+
+        update(change)
 
     if note is None:
         _write_director_story(path, pause_point, update, report, finish)
@@ -1194,8 +1265,8 @@ def _write_director_story(
         if trouble:
             finish("failed", trouble.message, details=trouble.details)
             return
-        missing = _missing_for_director()
-        finish("failed", missing) if missing else fail(str(exc))
+        missing = str(exc) if isinstance(exc, ModelMissingError) else _missing_for_director()
+        finish("failed", missing, needs_model=True) if missing else fail(str(exc))
     except Exception:
         _LOGGER.exception("Could not write a story for project %s", path.name)
         fail("Something went wrong while the AI director was working. Try again.")

@@ -101,6 +101,7 @@ def editor_url(ollama: FakeOllama, tmp_path: Path) -> Iterator[str]:
         "VIDEO_PROJECTS_DIR": str(tmp_path / "projects"),
         "VISION_PROVIDER": "ollama",
         "OLLAMA_BASE_URL": ollama.url,
+        "OLLAMA_REGISTRY_URL": ollama.url,
         # The model is fake, so it needs none of the memory a real one would.
         "OLLAMA_MIN_MEMORY_GB": "0.01",
     }
