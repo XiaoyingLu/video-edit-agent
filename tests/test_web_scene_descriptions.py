@@ -72,14 +72,15 @@ class Trip:
             time.sleep(0.02)
 
     def analyze_until_ollama_stops(self) -> dict:
-        """Stop Ollama while it is asked about the second Scene, and return the project."""
+        """Stop Ollama while it is asked about the second Scene, and then stop the analysis."""
         self.ollama.delay_seconds = 0.3
         assert self.client.post(f"{self.url}/analyze").status_code == 202
         while len(self.questions()) < 2:
             time.sleep(0.02)
         self.ollama.stop()
-        while (project := self.client.get(self.url).json())["analysis_status"] == "running":
+        while self.client.get(self.url).json()["analysis_status"] != "paused":
             time.sleep(0.02)
+        project = self.client.post(f"{self.url}/analysis/stop").json()
         self.ollama.start()
         self.ollama.requests.clear()
         return project
@@ -150,16 +151,6 @@ def test_another_chosen_model_is_kept(trip, monkeypatch) -> None:
     trip.analyze()
 
     assert {question["model"] for question in trip.questions()} == {"my-vision:7b"}
-
-
-def test_a_missing_model_says_how_to_install_it(trip) -> None:
-    trip.ollama.missing_models.add("qwen3-vl:2b-instruct")
-    trip.add_footage()
-
-    project = trip.analyze()
-
-    assert project["analysis_status"] == "failed"
-    assert "ollama pull qwen3-vl:2b-instruct" in project["analysis_error"]
 
 
 @pytest.mark.parametrize(
@@ -289,17 +280,6 @@ def test_an_analysis_where_every_video_fails_names_them(trip) -> None:
         assert part in project["analysis_error"]
 
 
-def test_a_stopped_ollama_fails_the_analysis_and_not_the_scenes_left(trip) -> None:
-    trip.add_footage()
-    project = trip.analyze_until_ollama_stops()
-    assert project["analysis_status"] == "failed"
-    assert "The AI helper" in project["analysis_error"]
-
-    assert trip.analyze()["analysis_status"] == "completed"
-    assert len(trip.questions()) == 1
-    assert [scene["problem"] for scene in trip.found()["scenes"]] == [None, None]
-
-
 def test_a_finished_analysis_saves_the_first_draft_without_an_open_page(trip) -> None:
     trip.ollama.first_answers = [BAD, BAD]
     trip.add_footage()
@@ -406,7 +386,7 @@ def test_an_analysis_interrupted_with_the_old_default_model_can_still_finish(
 ) -> None:
     trip.add_footage()
     monkeypatch.setenv("OLLAMA_MODEL", "qwen2.5vl:3b")
-    assert trip.analyze_until_ollama_stops()["analysis_status"] == "failed"
+    assert trip.analyze_until_ollama_stops()["analysis_status"] == "stopped"
 
     monkeypatch.delenv("OLLAMA_MODEL")
     assert trip.analyze()["analysis_status"] == "completed"

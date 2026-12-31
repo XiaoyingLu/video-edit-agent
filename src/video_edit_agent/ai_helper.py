@@ -96,6 +96,34 @@ def check() -> None:
         raise AiHelperError(problem)
 
 
+def find_analysis_problem() -> Trouble | None:
+    """Ask Ollama whether it can describe Scenes now, which also needs the vision model."""
+    problem = find_problem()
+    if problem is not None:
+        return problem
+    model = get_setting("OLLAMA_MODEL") or DEFAULT_OLLAMA_MODEL
+    try:
+        if OllamaClient().has_model(model):
+            return None
+    except ModelClientError:
+        return find_problem()  # It stopped just now, or else it is too busy to say.
+    install = f"ollama pull {model}"
+    if not _runs_on_a_mac():
+        install = f"docker compose exec ollama {install}"
+    return Trouble(
+        f"Analysis needs the model {model}. You can still edit and export. "
+        f"Install it with: {install}",
+        f"Ollama at {OllamaClient().base_url} doesn't have {model}.",
+    )
+
+
+def check_for_analysis() -> None:
+    """Raise AiHelperError if no Scene could be described now."""
+    problem = find_analysis_problem()
+    if problem is not None:
+        raise AiHelperError(problem)
+
+
 def explain(error: BaseException) -> Trouble | None:
     """Say what happened to the AI helper, if that is why something failed."""
     for cause in _causes(error):

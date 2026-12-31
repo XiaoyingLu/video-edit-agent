@@ -210,6 +210,23 @@ class OllamaClient:
         """Whether a model is in memory."""
         return bool(self._look_up("/api/ps", "models"))
 
+    def has_model(self, model: str) -> bool:
+        """Whether a model has been downloaded, or ModelClientError soon without an answer."""
+        request = Request(
+            f"{self.base_url}/api/show",
+            data=json.dumps({"model": model}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urlopen(request, timeout=CHECK_TIMEOUT_SECONDS):
+                return True
+        except HTTPError as exc:
+            return exc.code != 404  # Another error doesn't say that it is missing.
+        except OSError as exc:
+            raise ModelClientError(
+                f"Could not reach Ollama at {self.base_url}/api/show: {exc}", endpoint="/api/show"
+            ) from exc
+
     def _look_up(self, endpoint: str, name: str) -> object:
         try:
             with urlopen(f"{self.base_url}{endpoint}", timeout=CHECK_TIMEOUT_SECONDS) as response:

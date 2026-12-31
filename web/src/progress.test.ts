@@ -16,6 +16,14 @@ test("one plain line says what is happening", () => {
   assert.equal(progressLine("queued", { event: "waiting", completed_scenes: 5, total_scenes: 20 }), "Waiting for its turn");
   assert.equal(progressLine("queued", { event: "waiting", waits_for_export: true }), "Paused while your film exports");
   assert.equal(progressLine("stopped", { event: "stopped" }), "Stopped");
+  assert.equal(progressLine("paused", { event: "paused", completed_scenes: 5, total_scenes: 20 }), "Paused until the AI helper is ready");
+});
+
+test("nothing is said to be described while the AI helper can't work", () => {
+  const without = (details: Record<string, unknown>) => progressLine("running", running({ is_describing: false, ...details }));
+  assert.equal(without({ is_finding: true, completed_scenes: 0, total_scenes: 0 }), "Finding Scenes");
+  assert.equal(without({ is_finding: true, completed_scenes: 2, total_scenes: 5 }), "Looking for more Scenes");
+  assert.equal(without({ completed_scenes: 2, total_scenes: 5 }), "Waiting for the AI helper");
 });
 
 test("the bar covers the whole analysis", () => {
@@ -41,6 +49,7 @@ test("the browser tab says how far it is", () => {
   assert.equal(tabTitle("Trip", "queued", { event: "queued" }), "Getting ready · Trip");
   assert.equal(tabTitle("Trip", "queued", { event: "waiting", share_done: 0.5 }), "Waiting · Trip");
   assert.equal(tabTitle("Trip", "queued", { event: "waiting", waits_for_export: true }), "Paused · Trip");
+  assert.equal(tabTitle("Trip", "paused", { event: "paused", share_done: 0.5 }), "Paused · Trip");
   assert.equal(tabTitle("Trip", "stopped", { event: "stopped", share_done: 0.5 }), "Stopped · Trip");
   assert.equal(tabTitle("Trip", "completed", { event: "completed" }), "Frame — AI Video Editor");
   assert.equal(tabTitle("", "not_started", {}), "Frame — AI Video Editor");

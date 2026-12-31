@@ -94,37 +94,6 @@ def test_little_memory_does_not_stop_an_analysis(trip, little_memory) -> None:
     assert trip.analyze()["analysis_status"] == "completed"
 
 
-@pytest.mark.parametrize("trouble", ["stopped", "old"])
-def test_an_analysis_checks_the_ai_helper_first(trip, trouble) -> None:
-    trip.add_footage()
-    if trouble == "stopped":
-        trip.ollama.stop()
-    else:
-        trip.ollama.version = "0.24.0"
-
-    project = trip.analyze()
-    assert project["analysis_status"] == "failed"
-    expected = NOT_RUNNING if trouble == "stopped" else "Update Ollama."
-    assert project["analysis_error"].startswith(expected)
-    assert project["analysis_error_details"]
-    assert trip.questions() == []
-
-    if trouble == "stopped":
-        trip.ollama.start()
-    trip.ollama.version = "0.30.0"
-    project = trip.analyze()
-    assert project["analysis_status"] == "completed"
-    assert (project["analysis_error"], project["analysis_error_details"]) == (None, None)
-
-
-def test_an_ai_helper_that_stops_during_an_analysis_is_named(trip) -> None:
-    trip.add_footage()
-    project = trip.analyze_until_ollama_stops()
-    assert "The AI helper" in project["analysis_error"]
-    assert "/api/chat" not in project["analysis_error"]
-    assert "/api/chat" in project["analysis_error_details"]
-
-
 @pytest.mark.parametrize(
     "error",
     [

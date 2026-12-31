@@ -9,12 +9,14 @@ const numberOf = (progress: Progress, name: string) => typeof progress[name] ===
 
 export const progressLine = (status: string, progress: Progress) => {
   if (status === "stopped") return "Stopped";
+  if (status === "paused") return "Paused until the AI helper is ready";
   if (progress.event === "waiting") return progress.waits_for_export ? "Paused while your film exports" : "Waiting for its turn";
   if (progress.event === "rating_moments") return "Choosing the best moments";
   if (typeof progress.total_scenes !== "number") return "Getting ready";
   const total = progress.total_scenes;
   const done = numberOf(progress, "completed_scenes");
-  if (progress.is_finding && done >= total) return total ? "Looking for more Scenes" : "Finding Scenes";
+  if (progress.is_finding && (done >= total || progress.is_describing === false)) return total ? "Looking for more Scenes" : "Finding Scenes";
+  if (progress.is_describing === false) return "Waiting for the AI helper";
   return "Describing Scene " + Math.min(done + 1, total) + " of " + total + (progress.is_finding ? " found so far" : "");
 };
 
@@ -52,8 +54,8 @@ export const tabTitle = (name: string, status: string, progress: Progress, /** H
   if (name && draft === "noted") return "Changing the film · " + name;
   if (name && draft === "ready") return "Draft ready · " + name;
   if (name && draft === "running") return "Writing the story · " + name;
-  if (!name || !["queued", "running", "stopped"].includes(status)) return PLAIN_TITLE;
+  if (!name || !["queued", "running", "paused", "stopped"].includes(status)) return PLAIN_TITLE;
   const percent = percentDone(progress);
-  const state = status === "stopped" ? "Stopped" : progress.event === "waiting" ? (progress.waits_for_export ? "Paused" : "Waiting") : percent === null ? "Getting ready" : percent + "%";
+  const state = status === "stopped" ? "Stopped" : status === "paused" ? "Paused" : progress.event === "waiting" ? (progress.waits_for_export ? "Paused" : "Waiting") : percent === null ? "Getting ready" : percent + "%";
   return state + " · " + name;
 };

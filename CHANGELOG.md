@@ -8,9 +8,15 @@ semantic-versioning history.
 
 ## Unreleased
 
+- Analysis no longer fails without the AI helper. It finds every Scene and its pictures, then
+  pauses and says why: Ollama isn't running, is too old or doesn't have the model. It looks again
+  every few seconds and carries on by itself, without repeating anything. The same happens if
+  Ollama stops partway, so a stopped Ollama never leaves Scenes without a description. A paused
+  analysis stays paused after a restart, can be stopped, and holds up no other project and no
+  export. In the web API, a project's `analysis_status` is then `paused`.
 - Create says when the AI helper, Ollama, isn't running or is too old, before a long upload, and
   what to do about it. The message goes by itself once that is fixed, and blocks nothing. Each
-  analysis, story and note checks again before it starts. If a model runs out of memory, the
+  story and note checks again before it starts. If a model runs out of memory, the
   message says so and what to do. Technical errors are behind "Show details", with a button to copy
   them. In the browser editor, too little memory no longer stops an analysis: on Windows and Linux
   it is a warning, and on a Mac nothing is said, because only Docker's memory can be seen there.

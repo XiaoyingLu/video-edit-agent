@@ -40,19 +40,21 @@ def test_a_stopped_ai_helper_is_named_until_it_runs_again(
     assert ollama.url in page.evaluate("navigator.clipboard.readText()")
     page.screenshot(path=results_dir / "ai-helper-details.png")
 
-    # It blocks nothing: a project can be made, and its analysis says the same.
+    # It blocks nothing: a project can be made, and its Scenes are found.
     create_project(make_footage("a.mp4", ["red", "blue"], seconds=2))
-    expect(page.get_by_text("Analysis needs another try")).to_be_visible(timeout=60_000)
-    expect(page.get_by_text("The AI helper isn't running").first).to_be_visible()
-    page.screenshot(path=results_dir / "analysis-without-ai-helper.png")
+    analysis = page.get_by_role("region", name="Analyzing your footage")
+    expect(analysis).to_contain_text("Paused until the AI helper is ready", timeout=60_000)
+    expect(analysis).to_contain_text("2 Scenes found, none described. This continues by itself.")
+    expect(analysis).to_contain_text("The AI helper isn't running")
+    page.screenshot(path=results_dir / "analysis-paused.png")
 
     page.get_by_role("button", name="Create Add your footage").click()
     expect(message).to_be_visible()
     ollama.start()
     expect(message).to_have_count(0, timeout=CHECK_TIMEOUT_MS)
 
+    # The analysis carries on without being asked, and makes the film.
     page.get_by_role("button", name="Edit Polish your film").click()
-    page.get_by_role("button", name="Retry analysis").click()
     expect(page.locator(".strip-clip").first).to_be_visible(timeout=60_000)
 
 

@@ -177,7 +177,7 @@ def test_a_film_without_clips_can_get_one_back(
     expect(page.locator(".strip-clip")).to_have_count(1)
 
 
-def test_a_failed_first_analysis_can_be_retried_in_edit(
+def test_a_first_analysis_waits_in_edit_until_ollama_is_back(
     page: Page,
     ollama: FakeOllama,
     make_footage: Callable[..., Path],
@@ -188,11 +188,10 @@ def test_a_failed_first_analysis_can_be_retried_in_edit(
     expect(page.get_by_role("progressbar", name="Analysis")).to_be_visible()
     ollama.stop()
 
-    expect(page.get_by_text("Analysis needs another try")).to_be_visible(timeout=60_000)
-    expect(page.get_by_role("alert")).to_contain_text("The AI helper")
+    analysis = page.get_by_role("region", name="Analyzing your footage")
+    expect(analysis).to_contain_text("Paused until the AI helper is ready", timeout=60_000)
     expect(page.get_by_text("Could not reach Ollama")).to_be_hidden()
     page.get_by_text("Show details").click()
     expect(page.get_by_text("Could not reach Ollama")).to_be_visible()
+    ollama.delay_seconds = 0
     ollama.start()
-    page.get_by_role("button", name="Retry analysis").click()
-    expect(page.get_by_text("Footage analysis started")).to_be_visible()

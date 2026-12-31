@@ -138,6 +138,8 @@ class FakeOllama:
                 answer = json.dumps(_example(payload["format"]))
             message = {"role": "assistant", "content": answer}
             return 200, {"model": model, "message": message, "done": True}
+        if path == "/api/show":
+            return 200, {"details": {}}
         if path == "/api/generate":
             return 200, {"model": model, "response": "", "done": True}
         return 404, {"error": f"The fake Ollama server has no {path}"}

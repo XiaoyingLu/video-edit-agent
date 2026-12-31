@@ -295,6 +295,7 @@
 .analysis-compact .analysis-meter { grid-area: 1 / 2; margin: 0; }
 .analysis-compact .analysis-reassurance { grid-column: 1 / -1; }
 .analysis-compact + .workspace .film-preview { --screen-height: clamp(220px, 100vh - 525px, 720px); }
+.analysis-paused + .workspace .film-preview { --screen-height: clamp(220px, 100vh - 645px, 720px); }
 
 /* Before the first draft: the Scenes found so far, beside the progress and the Scene being watched. */
 .waiting-workspace { grid-template-columns: 422px minmax(0, 1fr); }

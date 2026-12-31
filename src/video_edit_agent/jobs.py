@@ -60,6 +60,28 @@ class _Job:
     thread: threading.Thread | None = field(default=None, repr=False)
 
 
+class Watch:
+    """Calls a function every few seconds while the server runs, one call at a time."""
+
+    def __init__(self, look: Callable[[], None], seconds: Callable[[], float]) -> None:
+        self._look, self._seconds = look, seconds
+        self._closed = threading.Event()
+
+    def start(self) -> None:
+        self._closed = threading.Event()  # An earlier thread keeps its own, and ends.
+        threading.Thread(target=self._work, args=(self._closed,), name="watch", daemon=True).start()
+
+    def close(self) -> None:
+        self._closed.set()
+
+    def _work(self, closed: threading.Event) -> None:
+        while not closed.wait(self._seconds()):
+            try:
+                self._look()
+            except Exception:
+                _LOGGER.exception("Could not check whether work can go on")
+
+
 def _change_crashes(project: dict, kind: JobKind, change: int) -> None:
     crashes = project.setdefault("job_crashes", {})
     crashes[kind.name] = max(0, crashes.get(kind.name, 0) + change)
