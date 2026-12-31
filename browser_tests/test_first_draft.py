@@ -106,7 +106,7 @@ def test_a_draft_waits_while_someone_watches_a_scene(
     expect(page).to_have_title("Frame — AI Video Editor")
 
 
-def test_without_a_model_people_can_try_again_or_make_a_simple_draft(
+def test_without_a_model_people_can_make_a_simple_draft(
     page: Page,
     ollama: FakeOllama,
     make_footage: Callable[..., Path],
@@ -116,16 +116,14 @@ def test_without_a_model_people_can_try_again_or_make_a_simple_draft(
     ollama.missing_models.add("granite4.2:3b")
     create_project(make_footage("a.mp4", COLORS, seconds=2))
     problem = page.get_by_role("region", name="Your first draft")
-    expect(problem).to_contain_text("ollama pull granite4.2:3b", timeout=DRAFT_TIMEOUT_MS)
+    expect(problem).to_contain_text("needs the model granite4.2:3b", timeout=DRAFT_TIMEOUT_MS)
     page.screenshot(path=results_dir / "director-missing.png")
 
-    # It is still there after a reload, and after another try without the model.
+    # It is still there after a reload.
     page.reload()
     page.get_by_role("button", name="All projects").click()
     page.get_by_text("Tiny film").first.click()
-    problem.get_by_role("button", name="Try again").click()
-    expect(problem.get_by_role("heading", name="is getting ready")).to_be_visible()
-    expect(problem).to_contain_text("ollama pull granite4.2:3b", timeout=30_000)
+    expect(problem).to_contain_text("needs the model granite4.2:3b", timeout=30_000)
 
     problem.get_by_role("button", name="Make a simple draft").click()
     expect(page.locator(".strip-clip")).to_have_count(4)

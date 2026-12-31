@@ -105,7 +105,7 @@ def test_a_note_that_cannot_be_followed_is_kept(
     # The same without the model it needs.
     ollama.extra_models.clear()
     _send(page, "Make it calmer")
-    expect(problem).to_contain_text("ollama pull gemma4:latest", timeout=30_000)
+    expect(problem).to_contain_text("needs the model gemma4:latest", timeout=30_000)
     expect(box).to_have_value("Make it calmer")
 
 

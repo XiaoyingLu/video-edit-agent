@@ -14,17 +14,11 @@ Open http://localhost:5173. The API is also available at http://localhost:8000/a
 
 Projects and uploaded source files are stored under `./projects/<project-id>/` on the host, because the repository is mounted at `/workspace` inside the API container. The API never overwrites an existing uploaded filename; it adds a short suffix when needed. Multi-file uploads are staged as a batch and committed only after every file passes validation and size checks; a failed batch leaves no partial source files or project-media entries. Analysis artifacts, representative frames and the preview's small copies are stored inside each project's `.video-agent/` directory; source videos are never modified.
 
-On a Mac, the API uses the Ollama app running on the Mac. Before the first analysis, start Ollama (0.30.0 or newer) and pull the configured vision model:
+On a Mac, the API uses the Ollama app running on the Mac. Start Ollama (0.30.0 or newer) before the first analysis.
 
-```bash
-ollama pull qwen3-vl:2b-instruct
-```
+On Windows and Linux, Ollama runs in Docker. Copy `.env.example` to `.env` and uncomment `COMPOSE_PROFILES` and `COMPOSE_OLLAMA_URL`. Compose then starts Ollama with the API.
 
-On Windows and Linux, Ollama runs in Docker. Copy `.env.example` to `.env` and uncomment `COMPOSE_PROFILES` and `COMPOSE_OLLAMA_URL`. Compose then starts Ollama with the API, and you pull the model with:
-
-```bash
-docker compose exec ollama ollama pull qwen3-vl:2b-instruct
-```
+The editor offers the AI models that are missing, with their size, and downloads them after one click: about 4.2 GB for the default ones. The download continues without the page and after a restart, and work that waits for a model then starts by itself. If you set `OLLAMA_MODEL`, `VIDEO_STORY_MODEL` or `VIDEO_STORY_VISION_MODEL` in `.env`, the editor offers those instead. `gemma4` (6.6 GB) is offered separately as "Better AI director". It is optional, except for notes to the director. The web API has all of this at `/api/ai-models`.
 
 If Ollama isn't running or is too old, Create says so until it is fixed. You can still edit and export. An analysis finds the Scenes anyway, then pauses and carries on by itself once Ollama and the model are there.
 

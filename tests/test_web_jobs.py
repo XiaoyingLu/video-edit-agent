@@ -41,6 +41,7 @@ class Editor:
                 "VIDEO_PROJECTS_DIR": str(self.projects),
                 "VISION_PROVIDER": "ollama",
                 "OLLAMA_BASE_URL": ollama.url,
+                "OLLAMA_REGISTRY_URL": ollama.url,
                 "OLLAMA_MODEL": "qwen3-vl:2b-instruct",
                 "OLLAMA_MIN_MEMORY_GB": "0.01",
             },

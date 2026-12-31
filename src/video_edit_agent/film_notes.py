@@ -14,9 +14,9 @@ from typing import get_args
 from pydantic import BaseModel, Field, ValidationError
 
 from .config import get_setting
-from .editing.ollama_client import ModelClient, ModelClientError, OllamaClient
+from .editing.ollama_client import ModelClient, ModelClientError, OllamaClient, is_installed
 from .film_changes import ABOUT_FOOTAGE, Change, ChangedFilm, ChangeKind
-from .film_story import BEST_MODEL, FilmStoryError, look_at_scenes
+from .film_story import BEST_MODEL, FilmStoryError, ModelMissingError, look_at_scenes
 from .understanding.schemas import VideoScene
 
 # How many Scenes the model reads at a time. With more, it loses track of them.
@@ -120,10 +120,10 @@ def choose_note_models(client: OllamaClient) -> tuple[str, str]:
     vision = get_setting("VIDEO_STORY_VISION_MODEL") or BEST_MODEL
     writer = get_setting("VIDEO_STORY_MODEL") or BEST_MODEL
     for model in (vision, writer):
-        if model not in installed:
-            raise FilmStoryError(
-                f"To follow notes, the AI director needs the model {model}. Smaller ones often "
-                f"misunderstand them. Install it with: ollama pull {model}"
+        if not is_installed(model, installed):
+            raise ModelMissingError(
+                f"To follow notes, the AI director needs the model {model}, which isn't "
+                "downloaded yet. Smaller ones often misunderstand them."
             )
     return vision, writer
 

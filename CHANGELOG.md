@@ -8,6 +8,14 @@ semantic-versioning history.
 
 ## Unreleased
 
+- The editor downloads the AI models that are missing, so nobody has to type commands. It shows them
+  as one item with their size, such as "AI models, 4.2 GB", on Create and where they are needed, and
+  downloads nothing before the click. One progress bar covers them all. The download goes on without
+  the page, waits for Ollama if that stops, and continues where it was, also after a restart. It is
+  refused only when it clearly won't fit, and then says how much space is needed and free. An
+  analysis or first draft that waited for a model starts by itself. People who set other models are
+  offered those. `gemma4` is offered separately as "Better AI director", which is optional. The web
+  API has the downloads at `/api/ai-models`.
 - Analysis no longer fails without the AI helper. It finds every Scene and its pictures, then
   pauses and says why: Ollama isn't running, is too old or doesn't have the model. It looks again
   every few seconds and carries on by itself, without repeating anything. The same happens if

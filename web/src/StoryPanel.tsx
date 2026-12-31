@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { MessageSquare, RefreshCw, Sparkles, Undo2 } from "lucide-react";
 import { sendToSave } from "./autoSaver";
 import type { NewDraft } from "./editSaver";
@@ -80,6 +80,8 @@ export function useStories(projectId: string | null, /** Whether the page shows 
 
 type Props = {
   stories: Stories;
+  /** Offers the AI models that the director lacks, or that make it better. */
+  models: ReactNode;
   story: AcceptedStory | null;
   pictureOf: (sceneId: string) => string;
   /** Missing when the last analysis has not finished, because a draft needs it. */
@@ -103,7 +105,7 @@ type Props = {
   isNewDescription: boolean;
 };
 
-export function StoryPanel({ stories, story, pictureOf, onNewDraft, note, onTypeNote, onGiveNote, onCancel, onOpenDraft, busy, isChanged, onEdit, onGoBack, tooShort, isNewDescription }: Props) {
+export function StoryPanel({ stories, models, story, pictureOf, onNewDraft, note, onTypeNote, onGiveNote, onCancel, onOpenDraft, busy, isChanged, onEdit, onGoBack, tooShort, isNewDescription }: Props) {
   const { status, progress, error, new_draft: ready } = stories;
   const [warning, setWarning] = useState(false);
   const running = status === "running";
@@ -152,6 +154,7 @@ export function StoryPanel({ stories, story, pictureOf, onNewDraft, note, onType
         <button className="secondary-button" disabled={!onGiveNote || busy || !note.trim()}><MessageSquare size={14}/> Send the note</button>
       </form>}
     </section>}
+    {models}
   </div>;
 }
 

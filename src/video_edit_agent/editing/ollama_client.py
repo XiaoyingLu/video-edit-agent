@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 import re
 import time
+from collections.abc import Collection, Iterator
+from http.client import HTTPException
 from typing import Protocol
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -19,6 +21,8 @@ LONG_CONTEXT_CHAT_TIMEOUT_SECONDS = 600
 EMBED_TIMEOUT_SECONDS = 180
 CONTROL_TIMEOUT_SECONDS = 30
 CHECK_TIMEOUT_SECONDS = 5
+# Ollama says nothing while it checks a large model that it has downloaded.
+PULL_TIMEOUT_SECONDS = 300
 MAX_RETRIES = 1
 RETRY_DELAY_SECONDS = 0.5
 _RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
@@ -27,6 +31,16 @@ _OUT_OF_MEMORY = re.compile(
     r"out ?of ?memory|insufficient memory|more system memory|unable to allocate|signal: killed",
     re.IGNORECASE,
 )
+
+
+def full_name(model: str) -> str:
+    """Return a model's name as Ollama lists it, with a version."""
+    return model if ":" in model.rsplit("/", 1)[-1] else f"{model}:latest"
+
+
+def is_installed(model: str, installed: Collection[str]) -> bool:
+    """Whether a model is in Ollama's list, however it is written."""
+    return full_name(model) in installed
 
 
 class ModelClientError(RuntimeError):
@@ -227,6 +241,46 @@ class OllamaClient:
                 f"Could not reach Ollama at {self.base_url}/api/show: {exc}", endpoint="/api/show"
             ) from exc
 
+    def modelfile(self, model: str) -> str:
+        """Return Ollama's description of a model, which names the files it is in."""
+        return str(self._request("/api/show", {"model": model}, CHECK_TIMEOUT_SECONDS)["modelfile"])
+
+    def pull(self, model: str, runner: str | None = None) -> Iterator[dict]:
+        """Download a model, and yield what Ollama says about how far it is.
+
+        Leaving the loop interrupts the download. Raises ModelClientError if it fails.
+        """
+        payload = {"model": model, **({"runner": runner} if runner else {})}
+        request = Request(
+            f"{self.base_url}/api/pull",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urlopen(request, timeout=PULL_TIMEOUT_SECONDS) as response:
+                for content in response:
+                    line = json.loads(content)
+                    if "error" in line:
+                        raise ModelClientError(
+                            f"Ollama could not download {model}: {line['error']}",
+                            endpoint="/api/pull",
+                        )
+                    yield line
+                    if line.get("status") == "success":
+                        return
+        except HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            raise ModelClientError(
+                f"Ollama could not download {model}: {detail}",
+                status_code=exc.code,
+                endpoint="/api/pull",
+            ) from exc
+        except (OSError, HTTPException, ValueError) as exc:
+            raise ModelClientError(
+                f"Could not reach Ollama at {self.base_url}/api/pull: {exc}", endpoint="/api/pull"
+            ) from exc
+        raise ModelClientError(f"Ollama stopped while it downloaded {model}.", endpoint="/api/pull")
+
     def _look_up(self, endpoint: str, name: str) -> object:
         try:
             with urlopen(f"{self.base_url}{endpoint}", timeout=CHECK_TIMEOUT_SECONDS) as response:
@@ -236,10 +290,10 @@ class OllamaClient:
                 f"Could not reach Ollama at {self.base_url}{endpoint}: {exc}", endpoint=endpoint
             ) from exc
 
-    def installed_models(self) -> set[str]:
+    def installed_models(self, *, timeout_seconds: int = CONTROL_TIMEOUT_SECONDS) -> set[str]:
         """Return the names of the models that have been downloaded."""
         try:
-            with urlopen(f"{self.base_url}/api/tags", timeout=CONTROL_TIMEOUT_SECONDS) as response:
+            with urlopen(f"{self.base_url}/api/tags", timeout=timeout_seconds) as response:
                 return {model["name"] for model in json.loads(response.read())["models"]}
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise ModelClientError(

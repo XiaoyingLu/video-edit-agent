@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { AlertCircle, ArrowRight, CirclePause, Film, Play, RefreshCw, Square, WandSparkles } from "lucide-react";
 import type { Trouble } from "./aiHelper";
 import { ErrorDetails, MessageText } from "./TroubleMessage";
@@ -10,6 +11,8 @@ type Props = {
   status: string;
   /** Why the analysis failed or is paused. */
   error: Trouble | null;
+  /** Offers the AI models that a paused analysis may wait for. */
+  models: ReactNode;
   /** What the last finished analysis found. */
   scenes: any[];
   failedVideos: FailedVideo[];
@@ -25,8 +28,8 @@ type Props = {
 };
 
 /** How the analysis of the footage is going, or what is needed before there is a film. */
-export function AnalysisStatus({ status, error, scenes, failedVideos, progress, hasFilm, hasMedia, starting, onRetry, onStop, onAddFootage }: Props) {
-  if (["queued", "running", "paused", "stopped"].includes(status)) return <AnalysisProgress compact={hasFilm && status !== "paused"} status={status} trouble={status === "paused" ? error : null} progress={progress} starting={starting} onStop={onStop} onContinue={onRetry}/>;
+export function AnalysisStatus({ status, error, models, scenes, failedVideos, progress, hasFilm, hasMedia, starting, onRetry, onStop, onAddFootage }: Props) {
+  if (["queued", "running", "paused", "stopped"].includes(status)) return <AnalysisProgress compact={hasFilm && status !== "paused"} status={status} trouble={status === "paused" ? error : null} models={status === "paused" && models} progress={progress} starting={starting} onStop={onStop} onContinue={onRetry}/>;
   const failed = status === "failed";
   const undescribed = scenes.filter(scene => scene.problem);
   if (status === "completed" && (undescribed.length || failedVideos.length)) return <Unfinished undescribed={undescribed} failedVideos={failedVideos} starting={starting} onRetry={onRetry}/>;
@@ -61,7 +64,7 @@ function Unfinished({ undescribed, failedVideos, starting, onRetry }: { undescri
 }
 
 /** How far the analysis is, with the button that stops or continues it. */
-function AnalysisProgress({ compact, status, trouble, progress, starting, onStop, onContinue }: { /** Leaves the room to the film. */ compact: boolean; status: string; /** What it waits for. */ trouble: Trouble | null; progress: Progress; starting: boolean; onStop: () => void; onContinue: () => void }) {
+function AnalysisProgress({ compact, status, trouble, models, progress, starting, onStop, onContinue }: { /** Leaves the room to the film. */ compact: boolean; status: string; /** What it waits for. */ trouble: Trouble | null; models: ReactNode; progress: Progress; starting: boolean; onStop: () => void; onContinue: () => void }) {
   const stopped = status === "stopped";
   const paused = status === "paused";
   const { completed_scenes: done, total_scenes: total } = progress;
@@ -76,6 +79,7 @@ function AnalysisProgress({ compact, status, trouble, progress, starting, onStop
       <button className="secondary-button" disabled={starting} onClick={stopped ? onContinue : onStop}>{stopped ? <Play size={14}/> : <Square size={13}/>}{stopped ? "Continue" : "Stop"}</button>
     </div>
     <div className={"analysis-meter" + (percent === null && !stopped && !paused ? " analysis-meter-unknown" : "")} role="progressbar" aria-label="Analysis" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined} aria-valuetext={line}><i style={percent === null ? undefined : { width: percent + "%" }}/></div>
+    {models}
     {!stopped && !paused && <p className="analysis-reassurance">You can close this tab. Keep your computer awake, and Docker and Ollama open.</p>}
   </section>;
 }

@@ -145,7 +145,7 @@ def test_a_cancelled_or_failed_draft_changes_nothing(
     ollama.delay_seconds = 0
     ollama.missing_models.add("granite4.2:3b")
     page.get_by_role("button", name="Make a new draft").click()
-    expect(page.get_by_text("ollama pull granite4.2:3b")).to_be_visible(timeout=30_000)
+    expect(page.get_by_text("needs the model granite4.2:3b")).to_be_visible(timeout=30_000)
     _expect_lengths(page, film)
 
     # A draft that can't be opened leaves the film too, and can be opened later.
