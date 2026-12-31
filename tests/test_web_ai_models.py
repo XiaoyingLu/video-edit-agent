@@ -274,6 +274,20 @@ def test_the_disk_that_has_the_models_is_measured(
     assert (free, measured) == ((7, [expected]) if expected else (None, []))
 
 
+def test_a_models_folder_that_is_private_does_not_stop_a_download(bare, tmp_path) -> None:
+    """On Linux, Ollama can be another user."""
+    private = tmp_path / "ollama"
+    (private / "models").mkdir(parents=True)
+    private.chmod(0)
+    try:
+        bare.ollama.missing_models.discard(VISION)
+        bare.ollama.models_folder = str(private / "models")
+        assert _download(bare).status_code == 202
+        _wait_for(bare, "needed", None)
+    finally:
+        private.chmod(0o700)
+
+
 def test_models_on_an_external_disk_are_never_refused(bare, monkeypatch, free_space) -> None:
     monkeypatch.setattr(ai_models, "_host", lambda: "host.docker.internal")
     bare.ollama.missing_models.discard(VISION)

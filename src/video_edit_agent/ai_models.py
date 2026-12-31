@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shutil
 import threading
@@ -375,7 +376,8 @@ def free_bytes(projects: Path) -> int | None:
     """Return how much space is free on the disk that has Ollama's models, or None if unknown."""
     host = _host()
     models = _models_folder()
-    if models and Path(models).is_dir():
+    # Unlike Path.is_dir(), this is False for a folder that only another user can open.
+    if models and os.path.isdir(models):
         folder = Path(models)
     elif host == "host.docker.internal":
         # From inside Docker, only the shared projects folder is on the Mac's own disk.
