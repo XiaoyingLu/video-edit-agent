@@ -12,12 +12,16 @@ type Stories = {
   error: string | null;
   /** The technical error behind it. */
   error_details: string | null;
+  /** What the director lacked, if that is why it failed. */
+  waits_for: "ollama" | "model" | "descriptions" | null;
   /** A draft that waits to be opened in place of the film. */
   new_draft: NewDraft | null;
   /** The note that the director is working on, or that has not changed the film yet. */
   note: string | null;
   /** What the director last read, or null if it has not read any description. */
   description: string | null;
+  /** The person chose a film without a story, and the footage is ready for one. */
+  can_write_story: boolean;
 };
 
 const POLL_MS = 2000;
@@ -86,6 +90,10 @@ type Props = {
   pictureOf: (sceneId: string) => string;
   /** Missing when the last analysis has not finished, because a draft needs it. */
   onNewDraft?: () => void;
+  /** Make a draft without the AI director. */
+  onSimpleDraft: () => void;
+  /** The AI director can work now. */
+  canDirect: boolean;
   /** The next note to the director. Notes need a story and a finished analysis. */
   note: string;
   onTypeNote: (note: string) => void;
@@ -105,19 +113,23 @@ type Props = {
   isNewDescription: boolean;
 };
 
-export function StoryPanel({ stories, models, story, pictureOf, onNewDraft, note, onTypeNote, onGiveNote, onCancel, onOpenDraft, busy, isChanged, onEdit, onGoBack, tooShort, isNewDescription }: Props) {
+export function StoryPanel({ stories, models, story, pictureOf, onNewDraft, onSimpleDraft, canDirect, note, onTypeNote, onGiveNote, onCancel, onOpenDraft, busy, isChanged, onEdit, onGoBack, tooShort, isNewDescription }: Props) {
   const { status, progress, error, new_draft: ready } = stories;
-  const [warning, setWarning] = useState(false);
+  // The draft that would replace the person's changes.
+  const [warning, setWarning] = useState<"story" | "simple" | null>(null);
   const running = status === "running";
   const reason = <MessageText>{error ?? ""}</MessageText>;
   const details = <ErrorDetails lines={stories.error_details ? [stories.error_details] : []}/>;
   const aboutNote = stories.note !== null;
   const idle = !running && !ready;
-  const start = () => {
-    setWarning(false);
-    onNewDraft?.();
+  const offersSimple = idle && status === "failed" && !aboutNote && stories.waits_for !== null;
+  const start = (kind: "story" | "simple") => {
+    setWarning(null);
+    if (kind === "simple") onSimpleDraft();
+    else onNewDraft?.();
   };
-  const newDraft = <button className="secondary-button" disabled={!onNewDraft || busy} onClick={() => isChanged() ? setWarning(true) : start()}>{status === "failed" && !aboutNote ? <><RefreshCw size={14}/> Try again</> : <><Sparkles size={14}/> Make a new draft</>}</button>;
+  const ask = (kind: "story" | "simple") => isChanged() ? setWarning(kind) : start(kind);
+  const newDraft = <button className="secondary-button" disabled={!onNewDraft || busy} onClick={() => ask("story")}>{status === "failed" && !aboutNote ? <><RefreshCw size={14}/> Try again</> : <><Sparkles size={14}/> Make a new draft</>}</button>;
 
   return <div className="story-panel">
     {running && <div className="story-writing">
@@ -129,7 +141,9 @@ export function StoryPanel({ stories, models, story, pictureOf, onNewDraft, note
     </div>}
     {ready && <div className="story-failed" role="status"><h2>{aboutNote ? "Your changed film is ready" : "Your new draft is ready"}</h2><p>It takes the place of this film. "Go back" returns to this one.</p>
       <div className="story-actions"><button className="primary-button" disabled={busy} onClick={onOpenDraft}>{aboutNote ? "Open the changed film" : "Open the new draft"}</button><button className="story-quiet" disabled={busy} onClick={onCancel}>Keep this film</button></div></div>}
-    {idle && status === "failed" && !aboutNote && <div className="story-failed"><p>{reason}</p>{details}</div>}
+    {idle && status === "failed" && !aboutNote && <div className="story-failed"><p>{reason}</p>{details}
+      {offersSimple && <p>{stories.waits_for === "descriptions" ? "" : "Try again later, or go on without it. "}A simple draft picks Scenes by the words in your description, in filming order.</p>}</div>}
+    {idle && status === "none" && stories.can_write_story && canDirect && <p className="story-short" role="status">The AI director can now write a story for this film. Choose "Make a new draft".</p>}
 
     {story && <div className="story-accepted">
       <input aria-label="Story title" className="story-title" maxLength={120} value={story.title} onChange={event => onEdit({ ...story, title: event.target.value })}/>
@@ -140,9 +154,10 @@ export function StoryPanel({ stories, models, story, pictureOf, onNewDraft, note
     {tooShort && <p className="story-short">{tooShort}</p>}
     {idle && isNewDescription && <p className="story-short">You changed the description after the AI director read it. A new draft follows it.</p>}
     {idle && warning && <div className="story-warning" role="alertdialog" aria-label="Replace your changes?"><p>A new draft replaces this film, with the changes you made to its Clips and story{story?.notes?.length ? ", and those from your notes" : ""}. "Go back" returns to it.</p>
-      <div className="story-actions"><button autoFocus className="primary-button" disabled={!onNewDraft || busy} onClick={start}>Replace my changes</button><button className="story-quiet" onClick={() => setWarning(false)}>Keep this film</button></div></div>}
+      <div className="story-actions"><button autoFocus className="primary-button" disabled={!onNewDraft || busy} onClick={() => start(warning)}>Replace my changes</button><button className="story-quiet" onClick={() => setWarning(null)}>Keep this film</button></div></div>}
     {(idle && !warning || onGoBack) && <div className="story-actions">
       {idle && !warning && newDraft}
+      {offersSimple && !warning && <button className="secondary-button" disabled={!onNewDraft || busy} onClick={() => ask("simple")}>Make a simple draft</button>}
       {onGoBack && <button className="secondary-button" title="Swap this film with the one before it" onClick={onGoBack}><Undo2 size={14}/> Go back</button>}
     </div>}
     {story && <section className="director-notes" aria-label="Notes to the AI director">

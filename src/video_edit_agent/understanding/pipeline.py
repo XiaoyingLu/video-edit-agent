@@ -471,8 +471,16 @@ def understand_folder(
     root = folder.expanduser().resolve()
     videos = discover_videos(root)
     sources = {path.relative_to(root).as_posix(): source_fingerprint(path) for path in videos}
+    # The saved progress has the Scenes of a video that wasn't searched to its end.
     kept = (
-        [scene for scene in extend.scenes if scene.source_video_path in sources] if extend else []
+        [
+            scene
+            for scene in extend.scenes
+            if scene.source_video_path in sources
+            and scene.source_video_path not in extend.unfinished_videos
+        ]
+        if extend
+        else []
     )
     known = {scene.source_video_path for scene in kept}
     new_videos = [path for path in videos if path.relative_to(root).as_posix() not in known]

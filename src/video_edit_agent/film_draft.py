@@ -38,13 +38,14 @@ GIVEN_TRANSITION = "Cross dissolve"
 def first_draft(scenes: list[Scene], description: str, length: str, ratings: Ratings) -> list[Clip]:
     """Cut the best moments of the Scenes that match the description best, in filming order.
 
-    Scenes that couldn't be described are there too, but left out of the film.
+    Scenes that couldn't be described are there too, but left out of the film. Those that nobody
+    tried to describe can be in it.
     """
-    described = [scene for scene in scenes if not scene.get("problem")]
+    usable = [scene for scene in scenes if not _failed(scene)]
     pace, left = pace_of(description), seconds_asked(length)
     chosen: dict[str, list[Stretch]] = {}
     # The Scenes that match come first. The others only fill the time that is left.
-    for group in _by_match(described, description):
+    for group in _by_match(usable, description):
         footage = _footage(group, ratings, pace)
         if group and left >= (pace.shortest if chosen else 0):
             chosen |= footage.cut(left)
@@ -53,12 +54,17 @@ def first_draft(scenes: list[Scene], description: str, length: str, ratings: Rat
             )
     clips = []
     for scene in scenes:
-        problem = bool(scene.get("problem"))
+        problem = _failed(scene)
         whole = (scene["start_seconds"], scene["end_seconds"])
         for moment in [whole] if problem else chosen.get(scene["scene_id"], []):
             if moment[1] > moment[0]:
                 clips.append(new_clip(len(clips) + 1, scene, moment, included=not problem))
     return clips
+
+
+def _failed(scene: Scene) -> bool:
+    """Whether the AI tried to describe the Scene and couldn't."""
+    return bool(scene.get("problem")) and not scene.get("skipped")
 
 
 def _by_match(scenes: list[Scene], description: str) -> tuple[list[Scene], list[Scene]]:

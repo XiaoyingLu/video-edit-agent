@@ -63,7 +63,7 @@ from .rendering.shot_renderer import RenderError, render_approved_shot_timeline
 from .runtime_capabilities import probe_runtime_capabilities
 from .storage_cleanup import remove_unused_frames
 from .understanding.pipeline import understand_folder
-from .understanding.saved_progress import analysis_so_far
+from .understanding.saved_progress import analysis_so_far, finish_without_ai
 from .understanding.schemas import VideoScene, VideoUnderstanding
 
 _LOGGER = logging.getLogger(__name__)
@@ -110,7 +110,7 @@ _project_lock = threading.RLock()
 _active_uploads: Counter[str] = Counter()
 # Projects whose analysis waits for the AI helper. It has no job meanwhile, so it holds up nothing.
 _paused_analyses: set[str] = set()
-# Projects whose first draft waits for a model to be downloaded.
+# Projects whose first draft waits for Ollama or for a model to be downloaded.
 _waiting_drafts: set[str] = set()
 _model_downloads = ModelDownloads(lambda: PROJECTS_DIR)
 _copies = CopyMaker()
@@ -353,7 +353,7 @@ def _continue_jobs() -> None:
         )
         _waiting_drafts.clear()
         _waiting_drafts.update(
-            name for name, project in projects.items() if project.get("story_needs_model")
+            name for name, project in projects.items() if project.get("story_waits_for")
         )
     # Exports first, so that no analysis begins only to wait for them.
     exporting = {name: _waiting_exports(project) for name, project in projects.items()}
@@ -646,7 +646,8 @@ def _analysis_to_extend(path: Path) -> VideoUnderstanding | None:
 def _run_project_analysis(project_id: str, pause_point: Callable[[], None]) -> None:
     """Run the existing resumable understanding pipeline as a job."""
     path = _project_path(project_id)
-    run = _read_project(path).get("analysis_run")
+    started = _read_project(path)
+    run, without_ai = started.get("analysis_run"), started.get("analysis_without_ai", False)
 
     def check_wanted(project: dict) -> None:
         """End the job if the person stopped this analysis, even if they continued it since."""
@@ -690,16 +691,11 @@ def _run_project_analysis(project_id: str, pause_point: Callable[[], None]) -> N
 
     set_analysis("running", {"event": "starting"})
     try:
-        capabilities = probe_runtime_capabilities(path)
-        capabilities.require("inspect_media", "scene_understanding", "visual_analysis")
-        result = understand_folder(
-            path,
-            provider=get_setting("VISION_PROVIDER") or "ollama",
-            extend=_analysis_to_extend(path),
-            progress_callback=report,
-            check_memory=False,
-            check_model=ai_helper.check_for_analysis if ai_helper.is_used_for_analysis() else None,
-        )
+        if without_ai:
+            model = get_setting("OLLAMA_MODEL") or ""
+            result = finish_without_ai(path, _videos_in(path), model)
+        else:
+            result = _understand(path, report)
         # Before the result is saved, so that a restart meanwhile continues from the checkpoint.
         measure_videos(
             path,
@@ -713,9 +709,10 @@ def _run_project_analysis(project_id: str, pause_point: Callable[[], None]) -> N
         check_wanted(_read_project(path))
         artifact = path / ".video-agent" / "understanding.json"
         write_json_atomic(artifact, result.model_dump(mode="json"))
-        (path / ".video-agent" / "understanding-checkpoint.json").unlink(missing_ok=True)
+        if not result.unfinished_videos:  # Searching them goes on from there.
+            (path / ".video-agent" / "understanding-checkpoint.json").unlink(missing_ok=True)
         remove_unused_frames(path)
-        director_makes_draft = _director_makes_first_draft(path)
+        director_makes_draft = not without_ai and _director_makes_first_draft(path)
         if not director_makes_draft:
             _save_simple_draft(path)
         # Saved together, so that the page and a restarted server know that a draft is coming.
@@ -742,8 +739,29 @@ def _run_project_analysis(project_id: str, pause_point: Callable[[], None]) -> N
         )
 
 
-def _queue_analysis(project: dict) -> None:
+def _understand(path: Path, report: Callable[[str, dict], None]) -> VideoUnderstanding:
+    capabilities = probe_runtime_capabilities(path)
+    capabilities.require("inspect_media", "scene_understanding", "visual_analysis")
+    return understand_folder(
+        path,
+        provider=get_setting("VISION_PROVIDER") or "ollama",
+        extend=_analysis_to_extend(path),
+        progress_callback=report,
+        check_memory=False,
+        check_model=ai_helper.check_for_analysis if ai_helper.is_used_for_analysis() else None,
+    )
+
+
+def _videos_in(path: Path) -> list[str]:
+    return [video.relative_to(path).as_posix() for video in discover_videos(path)]
+
+
+def _queue_analysis(project: dict, *, without_ai: bool = False) -> None:
     project["analysis_status"] = "queued"
+    # Whether to finish with the Scenes found so far.
+    project["analysis_without_ai"] = without_ai
+    if without_ai:
+        _choose_simple_draft(project)
     project["analysis_run"] = uuid.uuid4().hex
     project["analysis_error"] = None
     project["analysis_error_details"] = None
@@ -756,8 +774,8 @@ def _continue_waiting_work() -> None:
 
 
 def _continue_waiting_drafts() -> None:
-    """Make the first drafts that needed a model, once it is downloaded."""
-    if not _waiting_drafts or _missing_for_director():
+    """Make the first drafts that waited for Ollama or for a model, once the director can work."""
+    if not _waiting_drafts or ai_helper.find_problem() or _missing_for_director():
         return
     for project_id in list(_waiting_drafts):
         try:
@@ -766,7 +784,7 @@ def _continue_waiting_drafts() -> None:
                 _waiting_drafts.discard(project_id)
                 project = _read_project(path)
                 # The person may have tried again, or chosen a simple draft.
-                waits = project.get("story_needs_model") and project.get("story_status") == "failed"
+                waits = project.get("story_waits_for") and project.get("story_status") == "failed"
                 can_start = waits and project.get("analysis_status") == "completed"
                 if not can_start or not _director_makes_first_draft(path):
                     continue
@@ -827,6 +845,30 @@ def start_project_analysis(project_id: str) -> dict:
         if not project.get("media"):
             raise HTTPException(status_code=400, detail="Upload at least one video before analysis")
         _update_project(path, _queue_analysis)
+    _jobs.add(ANALYSIS, project_id)
+    return _read_project(path)
+
+
+@app.post("/api/projects/{project_id}/analysis/without-ai", status_code=202)
+def finish_analysis_without_ai(project_id: str) -> dict:
+    """Go on with the Scenes found so far, described or not. A first film has no story then.
+
+    Analyzing again describes the others later, and leaves the film as it is.
+    """
+    path = _project_path(project_id)
+    with _project_lock:
+        project = _read_project(path)
+        if project.get("analysis_status") not in {"paused", "stopped"}:
+            raise HTTPException(status_code=409, detail="The analysis isn't waiting any more")
+        if project_id in _active_uploads:
+            raise HTTPException(status_code=409, detail="Wait for the upload to finish first")
+        if not analysis_so_far(path, _videos_in(path))["scenes"]:
+            raise HTTPException(
+                status_code=409,
+                detail="There are no Scenes yet. Continue the analysis to find some.",
+            )
+        _update_project(path, lambda project: _queue_analysis(project, without_ai=True))
+        _paused_analyses.discard(project_id)
     _jobs.add(ANALYSIS, project_id)
     return _read_project(path)
 
@@ -975,6 +1017,8 @@ def get_stories(project_id: str) -> dict:
         "progress": project.get("story_progress") if status == "running" else None,
         "error": project.get("story_error") if status == "failed" else None,
         "error_details": project.get("story_error_details") if status == "failed" else None,
+        # What it lacked, if a simple draft is offered: "ollama", "model" or "descriptions".
+        "waits_for": project.get("story_waits_for") if status == "failed" else None,
         "draft": draft,
         # Waits for a page to open it in place of the film.
         "new_draft": new_draft,
@@ -982,7 +1026,20 @@ def get_stories(project_id: str) -> dict:
         "note": project.get("story_note"),
         # What the director last read, to tell whether the person has changed it since.
         "description": project.get("story_description"),
+        # The person chose a film without a story, and the footage is ready for one.
+        "can_write_story": bool(
+            project.get("chose_simple_draft")
+            and project.get("analysis_status") == "completed"
+            and status == "none"
+            and _is_film_without_story(path)
+            and _has_enough_scenes(path)
+        ),
     }
+
+
+def _is_film_without_story(path: Path) -> bool:
+    edit = _read_edit(path)
+    return bool(edit["clips"]) and not edit["story"]
 
 
 def _start_story(project: dict, note: str | None = None) -> None:
@@ -992,7 +1049,7 @@ def _start_story(project: dict, note: str | None = None) -> None:
         story_progress=None,
         story_error=None,
         story_error_details=None,
-        story_needs_model=False,
+        story_waits_for=None,
         story_run=uuid.uuid4().hex,
         new_draft=None,
     )
@@ -1088,17 +1145,17 @@ def _direct(project_id: str, pause_point: Callable[[], None]) -> None:
         error: str | None = None,
         new_draft: str | None = None,
         details: str | None = None,
-        needs_model: bool = False,
+        waits_for: Literal["ollama", "model", "descriptions"] | None = None,
     ) -> None:
         def change(project: dict) -> None:
             project.update(
                 story_status=status,
                 story_error=error,
                 story_error_details=details,
-                story_needs_model=needs_model,
+                story_waits_for=waits_for,
                 new_draft=new_draft,
             )
-            if needs_model:
+            if waits_for:
                 _waiting_drafts.add(project_id)
 
         update(change)
@@ -1219,7 +1276,15 @@ def _write_director_story(
         description = project["story_description"]
         has_film = bool(_read_edit(path)["clips"])
         if has_film and not _has_enough_scenes(path):
-            finish("ready", new_draft="simple")
+            if any(scene.get("skipped") for scene in _found_scenes(path)):
+                finish(
+                    "failed",
+                    "The AI hasn't described enough of your Scenes for a story yet. "
+                    'Choose "Describe the Scenes" first.',
+                    waits_for="descriptions",
+                )
+            else:
+                finish("ready", new_draft="simple")
             return
         understanding = json.loads(
             (path / ".video-agent" / "understanding.json").read_text(encoding="utf-8")
@@ -1263,10 +1328,12 @@ def _write_director_story(
         # Without Ollama or a model, the person decides whether to wait for it.
         trouble = ai_helper.explain(exc)
         if trouble:
-            finish("failed", trouble.message, details=trouble.details)
+            # A draft can wait for Ollama, but not for one that runs and fails.
+            waits_for = "ollama" if ai_helper.find_problem() else None
+            finish("failed", trouble.message, details=trouble.details, waits_for=waits_for)
             return
         missing = str(exc) if isinstance(exc, ModelMissingError) else _missing_for_director()
-        finish("failed", missing, needs_model=True) if missing else fail(str(exc))
+        finish("failed", missing, waits_for="model") if missing else fail(str(exc))
     except Exception:
         _LOGGER.exception("Could not write a story for project %s", path.name)
         fail("Something went wrong while the AI director was working. Try again.")
@@ -1520,8 +1587,19 @@ def make_simple_draft(project_id: str) -> dict:
     path = _project_path(project_id)
     if _read_project(path).get("analysis_status") != "completed":
         raise HTTPException(status_code=409, detail="Analyze the footage before making a draft")
-    _save_simple_draft(path)
+    if _save_simple_draft(path):
+        _update_project(path, _choose_simple_draft)
     return _read_edit(path)
+
+
+def _choose_simple_draft(project: dict) -> None:
+    """Note that the person doesn't want to wait for the director. They can still ask it later."""
+    project["chose_simple_draft"] = True
+    # It may just have started by itself. Then its story must not replace this film.
+    if project.get("story_status") in {"running", "failed"}:
+        project.update(
+            story_status="none", story_error=None, story_error_details=None, story_waits_for=None
+        )
 
 
 @app.post("/api/projects/{project_id}/draft")
@@ -1541,6 +1619,10 @@ def open_draft(project_id: str, request: DraftRequest) -> dict:
             edit = _cut_without_story(path, saved)
         if edit is None:
             raise HTTPException(status_code=409, detail="Analyze the footage before making a draft")
+        # The director asked for this one itself if there is too little footage for a story.
+        is_choice = not request.story and request.note is None
+        if is_choice and _read_project(path).get("new_draft") != "simple":
+            _update_project(path, _choose_simple_draft)
         _update_project(path, lambda project: project.update(new_draft=None, story_note=None))
     return edit
 
@@ -1994,8 +2076,7 @@ def get_analysis_so_far(project_id: str) -> dict:
     """Return the Scenes found so far, described or not, and how far each video is."""
     path = _project_path(project_id)
     _read_project(path)  # Check that the project exists.
-    videos = [video.relative_to(path).as_posix() for video in discover_videos(path)]
-    return analysis_so_far(path, videos)
+    return analysis_so_far(path, _videos_in(path))
 
 
 @app.get("/api/projects/{project_id}/frames/{frame_path:path}")

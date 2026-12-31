@@ -130,6 +130,8 @@ class VideoScene(BaseModel):
     dynamics: SceneDynamics | None = None
     # Why the Scene has no description. Its pictures and times can still be used.
     problem: str | None = None
+    # The person went on without the AI before it was described. It has that problem too.
+    skipped: bool = False
 
 
 class FailedVideo(BaseModel):
@@ -151,12 +153,18 @@ class VideoUnderstanding(BaseModel):
     scenes: list[VideoScene] = Field(default_factory=list)
     model: str
     failed_videos: list[FailedVideo] = Field(default_factory=list)
+    # Videos that can have more Scenes, because the person went on before they were searched.
+    unfinished_videos: list[str] = Field(default_factory=list)
     context_signal: ContextSignal | None = None
 
     @property
     def is_complete(self) -> bool:
         """Whether every video was read and every Scene described."""
-        return not self.failed_videos and all(scene.problem is None for scene in self.scenes)
+        return (
+            not self.failed_videos
+            and not self.unfinished_videos
+            and all(scene.problem is None for scene in self.scenes)
+        )
 
     @model_validator(mode="after")
     def attach_context_signal(self) -> "VideoUnderstanding":

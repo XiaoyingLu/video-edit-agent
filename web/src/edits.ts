@@ -70,8 +70,8 @@ export const describeShots = (projectId: string, scenes: any[], shots: Shot[]): 
   const firstFrame = scene.observations?.[0]?.frame_path;
   return {
     ...shot,
-    title: scene.problem ? "No description" : scene.summary || "Scene " + (scenes.indexOf(scene) + 1),
-    undescribed: Boolean(scene.problem),
+    title: scene.problem && !scene.skipped ? "No description" : scene.summary || "Scene " + (scenes.indexOf(scene) + 1),
+    undescribed: Boolean(scene.problem) && !scene.skipped,
     image: firstFrame ? projectFileUrl(projectId, "frames", firstFrame) : "",
     sceneId: scene.scene_id,
     note: scene.problem ? "" : [scene.story_function, scene.dominant_mood].filter(Boolean).join(" · "),
