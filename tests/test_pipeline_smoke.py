@@ -45,7 +45,7 @@ def test_understand_create_plan_suggest_footage_smoke(tmp_path: Path, monkeypatc
     )
 
     class FakeVisionAnalyzer:
-        def __init__(self, model: str) -> None:
+        def __init__(self, model: str, check_memory: bool) -> None:
             self.model = model
 
         def describe_scene(self, frames: list) -> dict:

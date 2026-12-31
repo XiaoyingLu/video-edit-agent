@@ -1,4 +1,5 @@
 import { AlertCircle, ArrowRight, CirclePause, Download, Film, RefreshCw, X } from "lucide-react";
+import { ErrorDetails } from "./TroubleMessage";
 import { exportLine, isActive, videoUrl, type FilmExport } from "./exports";
 
 type Props = {
@@ -36,7 +37,7 @@ export function ExportList({ projectId, exports, placeOf, onGoToClip, onCancel, 
         {item.status === "failed" && <>
           <p>{item.error} Your film hasn't changed.</p>
           {item.clip_id && place > 0 && <button className="secondary-button export-clip" onClick={() => onGoToClip(item.clip_id!)}>Go to Clip {place} <ArrowRight size={12}/></button>}
-          {item.details && <details><summary>Show details</summary><p>{item.details}</p></details>}
+          {item.details && <ErrorDetails lines={[item.details]}/>}
         </>}
       </li>;
     })}</ul>

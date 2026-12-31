@@ -75,6 +75,7 @@ def test_a_story_is_written_and_returned(project, monkeypatch) -> None:
             "status": "none",
             "progress": None,
             "error": None,
+            "error_details": None,
             "draft": None,
             "new_draft": None,
             "note": None,
@@ -142,7 +143,7 @@ def test_a_failure_keeps_the_earlier_story(project, monkeypatch) -> None:
     stories = _ask(client, url)  # Ollama has stopped.
 
     assert stories["status"] == "failed"
-    assert "Check that it is running" in stories["error"]
+    assert "The AI helper isn't running" in stories["error"]
     assert stories["draft"]["title"] == "Nap time"
 
 

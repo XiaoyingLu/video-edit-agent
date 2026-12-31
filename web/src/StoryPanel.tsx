@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { MessageSquare, RefreshCw, Sparkles, Undo2 } from "lucide-react";
 import { sendToSave } from "./autoSaver";
 import type { NewDraft } from "./editSaver";
+import { ErrorDetails, MessageText } from "./TroubleMessage";
 import { directorLine, type StoryProgress } from "./progress";
 import type { AcceptedStory } from "./story";
 
@@ -9,6 +10,8 @@ type Stories = {
   status: "none" | "running" | "ready" | "failed";
   progress: StoryProgress;
   error: string | null;
+  /** The technical error behind it. */
+  error_details: string | null;
   /** A draft that waits to be opened in place of the film. */
   new_draft: NewDraft | null;
   /** The note that the director is working on, or that has not changed the film yet. */
@@ -104,6 +107,8 @@ export function StoryPanel({ stories, story, pictureOf, onNewDraft, note, onType
   const { status, progress, error, new_draft: ready } = stories;
   const [warning, setWarning] = useState(false);
   const running = status === "running";
+  const reason = <MessageText>{error ?? ""}</MessageText>;
+  const details = <ErrorDetails lines={stories.error_details ? [stories.error_details] : []}/>;
   const aboutNote = stories.note !== null;
   const idle = !running && !ready;
   const start = () => {
@@ -122,7 +127,7 @@ export function StoryPanel({ stories, story, pictureOf, onNewDraft, note, onType
     </div>}
     {ready && <div className="story-failed" role="status"><h2>{aboutNote ? "Your changed film is ready" : "Your new draft is ready"}</h2><p>It takes the place of this film. "Go back" returns to this one.</p>
       <div className="story-actions"><button className="primary-button" disabled={busy} onClick={onOpenDraft}>{aboutNote ? "Open the changed film" : "Open the new draft"}</button><button className="story-quiet" disabled={busy} onClick={onCancel}>Keep this film</button></div></div>}
-    {idle && status === "failed" && !aboutNote && <div className="story-failed"><p>{error}</p></div>}
+    {idle && status === "failed" && !aboutNote && <div className="story-failed"><p>{reason}</p>{details}</div>}
 
     {story && <div className="story-accepted">
       <input aria-label="Story title" className="story-title" maxLength={120} value={story.title} onChange={event => onEdit({ ...story, title: event.target.value })}/>
@@ -141,7 +146,7 @@ export function StoryPanel({ stories, story, pictureOf, onNewDraft, note, onType
     {story && <section className="director-notes" aria-label="Notes to the AI director">
       {!!story.notes?.length && <ol aria-label="Notes so far">{story.notes.map((given, index) => <li key={index}><blockquote>{given.note}</blockquote><p>{given.reply}</p></li>)}</ol>}
       {idle && <form onSubmit={event => { event.preventDefault(); onGiveNote?.(); }}>
-        {status === "failed" && aboutNote && <p role="alert">The film stays as it is. {error}</p>}
+        {status === "failed" && aboutNote && <><p role="alert">The film stays as it is. {reason}</p>{details}</>}
         <label htmlFor="director-note">Tell the AI director what to change</label>
         <textarea id="director-note" rows={2} maxLength={500} placeholder="Make the ending calmer" value={note} onChange={event => onTypeNote(event.target.value)}/>
         <button className="secondary-button" disabled={!onGiveNote || busy || !note.trim()}><MessageSquare size={14}/> Send the note</button>

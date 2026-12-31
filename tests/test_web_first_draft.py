@@ -218,7 +218,7 @@ def test_without_ollama_the_draft_waits_for_the_person(film, problem) -> None:
         film.wait_for_story_prompt()
         film.ollama.stop()
         film.ended()
-        reason = "Check that it is running"
+        reason = "The AI helper isn't running"
     assert film.stories()["status"] == "failed"
     assert reason in film.stories()["error"]
     assert "simpler draft" not in film.stories()["error"]

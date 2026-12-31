@@ -1,4 +1,6 @@
 import { AlertCircle, ArrowRight, CirclePause, Film, Play, RefreshCw, Square, WandSparkles } from "lucide-react";
+import type { Trouble } from "./aiHelper";
+import { ErrorDetails, MessageText } from "./TroubleMessage";
 import { percentDone, progressLine, timeLeft, type Progress } from "./progress";
 
 /** A video that the analysis couldn't read. */
@@ -7,7 +9,7 @@ export type FailedVideo = { path: string; reason: string; detail: string };
 type Props = {
   status: string;
   /** Why the last analysis failed. */
-  error: string | null;
+  error: Trouble | null;
   /** What the last finished analysis found. */
   scenes: any[];
   failedVideos: FailedVideo[];
@@ -29,14 +31,15 @@ export function AnalysisStatus({ status, error, scenes, failedVideos, progress, 
   const undescribed = scenes.filter(scene => scene.problem);
   if (status === "completed" && (undescribed.length || failedVideos.length)) return <Unfinished undescribed={undescribed} failedVideos={failedVideos} starting={starting} onRetry={onRetry}/>;
   const retry = failed && <button className="secondary-button" disabled={!hasMedia || starting} onClick={onRetry}><WandSparkles size={15}/>{starting ? "Starting..." : "Retry analysis"}</button>;
+  const reason = error && <><p><MessageText>{error.message}</MessageText></p><ErrorDetails lines={error.details ? [error.details] : []}/></>;
   if (hasFilm) return failed ? <section className="analysis-card panel">
-    <div className="analysis-card-heading"><AlertCircle size={20}/><div><h2>Analysis needs another try</h2><p>The last analysis did not finish. Your film is safe, and you can keep working on it. Check that the vision model is available, then retry.</p>{error && <p>{error}</p>}</div>{retry}</div>
+    <div className="analysis-card-heading"><AlertCircle size={20}/><div><h2>Analysis needs another try</h2><p>The last analysis did not finish. Your film is safe, and you can keep working on it.</p>{reason}</div>{retry}</div>
   </section> : null;
   return <section className="empty-film panel">
     <div className="upload-icon"><Film size={21}/></div>
     <h2>{failed ? "Analysis needs another try" : hasMedia ? "Your footage is ready to analyze" : "This project has no footage"}</h2>
-    <p>{failed ? "The analysis did not finish. Check that the vision model is available, then retry." : hasMedia ? "Analyze your videos to turn them into a first draft." : "Add your videos in Create. Your original files stay untouched."}</p>
-    {failed && error && <p>{error}</p>}
+    <p>{failed ? "The analysis did not finish. What is finished is kept." : hasMedia ? "Analyze your videos to turn them into a first draft." : "Add your videos in Create. Your original files stay untouched."}</p>
+    {failed && reason}
     {retry}
     {!hasMedia && <button className="primary-button" onClick={onAddFootage}>Add your footage <ArrowRight size={16}/></button>}
   </section>;
@@ -52,7 +55,7 @@ function Unfinished({ undescribed, failedVideos, starting, onRetry }: { undescri
       {failedVideos.map(video => <p key={video.path}><b>{video.path.split("/").at(-1)}</b> could not be read. {video.reason}</p>)}
       {undescribed.length > 0 && <p>{undescribed.length} {one ? "Scene has" : "Scenes have"} no description. The AI's stories leave {one ? "it" : "them"} out, but you can still use {one ? "it" : "them"}.</p>}
       <p>The rest of your footage is ready.</p>
-      {details.length > 0 && <details><summary>Show details</summary>{[...new Set(details)].map(detail => <p key={detail}>{detail}</p>)}</details>}
+      <ErrorDetails lines={[...new Set(details)]}/>
     </div><button className="secondary-button" disabled={starting} onClick={onRetry}><RefreshCw size={14}/>{starting ? "Starting..." : "Try again"}</button></div>
   </section>;
 }

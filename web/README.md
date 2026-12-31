@@ -14,7 +14,7 @@ Open http://localhost:5173. The API is also available at http://localhost:8000/a
 
 Projects and uploaded source files are stored under `./projects/<project-id>/` on the host, because the repository is mounted at `/workspace` inside the API container. The API never overwrites an existing uploaded filename; it adds a short suffix when needed. Multi-file uploads are staged as a batch and committed only after every file passes validation and size checks; a failed batch leaves no partial source files or project-media entries. Analysis artifacts, representative frames and the preview's small copies are stored inside each project's `.video-agent/` directory; source videos are never modified.
 
-On a Mac, the API uses the Ollama app running on the Mac. Before the first analysis, start Ollama and pull the configured vision model:
+On a Mac, the API uses the Ollama app running on the Mac. Before the first analysis, start Ollama (0.30.0 or newer) and pull the configured vision model:
 
 ```bash
 ollama pull qwen3-vl:2b-instruct
@@ -25,6 +25,8 @@ On Windows and Linux, Ollama runs in Docker. Copy `.env.example` to `.env` and u
 ```bash
 docker compose exec ollama ollama pull qwen3-vl:2b-instruct
 ```
+
+If Ollama isn't running or is too old, Create says so until it is fixed. You can still edit and export.
 
 Create a project and upload your footage. Use **All projects** in the top bar to reopen or rename an existing project, and **New project** to start another. The finished analysis and your saved film are restored from that project folder. Go back to Create to change the open project's details. Analysis starts automatically as soon as the upload completes; Edit shows its progress, and the first draft when it finishes. If analysis fails, you can retry it there. A saved film stays open meanwhile, using the last analysis that finished, so you can keep editing and exporting it. The first run can take several minutes depending on video length and hardware. Finished Scenes are saved as it goes, so interrupted runs can resume. Changes to the film, including its aspect ratio, save by themselves in `edit.json` in the project folder, and the top bar says when they are saved. If the same project was changed in another tab, the editor asks you to reload it instead of overwriting the newer version. In Export, choose a resolution, aspect ratio and frame rate, then export the included clips, with their transitions, into a new MP4 under the project's `exports/` directory. Exports run on the server, one at a time, so you can keep editing or close the tab, and an export starts again by itself after a restart. Analysis pauses meanwhile and continues by itself. Finished videos stay in Export to download; original source videos remain unchanged.
 

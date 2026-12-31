@@ -141,6 +141,7 @@ def _analyze(project: Project, monkeypatch, work: Callable[[], None]) -> None:
     allow_all = SimpleNamespace(require=lambda *_names: None)
     monkeypatch.setattr(web_api, "probe_runtime_capabilities", lambda _path: allow_all)
     monkeypatch.setattr(web_api, "understand_folder", understand_folder)
+    monkeypatch.setattr(web_api.ai_helper, "check", lambda: None)
     project.client.post(f"{project.url}/analyze")
 
 

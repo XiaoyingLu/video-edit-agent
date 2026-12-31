@@ -92,7 +92,7 @@ def _make_footage(client: TestClient, projects: Path, tmp_path: Path, monkeypatc
     footage = Footage(projects / project_id, client, f"/api/projects/{project_id}", tmp_path)
 
     class Model:
-        def __init__(self, model: str) -> None:
+        def __init__(self, model: str, check_memory: bool) -> None:
             self.model = model
 
         def describe_scene(self, frames: list[tuple[float, Path]]) -> dict:
@@ -110,6 +110,7 @@ def _make_footage(client: TestClient, projects: Path, tmp_path: Path, monkeypatc
             return True
 
     monkeypatch.setattr(pipeline, "OllamaVisionAnalyzer", Model)
+    monkeypatch.setattr(web_api.ai_helper, "check", lambda: None)
     monkeypatch.setattr(
         pipeline, "detect_scenes", lambda video, *_args, **_kwargs: footage.scenes[video.name]
     )

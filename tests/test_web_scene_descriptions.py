@@ -293,7 +293,7 @@ def test_a_stopped_ollama_fails_the_analysis_and_not_the_scenes_left(trip) -> No
     trip.add_footage()
     project = trip.analyze_until_ollama_stops()
     assert project["analysis_status"] == "failed"
-    assert "Ollama" in project["analysis_error"]
+    assert "The AI helper" in project["analysis_error"]
 
     assert trip.analyze()["analysis_status"] == "completed"
     assert len(trip.questions()) == 1
