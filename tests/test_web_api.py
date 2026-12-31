@@ -72,6 +72,7 @@ def test_background_analysis_persists_result_and_status(tmp_path: Path, monkeypa
             video_count=1,
             scene_count=1,
             scenes=[],
+            unfinished_videos=[],
             model_dump=lambda mode: {"video_count": 1, "scene_count": 1, "scenes": []},
         )
 
@@ -425,7 +426,13 @@ def test_analysis_keeps_project_changes_made_while_running(tmp_path: Path, monke
     ):
         web_api._update_project(path, lambda saved: saved.update(name="Renamed"))
         progress_callback("scene_completed", {"reused": False, "described": True})
-        return SimpleNamespace(video_count=1, scene_count=0, scenes=[], model_dump=lambda mode: {})
+        return SimpleNamespace(
+            video_count=1,
+            scene_count=0,
+            scenes=[],
+            unfinished_videos=[],
+            model_dump=lambda mode: {},
+        )
 
     monkeypatch.setattr(
         web_api,

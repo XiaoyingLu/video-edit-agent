@@ -8,6 +8,14 @@ semantic-versioning history.
 
 ## Unreleased
 
+- A film can be made without the AI. While an analysis waits for the AI helper, or after "Stop",
+  "Continue without AI" makes a draft of the Scenes found so far, in filming order and with no
+  story. "Describe the Scenes" adds descriptions later and leaves the film as it is. If the AI
+  helper or a model is missing, "Make a new draft" now also offers "Make a simple draft", which
+  picks Scenes by the words in the description. A first draft that waits for the AI helper is made
+  by itself once that runs. After a simple draft was chosen nothing is replaced, but Story says
+  when the AI director can write a story. The web API has `/api/projects/{id}/analysis/without-ai`,
+  and Scenes that were not described are `skipped` in the analysis.
 - The editor downloads the AI models that are missing, so nobody has to type commands. It shows them
   as one item with their size, such as "AI models, 4.2 GB", on Create and where they are needed, and
   downloads nothing before the click. One progress bar covers them all. The download goes on without

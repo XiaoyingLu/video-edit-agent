@@ -5,14 +5,16 @@ export type Trouble = { message: string; details: string | null };
 
 /** What keeps the AI from working now, or else what may go wrong. */
 export type AiHelper = { problem: Trouble | null; warning: Trouble | null };
+/** Before the first answer, nothing is known yet. */
+export type CheckedAiHelper = AiHelper & { checked: boolean };
 
 const CHECK_MS = 15_000;
 /** Sooner, so that the message goes soon after the problem does. */
 const RECHECK_MS = 3_000;
 
 /** Keep checking the AI helper while it matters. */
-export function useAiHelper(open: boolean): AiHelper {
-  const [helper, setHelper] = useState<AiHelper>({ problem: null, warning: null });
+export function useAiHelper(open: boolean): CheckedAiHelper {
+  const [helper, setHelper] = useState<CheckedAiHelper>({ problem: null, warning: null, checked: false });
   useEffect(() => {
     if (!open) return;
     let current = true;
@@ -24,7 +26,7 @@ export function useAiHelper(open: boolean): AiHelper {
         if (response.ok) next = await response.json();
       } catch { /* The editor itself doesn't answer, which says nothing about the AI helper. */ }
       if (!current) return;
-      if (next) setHelper(next);
+      if (next) setHelper({ ...next, checked: true });
       timer = window.setTimeout(check, next && !next.problem && !next.warning ? CHECK_MS : RECHECK_MS);
     };
     void check();

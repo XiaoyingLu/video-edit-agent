@@ -8,7 +8,7 @@ import { CreatePage } from "./CreatePage";
 import { detailsOf, DetailsSaver, emptyDetails, type Details } from "./detailsSaver";
 import { buildShots, describeShots, filmSeconds, toEditClips, type Shot } from "./edits";
 import { DraftStatus, firstDraftOf, type FirstDraft } from "./DraftStatus";
-import { EditSaver, loadEdit, type SavedFilm, type Shape } from "./editSaver";
+import { EditSaver, loadEdit, type NewDraft, type SavedFilm, type Shape } from "./editSaver";
 import { planFilm } from "./film";
 import { EditWorkspace, type Tool } from "./EditWorkspace";
 import { ExportList } from "./ExportList";
@@ -25,7 +25,7 @@ import { ModelDownload, useAiModels } from "./ModelDownload";
 import { TopBar } from "./TopBar";
 import { useFoundScenes, WaitingForDraft } from "./WaitingForDraft";
 
-type Analysis = { scenes: any[]; failedVideos: FailedVideo[] };
+type Analysis = { scenes: any[]; failedVideos: FailedVideo[]; unfinishedVideos: string[] };
 type LoadedFilm = Analysis & { shots: Shot[]; saver: EditSaver };
 
 /** What the last analysis that finished has found, or null when there isn't one. */
@@ -33,8 +33,8 @@ const loadAnalysis = async (projectId: string): Promise<Analysis | null> => {
   const response = await fetch("/api/projects/" + projectId + "/analysis");
   if (response.status === 404) return null;
   if (!response.ok) throw new Error("Could not load the analysis");
-  const { scenes, failed_videos } = await response.json();
-  return { scenes: scenes ?? [], failedVideos: failed_videos ?? [] };
+  const { scenes, failed_videos, unfinished_videos } = await response.json();
+  return { scenes: scenes ?? [], failedVideos: failed_videos ?? [], unfinishedVideos: unfinished_videos ?? [] };
 };
 
 /** Why a project's last analysis failed. */
@@ -45,7 +45,6 @@ type Stage = "Create" | "Edit" | "Export";
 
 export default function App() {
   const [stage, setStage] = useState<Stage>("Create");
-  const aiHelper = useAiHelper(stage === "Create");
   const [tool, setTool] = useState<Tool>("Story");
   const [shots, setShots] = useState<Shot[]>([]);
   const [scenes, setScenes] = useState<any[]>([]);
@@ -75,6 +74,7 @@ export default function App() {
   const openName = projectId ? details.name.trim() || (detailsSaver?.savedName ?? "") : "";
   const [hasMedia, setHasMedia] = useState(false);
   const [failedVideos, setFailedVideos] = useState<FailedVideo[]>([]);
+  const [unfinishedVideos, setUnfinishedVideos] = useState<string[]>([]);
   const [analysisStatus, setAnalysisStatus] = useState("not_started");
   const [analysisError, setAnalysisError] = useState<Trouble | null>(null);
   const [analysisProgress, setAnalysisProgress] = useState<Record<string, unknown>>({});
@@ -114,6 +114,7 @@ export default function App() {
     if (!isError) window.setTimeout(() => setNotice(current => current === message ? "" : current), 5000);
   };
   const { stories, ask: askDirector, cancel: cancelStory, forgetDraft, note, typeNote, giveNote, refresh: refreshStories } = useStories(projectId, shots.length > 0, analysisStatus === "completed", saver, announce);
+  const aiHelper = useAiHelper(stage === "Create" || stage === "Edit" && !!stories?.can_write_story);
   // The words belong to clips, so they go when none of those clips are left.
   const story = shots.some(shot => shot.beat !== undefined) ? savedStory : null;
   const scenePicture = (sceneId: string) => {
@@ -140,12 +141,12 @@ export default function App() {
     if (shownProject.current === projectId) await giveNote(note.trim());
   }, "The note could not be sent.");
   const cancelNewDraft = () => aboutDraft(cancelStory, stories?.note ? "The note could not be cancelled." : "The new draft could not be cancelled.");
-  const openNewDraft = () => aboutDraft(async () => {
-    if (!projectId || !saver || !stories?.new_draft) return;
+  const openNewDraft = (draft: NewDraft | null | undefined = stories?.new_draft) => aboutDraft(async () => {
+    if (!projectId || !saver || !draft) return;
     await detailsSaver?.finish();  // The film's length can be waiting to be saved.
-    const isNoted = "note" in stories.new_draft;
+    const isNoted = "note" in draft;
     // A note that no longer fits the film is given back.
-    const cut = await saver.openDraft(stories.new_draft).catch(error => { if (isNoted) refreshStories(); throw error; });
+    const cut = await saver.openDraft(draft).catch(error => { if (isNoted) refreshStories(); throw error; });
     if (shownSaver.current !== saver) return;
     const ordered = buildShots(projectId, scenes, cut.clips);
     setShots(ordered);
@@ -155,6 +156,7 @@ export default function App() {
     setPrevious(cut.previous);
     setDraftsOpened(count => count + 1);
     forgetDraft();
+    refreshStories();  // Choosing a simple draft also answers why the last one failed.
     setIsNewDraft(!isNoted);
     announce(isNoted ? "The AI director changed the film. \"Go back\" in Story returns to the film you had." : "Your new draft is open. \"Go back\" in Story returns to the film you had.", false);
   }, "Your film stays as it was, because the new one could not be opened.");
@@ -182,15 +184,16 @@ export default function App() {
     // Saved Clips open with the last analysis that finished, even if a later one failed or is still running.
     const found = analyzed || saved.clips.length ? await loadAnalysis(id) : null;
     if (analyzed && !found) throw new Error("Could not load the analysis");
-    const { scenes, failedVideos } = found ?? { scenes: [], failedVideos: [] };
+    const { scenes, failedVideos, unfinishedVideos } = found ?? { scenes: [], failedVideos: [], unfinishedVideos: [] };
     const shots = found ? buildShots(id, scenes, saved.clips) : [];
     const { shape, story, previous } = saved;
     const opened = { shape, story, previous, clips: shots.length ? toEditClips(shots) : saved.clips };
-    return { scenes, failedVideos, shots, saver: new EditSaver(id, saved.revision, opened, saved.short_of_footage, saved.drafts?.map(draft => ({ ...draft, clips: toEditClips(buildShots(id, scenes, draft.clips)) }))) };
+    return { scenes, failedVideos, unfinishedVideos, shots, saver: new EditSaver(id, saved.revision, opened, saved.short_of_footage, saved.drafts?.map(draft => ({ ...draft, clips: toEditClips(buildShots(id, scenes, draft.clips)) }))) };
   };
-  const showFilm = ({ scenes, failedVideos, shots, saver }: LoadedFilm) => {
+  const showFilm = ({ scenes, failedVideos, unfinishedVideos, shots, saver }: LoadedFilm) => {
     setScenes(scenes);
     setFailedVideos(failedVideos);
+    setUnfinishedVideos(unfinishedVideos);
     setShots(shots);
     setShape(saver.opened.shape);
     setSaver(saver);
@@ -261,7 +264,7 @@ export default function App() {
       created = true;
       // Open it before the upload, so that a failed upload can be tried again without making another project.
       showDetails(project.id, detailsOf(project));
-      showFilm({ scenes: [], failedVideos: [], shots: [], saver: new EditSaver(project.id, 0, { shape, clips: [], story: null, previous: null }) });
+      showFilm({ scenes: [], failedVideos: [], unfinishedVideos: [], shots: [], saver: new EditSaver(project.id, 0, { shape, clips: [], story: null, previous: null }) });
       if (selectedFiles.length) {
         const started = await uploadFootage(project.id);
         announce("Project created with " + selectedFiles.length + " video file(s). " + analysisNotice(started));
@@ -331,6 +334,7 @@ export default function App() {
     setDetailsSaver(null);
     setScenes([]);
     setFailedVideos([]);
+    setUnfinishedVideos([]);
     setShots([]);
     setSavedStory(null);
     setPrevious(null);
@@ -414,6 +418,23 @@ export default function App() {
     }
   };
 
+  const continueWithoutAi = async () => {
+    if (!projectId) return;
+    setStartingAnalysis(true);
+    try {
+      await detailsSaver?.finish();  // The draft follows the film's length.
+      const project = await sendToSave("/api/projects/" + projectId + "/analysis/without-ai", "POST", {});
+      if (shownProject.current !== projectId) return;
+      setAnalysisStatus(project.analysis_status);
+      setAnalysisProgress(project.analysis_progress ?? {});
+      setAnalysisError(null);
+    } catch (error) {
+      if (shownProject.current === projectId) announce("The editor could not continue without AI. " + (error as Error).message, true);
+    } finally {
+      setStartingAnalysis(false);
+    }
+  };
+
   /** Show the first draft that is ready. */
   const openFirstDraft = async () => {
     if (!projectId) return;
@@ -472,7 +493,7 @@ export default function App() {
   useEffect(() => { document.title = title; }, [title]);
 
   // The server is still working on the first film or on its footage, or carries on by itself later.
-  const working = ["queued", "running", "paused"].includes(analysisStatus) || firstDraft?.status === "running" || !!firstDraft?.needsModel;
+  const working = ["queued", "running", "paused"].includes(analysisStatus) || firstDraft?.status === "running" || !!firstDraft?.waitsFor;
   useEffect(() => {
     if (!projectId || !working) return;
     let cancelled = false;
@@ -491,7 +512,7 @@ export default function App() {
           // The film on the page stays, with everything the person is doing. Only its descriptions change.
           found = await loadAnalysis(projectId);
           if (!found) throw new Error("Could not load the analysis");
-        } else if (project.analysis_status === "completed" && (project.story_status === "running" || project.story_status === "failed" && project.story_needs_model)) {
+        } else if (project.analysis_status === "completed" && (project.story_status === "running" || project.story_status === "failed" && project.story_waits_for)) {
           draft = firstDraftOf(project);
         } else if (project.analysis_status === "completed") {
           await saver?.finish().catch(() => undefined);
@@ -504,11 +525,12 @@ export default function App() {
         setAnalysisProgress(project.analysis_progress ?? {});
         setAnalysisError(analysisErrorOf(project));
         if (found) {
-          const { scenes, failedVideos } = found;
+          const { scenes, failedVideos, unfinishedVideos } = found;
           setScenes(scenes);
           setFailedVideos(failedVideos);
+          setUnfinishedVideos(unfinishedVideos);
           setShots(prev => describeShots(projectId, scenes, prev));
-          announce(failedVideos.length || scenes.some(scene => scene.problem) ? "Analysis finished, but not for all of your footage. Your film stays as it was." : "Analysis complete. Your film stays as it was.", false);
+          announce(scenes.some(scene => scene.skipped) || unfinishedVideos.length ? "Your film stays as it was. You can use the Scenes found so far." : failedVideos.length || scenes.some(scene => scene.problem) ? "Analysis finished, but not for all of your footage. Your film stays as it was." : "Analysis complete. Your film stays as it was.", false);
         } else if (draft) {
           setFirstDraft(draft);
         } else if (loaded?.shots.length && watchingScene.current) {
@@ -536,7 +558,7 @@ export default function App() {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [projectId, analysisStatus, firstDraft?.status, firstDraft?.needsModel, saver]);
+  }, [projectId, analysisStatus, firstDraft?.status, firstDraft?.waitsFor, saver]);
 
   const { exports, start: startExport, cancel: cancelExport } = useExports(projectId, ended => {
     if (ended.status === "completed") announce("Your video is ready. Download it in Export.", false);
@@ -588,9 +610,9 @@ export default function App() {
   const neededModels = <ModelDownload name="needed" models={aiModels} onAsk={askForModels}/>;
   const betterDirector = <ModelDownload name="better_director" models={aiModels} onAsk={askForModels}/>;
 
-  const storyDrafts = stories && <StoryPanel models={<>{neededModels}{betterDirector}</>} stories={stories} story={story} pictureOf={scenePicture} onNewDraft={analysisStatus === "completed" ? makeNewDraft : undefined} note={note} onTypeNote={typeNote} onGiveNote={analysisStatus === "completed" ? giveTypedNote : undefined} onCancel={cancelNewDraft} onOpenDraft={openNewDraft} busy={cutting} isChanged={() => (saver?.changedByHand ?? true) || !!story?.notes?.length} onEdit={setSavedStory} onGoBack={previous ? goBack : undefined} tooShort={tooShort} isNewDescription={stories.description !== null && stories.description.trim() !== details.brief.trim()}/>;
+  const storyDrafts = stories && <StoryPanel models={<>{neededModels}{betterDirector}</>} stories={stories} story={story} pictureOf={scenePicture} onNewDraft={analysisStatus === "completed" ? makeNewDraft : undefined} onSimpleDraft={() => openNewDraft({ story: null })} canDirect={aiHelper.checked && !aiHelper.problem && !aiModels.needed} note={note} onTypeNote={typeNote} onGiveNote={analysisStatus === "completed" ? giveTypedNote : undefined} onCancel={cancelNewDraft} onOpenDraft={() => openNewDraft()} busy={cutting} isChanged={() => (saver?.changedByHand ?? true) || !!story?.notes?.length} onEdit={setSavedStory} onGoBack={previous ? goBack : undefined} tooShort={tooShort} isNewDescription={stories.description !== null && stories.description.trim() !== details.brief.trim()}/>;
 
-  const analysisState = <AnalysisStatus status={analysisStatus} error={analysisError} models={neededModels} scenes={scenes} failedVideos={failedVideos} progress={analysisProgress} hasFilm={shots.length > 0} hasMedia={hasMedia} starting={startingAnalysis} onRetry={startAnalysis} onStop={stopAnalysis} onAddFootage={() => setStage("Create")}/>;
+  const analysisState = <AnalysisStatus status={analysisStatus} error={analysisError} models={neededModels} scenes={scenes} failedVideos={failedVideos} unfinishedVideos={unfinishedVideos} progress={analysisProgress} hasFilm={shots.length > 0} hasMedia={hasMedia} starting={startingAnalysis} onRetry={startAnalysis} onStop={stopAnalysis} onWithoutAi={continueWithoutAi} onAddFootage={() => setStage("Create")}/>;
 
   const stages: { name: Stage; detail: string; icon: typeof Film }[] = [
     { name: "Create", detail: "Add your footage", icon: FolderOpen },

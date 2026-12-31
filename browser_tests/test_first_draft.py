@@ -128,7 +128,7 @@ def test_without_a_model_people_can_make_a_simple_draft(
     problem.get_by_role("button", name="Make a simple draft").click()
     expect(page.locator(".strip-clip")).to_have_count(4)
     # The director can still be asked for a story.
-    expect(page.get_by_role("button", name=re.compile("^Try again"))).to_be_visible()
+    expect(page.get_by_role("button", name="Make a new draft")).to_be_visible()
 
 
 def test_a_simpler_draft_says_so(

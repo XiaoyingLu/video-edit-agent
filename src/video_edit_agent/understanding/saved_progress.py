@@ -15,10 +15,17 @@ from typing import Any
 
 from ..atomic_io import write_json_atomic
 from .scenes import FoundScene, build_scene
-from .schemas import FailedVideo, FrameObservation, SceneDynamics, VideoScene
+from .schemas import (
+    FailedVideo,
+    FrameObservation,
+    SceneDynamics,
+    VideoScene,
+    VideoUnderstanding,
+)
 
 CHECKPOINT = Path(".video-agent") / "understanding-checkpoint.json"
 _VERSION = 1
+_SKIPPED = "The AI hasn't described it yet."
 
 
 def source_fingerprint(path: Path) -> dict[str, int]:
@@ -211,7 +218,8 @@ def analysis_so_far(root: Path, videos: Iterable[str]) -> dict[str, Any]:
                 _as_scene(video, _as_found(scene), descriptions) if scene.problem else scene
                 for scene in before.get(video, [])
             ]
-            complete, failed = bool(scenes), failed_before.get(video)
+            complete = bool(scenes) and video not in finished.get("unfinished_videos", [])
+            failed = failed_before.get(video)
         described = sum(_is_described(scene) for scene in scenes)
         settled = sum(_is_described(scene) or scene.problem is not None for scene in scenes)
         if failed:
@@ -236,6 +244,38 @@ def analysis_so_far(root: Path, videos: Iterable[str]) -> dict[str, Any]:
     return {"videos": shown_videos, "scenes": shown_scenes}
 
 
+def finish_without_ai(root: Path, videos: Iterable[str], model: str) -> VideoUnderstanding:
+    """Return what an unfinished analysis has found as a finished one, described or not.
+
+    Analyzing again describes the Scenes that this skips, and searches the rest of the footage.
+    """
+    found = analysis_so_far(root, videos)
+    scenes = []
+    for shown in found["scenes"]:
+        is_described = shown.pop("described")
+        scene = VideoScene.model_validate(shown)
+        if not is_described and scene.problem is None:
+            scene = scene.model_copy(update={"problem": _SKIPPED, "skipped": True})
+        scenes.append(scene)
+    by_status: dict[str, list[dict[str, Any]]] = {}
+    for video in found["videos"]:
+        by_status.setdefault(video["status"], []).append(video)
+    unfinished = by_status.get("finding", []) + by_status.get("waiting", [])
+    failed = [
+        FailedVideo(path=video["path"], reason=video["reason"], detail=video["detail"])
+        for video in by_status.get("failed", [])
+    ]
+    return VideoUnderstanding(
+        project_path=str(root),
+        video_count=len(found["videos"]) - len(failed),
+        scene_count=len(scenes),
+        scenes=scenes,
+        model=model,
+        failed_videos=failed,
+        unfinished_videos=[video["path"] for video in unfinished],
+    )
+
+
 def _read(path: Path) -> dict[str, Any] | None:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -256,7 +296,7 @@ def _as_found(scene: VideoScene) -> dict[str, Any]:
             {"timestamp_seconds": seen.timestamp_seconds, "frame_path": seen.frame_path}
             for seen in scene.observations
         ],
-        "problem": scene.problem,
+        "problem": None if scene.skipped else scene.problem,
     }
 
 

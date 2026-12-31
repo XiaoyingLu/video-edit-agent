@@ -38,6 +38,12 @@ test("a scene without a description says so until trying again has worked", () =
   assert.deepEqual(describeShots("p", [scene(1, "a river")], [clip]).map(shot => [shot.title, shot.undescribed]), [["a river", false]]);
 });
 
+test("a scene that nobody tried to describe is named by its number", () => {
+  const skipped = { ...scene(1, ""), problem: "Not yet.", skipped: true };
+  const [clip] = buildShots("p", [skipped], [film[1]]);
+  assert.deepEqual([clip.title, clip.undescribed, clip.note], ["Scene 1", false, ""]);
+});
+
 const sceneExamples: { name: string; scenes: [string, number, number][]; clip: [string, number, number]; scene: number | null; limits: [number, number] }[] = JSON.parse(
   readFileSync(new URL("../../tests/fixtures/web_scenes.json", import.meta.url), "utf8"),
 );
