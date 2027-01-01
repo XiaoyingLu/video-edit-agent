@@ -8,6 +8,8 @@ semantic-versioning history.
 
 ## Unreleased
 
+- On a Mac, an analysis, save or export no longer fails with "Unterminated string" when Docker's shared
+  folder returns a file cut short. The file is read again.
 - The page says when the editor itself has stopped: "The editor has stopped. Open Docker and start it
   again." The banner comes within about 10 seconds, also when nothing is being saved, and not for one
   lost or slow answer or while a computer wakes up. Meanwhile nothing can be changed and the preview

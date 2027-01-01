@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .atomic_io import write_json_atomic
+from .atomic_io import read_json, write_json_atomic
 from .media import discover_videos
 
 MANIFEST_NAME = "artifact-manifest.json"
@@ -57,7 +57,7 @@ def _load_manifest(root: Path) -> dict[str, Any]:
     if not path.is_file():
         return {"version": MANIFEST_VERSION, "artifacts": {}}
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = read_json(path)
     except (OSError, json.JSONDecodeError) as exc:
         raise StaleArtifactError(f"Could not read artifact manifest {path}: {exc}") from exc
     if (

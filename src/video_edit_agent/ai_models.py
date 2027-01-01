@@ -21,7 +21,7 @@ from urllib.request import Request, urlopen
 
 from . import ai_helper
 from .ai_helper import AiHelperError, Trouble
-from .atomic_io import write_json_atomic
+from .atomic_io import read_json, write_json_atomic
 from .config import DEFAULT_OLLAMA_MODEL, get_setting
 from .disk_space import needed_and_free
 from .editing.ollama_client import (
@@ -190,7 +190,7 @@ class ModelDownloads:
     def continue_after_restart(self) -> None:
         """Go on with the downloads that the server was stopped in."""
         try:
-            saved = json.loads((self._folder() / DOWNLOADS).read_text(encoding="utf-8"))
+            saved = read_json(self._folder() / DOWNLOADS)
             wanted: dict[OfferName, list[str]] = {
                 name: [str(model) for model in saved[name]] for name in _OFFERS if saved.get(name)
             }

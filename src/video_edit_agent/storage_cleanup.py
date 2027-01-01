@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from .atomic_io import read_json
+
 _LOGGER = logging.getLogger(__name__)
 
 CACHE_DIRECTORIES = (Path(".video-agent/frames"), Path(".video-agent/highlight-frames"))
@@ -32,7 +34,7 @@ def _referenced_frames(root: Path) -> set[Path]:
     if not path.is_file():
         return set()
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = read_json(path)
     except (OSError, json.JSONDecodeError):
         return set()
 
@@ -82,7 +84,7 @@ def remove_unused_frames(folder: Path) -> None:
             path = root / ".video-agent" / name
             if not path.is_file():
                 continue
-            saved = json.loads(path.read_text(encoding="utf-8"))
+            saved = read_json(path)
             scenes = saved["scenes"]
             if isinstance(scenes, dict):  # Unfinished work is saved by Scene, then by picture.
                 named = [picture for scene in scenes.values() for picture in scene["frames"]]

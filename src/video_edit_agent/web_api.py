@@ -30,7 +30,6 @@ from pydantic import (
     BaseModel,
     Field,
     StringConstraints,
-    ValidationError,
     field_validator,
     model_validator,
 )
@@ -38,7 +37,7 @@ from pydantic import (
 from . import ai_helper
 from .ai_helper import AiHelperError, Trouble
 from .ai_models import ModelDownloads, NotEnoughSpaceError, Offer, OfferName
-from .atomic_io import write_json_atomic
+from .atomic_io import read_json, write_json_atomic
 from .config import get_setting
 from .disk_space import FULL, free_bytes, is_full, needed_and_free
 from .editing.ollama_client import ModelClientError, OllamaClient
@@ -325,7 +324,7 @@ def _read_project(path: Path) -> dict:
     metadata = path / "project.json"
     if not metadata.is_file():
         raise HTTPException(status_code=404, detail="Project not found")
-    project = json.loads(metadata.read_text(encoding="utf-8"))
+    project = read_json(metadata)
     if project.get("brief") == OLD_SAMPLE_BRIEF:
         project["brief"] = ""
     return project
@@ -642,12 +641,12 @@ def _analysis_to_extend(path: Path) -> VideoUnderstanding | None:
     it to be analyzed again.
     """
     try:
-        finished = VideoUnderstanding.model_validate_json(
-            (path / ".video-agent" / "understanding.json").read_bytes()
+        finished = VideoUnderstanding.model_validate(
+            read_json(path / ".video-agent" / "understanding.json")
         )
     except FileNotFoundError:
         return None
-    except ValidationError as exc:
+    except ValueError as exc:  # Damaged, or not what this version expects.
         _LOGGER.warning("Analyzing all footage of project %s again: %s", path.name, exc)
         return None
     known = {scene.source_video_path for scene in finished.scenes}
@@ -991,7 +990,7 @@ RATE_MOMENTS = JobKind(
 def _director_story(path: Path) -> dict:
     """Return the director's last story as "draft", and every one it "told", newest last."""
     try:
-        return json.loads((path / DIRECTOR_STORY).read_text(encoding="utf-8"))
+        return read_json(path / DIRECTOR_STORY)
     except FileNotFoundError:
         return {"draft": None, "told": []}
 
@@ -1000,9 +999,7 @@ def _usable_story(path: Path) -> dict | None:
     """Return the director's last story, unless it uses Scenes that no longer exist."""
     draft = _director_story(path)["draft"]
     try:
-        understanding = json.loads(
-            (path / ".video-agent" / "understanding.json").read_text(encoding="utf-8")
-        )
+        understanding = read_json(path / ".video-agent" / "understanding.json")
     except FileNotFoundError:
         return None
     if draft is None:
@@ -1300,9 +1297,7 @@ def _write_director_story(
             else:
                 finish("ready", new_draft="simple")
             return
-        understanding = json.loads(
-            (path / ".video-agent" / "understanding.json").read_text(encoding="utf-8")
-        )
+        understanding = read_json(path / ".video-agent" / "understanding.json")
         ai_helper.check()
         # An earlier editor may have analyzed the footage without this.
         measure_videos(path, _used_videos(path), pause_point=pause_point)
@@ -1386,7 +1381,7 @@ STORY = JobKind(
 def _read_edit(path: Path) -> dict:
     """Return the saved Edit. A project without one has revision 0, and nothing is written."""
     try:
-        edit = json.loads((path / EDIT).read_text(encoding="utf-8"))
+        edit = read_json(path / EDIT)
     except FileNotFoundError:
         return _edit_before_first_save(path)
     if edit["format_version"] > EDIT_FORMAT_VERSION:
@@ -1402,7 +1397,7 @@ def _read_edit(path: Path) -> dict:
 
 def _story_before_format_2(path: Path) -> dict | None:
     try:
-        return json.loads((path / OLD_STORY).read_text(encoding="utf-8"))
+        return read_json(path / OLD_STORY)
     except FileNotFoundError:
         return None
 
@@ -1410,7 +1405,7 @@ def _story_before_format_2(path: Path) -> dict | None:
 def _edit_before_first_save(path: Path) -> dict:
     """Take the Clips from the file earlier editors saved, and the shape from the project."""
     try:
-        clips = json.loads((path / OLD_EDIT).read_text(encoding="utf-8"))["clips"]
+        clips = read_json(path / OLD_EDIT)["clips"]
     except FileNotFoundError:
         clips = []
     # An older project's format also says where it is used, such as "9:16 · Reels / TikTok".
@@ -1492,7 +1487,7 @@ def _write_edit(path: Path, saved: dict, changes: dict) -> dict:
 def _found_scenes(path: Path) -> list[dict]:
     """Return the Scenes of the last analysis that finished."""
     understanding = path / ".video-agent" / "understanding.json"
-    return json.loads(understanding.read_text(encoding="utf-8")).get("scenes", [])
+    return read_json(understanding).get("scenes", [])
 
 
 def _as_saved(clips: list[dict]) -> list[dict]:
@@ -1660,7 +1655,7 @@ def _open_changed_film(path: Path, saved: dict, note: str) -> dict:
     project = _read_project(path)
     if project.get("new_draft") != "note" or project.get("story_note") != note:
         raise HTTPException(status_code=409, detail="This note isn't waiting any more.")
-    planned = json.loads((path / DIRECTOR_NOTE).read_text(encoding="utf-8"))
+    planned = read_json(path / DIRECTOR_NOTE)
     story = saved["story"]
     made_for = [planned["beats"], planned["film"]]
     if not story or [len(story["beats"]), _film_mark(story)] != made_for:
@@ -1731,7 +1726,7 @@ def _check_clips(path: Path, clips: list[EditClip]) -> list[dict]:
     understanding_path = path / ".video-agent" / "understanding.json"
     if not understanding_path.is_file():
         raise HTTPException(status_code=409, detail="Analyze footage before saving edits")
-    scenes = json.loads(understanding_path.read_text(encoding="utf-8")).get("scenes", [])
+    scenes = read_json(understanding_path).get("scenes", [])
 
     clips_end: dict[str, float] = {}
     for clip in clips:
@@ -2009,7 +2004,7 @@ def _general_export_problem(exc: Exception) -> str:
 def _render_export(
     path: Path, export: dict, video: Path, on_progress: Callable[[float], None]
 ) -> None:
-    film = json.loads((path / EXPORTED_FILMS / f"{export['id']}.json").read_text(encoding="utf-8"))
+    film = read_json(path / EXPORTED_FILMS / f"{export['id']}.json")
     shape = film["shape"]
     clips = [clip for clip in map(EditClip.model_validate, film["clips"]) if clip.included]
 
@@ -2119,7 +2114,7 @@ def get_project_analysis(project_id: str) -> dict:
     artifact = path / ".video-agent" / "understanding.json"
     if not artifact.is_file():
         raise HTTPException(status_code=404, detail="Analysis is not available yet")
-    return json.loads(artifact.read_text(encoding="utf-8"))
+    return read_json(artifact)
 
 
 @app.get("/api/projects/{project_id}/analysis/so-far")

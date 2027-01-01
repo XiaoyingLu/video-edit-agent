@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ..artifact_tracking import register_artifact, validate_artifact
+from ..atomic_io import read_json
 from ..disk_space import export_bytes
 from ..editing.planning_schemas import VideoProjectPlan
 from ..editing.timeline_schemas import ProjectDraftTimeline
@@ -837,7 +838,7 @@ def render_approved_shot_timeline(
         )
     if use_command_line_choices:
         validate_artifact(root, timeline_file)
-    timeline = ProjectDraftTimeline.model_validate_json(timeline_file.read_text(encoding="utf-8"))
+    timeline = ProjectDraftTimeline.model_validate(read_json(timeline_file))
     if Path(timeline.project_path).resolve() != root:
         raise RenderError("optimized timeline belongs to a different project folder")
     if use_command_line_choices:

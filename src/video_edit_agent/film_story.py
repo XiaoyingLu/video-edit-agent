@@ -8,14 +8,13 @@ story it thinks is best. The app checks which Scenes the story uses.
 from __future__ import annotations
 
 import base64
-import json
 import re
 from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 
 from pydantic import BaseModel, Field, ValidationError
 
-from .atomic_io import write_json_atomic
+from .atomic_io import read_json, write_json_atomic
 from .config import get_setting
 from .editing.ollama_client import ModelClient, ModelClientError, OllamaClient, is_installed
 from .film_pace import asks_for_filming_order
@@ -216,7 +215,7 @@ def look_at_scenes(
     """Say what is going on in each Scene, keeping the answers for next time."""
     path = root / NOTES_PATH
     try:
-        saved = json.loads(path.read_text(encoding="utf-8"))
+        saved = read_json(path)
     except (OSError, ValueError):
         saved = {}
     notes = []

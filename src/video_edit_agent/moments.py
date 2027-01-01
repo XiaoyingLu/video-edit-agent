@@ -6,7 +6,6 @@ the video, so they stay right when analyzing the footage again moves its Scenes.
 
 from __future__ import annotations
 
-import json
 import logging
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -17,7 +16,7 @@ import av
 import cv2
 import numpy as np
 
-from .atomic_io import write_json_atomic
+from .atomic_io import read_json, write_json_atomic
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -50,7 +49,7 @@ def _file_key(source: Path) -> str:
 
 def _load(root: Path) -> dict[str, dict[str, Any]]:
     try:
-        return json.loads((root / MOMENTS).read_text(encoding="utf-8"))["videos"]
+        return read_json(root / MOMENTS)["videos"]
     except FileNotFoundError:
         return {}
     except (OSError, ValueError, LookupError) as exc:
