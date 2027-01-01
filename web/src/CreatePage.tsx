@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Clock3, Plus, Star, WandSparkles } from "lucide-react";
 import type { Details } from "./detailsSaver";
+import type { Trouble } from "./aiHelper";
+import { TroubleMessage } from "./TroubleMessage";
 import { shapes, type Shape } from "./editSaver";
 
 /** The same list as VIDEO_EXTENSIONS in web_api.py. */
@@ -16,6 +18,8 @@ type Props = {
   hasMedia: boolean;
   files: File[];
   onFiles: (files: File[]) => void;
+  /** The videos don't fit on the disk. */
+  noSpace: Trouble | null;
   onProblem: (message: string) => void;
   /** The project is being made, or its footage is being added. */
   busy: boolean;
@@ -25,7 +29,7 @@ type Props = {
 };
 
 /** A new project's details and footage, or the open project's details. */
-export function CreatePage({ details, onChange, shape, onShape, open, hasMedia, files, onFiles, onProblem, busy, onCreate, onAddFootage, onContinue }: Props) {
+export function CreatePage({ details, onChange, shape, onShape, open, hasMedia, files, onFiles, noSpace, onProblem, busy, onCreate, onAddFootage, onContinue }: Props) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [dropping, setDropping] = useState(false);
   const takesFiles = !hasMedia && !busy;
@@ -86,16 +90,17 @@ export function CreatePage({ details, onChange, shape, onShape, open, hasMedia, 
           <p>Drop videos anywhere on this page, or <button type="button" disabled={busy} onClick={() => fileInput.current?.click()}>Browse files</button></p>
           <small>MP4, MOV, M4V, MKV, AVI, WEBM · Up to 20 GB per file</small>
           {files.length > 0 && <small>{files.map(file => file.name).join(", ")}</small>}</div>
-        {open && files.length > 0 && <button className="secondary-button" disabled={busy} onClick={onAddFootage}><Plus size={14}/> Add footage</button>}
+        {open && files.length > 0 && <button className="secondary-button" disabled={busy || !!noSpace} onClick={onAddFootage}><Plus size={14}/> Add footage</button>}
         <input ref={fileInput} type="file" accept="video/*,.m4v,.mkv" multiple hidden onChange={event => {
           choose(Array.from(event.target.files ?? []), []);
           event.target.value = "";  // So the same videos can be chosen again.
         }}/>
       </div>}
+      {noSpace && <TroubleMessage about="Disk space" trouble={noSpace}/>}
       <div className="panel-footer"><span className="muted"><Clock3 size={14}/> {open ? "Changes save by themselves" : "You can change all of this later"}</span>
         {open
           ? <button className="primary-button" disabled={busy} onClick={onContinue}>{busy ? "Adding footage…" : "Continue to edit"} <ArrowRight size={16}/></button>
-          : <button className="primary-button" disabled={busy || !details.name.trim()} onClick={onCreate}>{busy ? "Creating…" : "Create project"} <ArrowRight size={16}/></button>}
+          : <button className="primary-button" disabled={busy || !!noSpace || !details.name.trim()} onClick={onCreate}>{busy ? "Creating…" : "Create project"} <ArrowRight size={16}/></button>}
       </div>
     </div>
     <aside className="inspiration-card"><div className="inspiration-content"><span className="pill"><WandSparkles size={12}/> YOUR CREATIVE ASSISTANT</span><h3>Good stories start with a feeling.</h3><p>Describe the atmosphere, not every detail. The AI will find the moments that fit.</p><div className="tip"><Star size={15}/><span><b>A little tip</b> Mention a mood, a place, or a moment you don't want to miss.</span></div></div></aside>

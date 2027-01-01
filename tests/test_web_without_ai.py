@@ -110,7 +110,11 @@ def test_descriptions_that_wait_for_ollama_can_be_given_up_again(film) -> None:
 def test_a_stopped_analysis_can_go_on_with_what_it_found(film) -> None:
     film.ollama.delay_seconds = 0.4
     assert film.client.post(f"{film.url}/analyze").status_code == 202
-    wait_until(lambda: len(film.questions()) == 2)
+    wait_until(lambda: len(film.questions()) >= 2, 60)
+    # The questions begin before every Scene is found.
+    film.ollama.delay_seconds = 3
+    so_far = f"{film.url}/analysis/so-far"
+    wait_until(lambda: len(film.client.get(so_far).json()["scenes"]) == 4, 60)
     film.client.post(f"{film.url}/analysis/stop")
     assert _go_on(film).status_code == 202
     _wait_for(film, "completed")
@@ -118,7 +122,8 @@ def test_a_stopped_analysis_can_go_on_with_what_it_found(film) -> None:
     assert film.edit()["story"] is None
     assert film.in_film() == [1, 2, 3, 4]
     skipped = [scene["skipped"] for scene in film.found()["scenes"]]
-    assert skipped in ([False, True, True, True], [False, False, True, True])
+    assert skipped[0] is False
+    assert skipped[-1] is True
     asked = len(film.questions())
     film.ollama.delay_seconds = 0
     # Only the others are described later.

@@ -4,9 +4,12 @@ import math
 import re
 import shutil
 from collections.abc import Callable
+from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 from ..artifact_tracking import register_artifact, validate_artifact
+from ..disk_space import export_bytes
 from ..editing.planning_schemas import VideoProjectPlan
 from ..editing.timeline_schemas import ProjectDraftTimeline
 from ..editing.user_overrides import apply_user_overrides
@@ -453,6 +456,29 @@ def _build_shot_render_command(
         ]
     )
     return command
+
+
+@lru_cache(maxsize=256)
+def _probe_unchanged(ffprobe: str, video: Path, _changed: tuple[int, int]) -> dict[str, Any]:
+    return _run_probe(ffprobe, video)
+
+
+def estimate_render_bytes(
+    clips: list[tuple[Path, float]], aspect_ratio: str, resolution: str, frame_rate: int
+) -> int:
+    """Estimate the most space that rendering takes. Each Clip is its video and its length."""
+    ffprobe = shutil.which("ffprobe")
+    if ffprobe is None:
+        raise RenderError("ffprobe was not found")
+    streams = []
+    for video, _ in clips:
+        details = video.stat()
+        probed = _probe_unchanged(ffprobe, video, (details.st_mtime_ns, details.st_size))
+        streams += [s for s in probed.get("streams", []) if s.get("codec_type") == "video"][:1]
+    width, height = _requested_output_dimensions(aspect_ratio, resolution)
+    seconds = sum(length for _, length in clips)
+    prepared = seconds if too_big_to_open_together(streams) else 0
+    return export_bytes(seconds, width, height, frame_rate, prepared_seconds=prepared)
 
 
 def _probe_approved_clip_inputs(

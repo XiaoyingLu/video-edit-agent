@@ -24,8 +24,8 @@ export function ErrorDetails({ lines }: { lines: string[] }) {
 }
 
 /** Says what is wrong where it happened, and stays there until that is fixed. */
-export function TroubleMessage({ trouble, onDismiss }: { trouble: Trouble; /** Missing when it goes by itself. */ onDismiss?: () => void }) {
-  return <section className="trouble-message panel" role="status" aria-label="AI helper"><AlertCircle size={18}/>
+export function TroubleMessage({ about, trouble, onDismiss }: { /** Names what the message is about. */ about: string; trouble: Trouble; /** Missing when it goes by itself. */ onDismiss?: () => void }) {
+  return <section className="trouble-message panel" role="status" aria-label={about}><AlertCircle size={18}/>
     <div><p><MessageText>{trouble.message}</MessageText></p>
       <ErrorDetails lines={trouble.details ? [trouble.details] : []}/></div>
     {onDismiss && <button className="secondary-button" onClick={onDismiss}>OK</button>}
@@ -39,7 +39,7 @@ const SMALL_MAC: Trouble = { message: "This Mac has less than 16 GB of memory. T
 export function AiHelperMessage({ helper: { problem, warning } }: { helper: AiHelper }) {
   const [warned, setWarned] = useState(() => !isSmallMac(navigator) || localStorage.getItem(WARNED) !== null);
   const trouble = problem ?? warning;
-  if (trouble) return <TroubleMessage trouble={trouble}/>;
+  if (trouble) return <TroubleMessage about="AI helper" trouble={trouble}/>;
   if (warned) return null;
-  return <TroubleMessage trouble={SMALL_MAC} onDismiss={() => { localStorage.setItem(WARNED, "yes"); setWarned(true); }}/>;
+  return <TroubleMessage about="AI helper" trouble={SMALL_MAC} onDismiss={() => { localStorage.setItem(WARNED, "yes"); setWarned(true); }}/>;
 }
