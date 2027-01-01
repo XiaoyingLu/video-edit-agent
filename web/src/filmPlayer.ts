@@ -109,6 +109,9 @@ export class FilmPlayer {
     }
   }
 
+  /** Where in which film the person is. */
+  get whereabouts() { return { film: this.film, time: this.time }; }
+
   /** Show a changed film, keeping the person on the footage they were watching. */
   setFilm(film: Film) {
     const before = momentAt(this.film, this.time);
