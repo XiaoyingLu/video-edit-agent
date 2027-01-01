@@ -123,12 +123,19 @@ class ModelDownloads:
 
     def offers(self) -> dict[OfferName, Offer | None]:
         """What can be downloaded or is being downloaded. None if there is nothing to do."""
-        try:
-            missing = _missing_models()
-        except ModelClientError:
-            missing = {"needed": [], "better_director": []}
         with self._lock:
             downloads = dict(self._downloads)
+        while True:
+            before = downloads
+            try:
+                missing = _missing_models()
+            except ModelClientError:
+                missing = {"needed": [], "better_director": []}
+            with self._lock:
+                downloads = dict(self._downloads)
+            # If one ended meanwhile, its models may have been counted as missing. Ask again.
+            if before.keys() <= downloads.keys():
+                break
         offers: dict[OfferName, Offer | None] = {}
         for name, models in missing.items():
             download = downloads.get(name)

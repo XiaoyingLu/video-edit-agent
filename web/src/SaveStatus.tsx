@@ -15,7 +15,7 @@ export function SaveStatus({ film, details, onReload }: Props) {
   const statuses = [useSaveStatus(film), useSaveStatus(details)];
   const state = mostImportant.find(state => statuses.some(status => status.state === state)) ?? "unchanged";
   const problem = statuses.find(status => status.state === state)?.problem;
-  const unsaved = statuses.some(status => status.state === "saving" || status.state === "failed");
+  const unsaved = statuses.some(status => ["saving", "failed", "outdated"].includes(status.state));
   useEffect(() => {
     if (!unsaved) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();

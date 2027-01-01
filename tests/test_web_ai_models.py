@@ -131,6 +131,25 @@ def test_one_progress_covers_all_models(bare) -> None:
     assert [pull["model"] for pull in _pulls(bare)] == [VISION, WRITER]
 
 
+def test_models_that_arrive_during_a_check_are_not_offered_again(bare, monkeypatch) -> None:
+    bare.ollama.pull_seconds = 0.5
+    _download(bare)
+    find_missing = ai_models._missing_models
+    checks = []
+
+    def finish_meanwhile() -> dict:
+        missing = find_missing()
+        checks.append(missing["needed"])
+        if len(checks) == 1:
+            # The file goes once the download is over.
+            wait_until(lambda: not (web_api.PROJECTS_DIR / ai_models.DOWNLOADS).exists(), 10)
+        return missing
+
+    monkeypatch.setattr(ai_models, "_missing_models", finish_meanwhile)
+    assert _models(bare)["needed"] is None
+    assert checks[0]  # They were still missing when the check began.
+
+
 def test_asking_twice_downloads_once(bare) -> None:
     bare.ollama.pull_seconds = 0.3
     _download(bare)
