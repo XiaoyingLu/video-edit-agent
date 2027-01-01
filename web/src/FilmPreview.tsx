@@ -1,6 +1,7 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useContext, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { Film as FilmIcon, Maximize2, Minimize2, Pause, Play, Volume2, VolumeX } from "lucide-react";
 import { formatTime } from "./edits";
+import { EditorStopped } from "./editorStatus";
 import { clipPlace, shapeRatio, type Film } from "./film";
 import { FilmPlayer, type PlayerState } from "./filmPlayer";
 import type { CopyState, PreviewCopies } from "./previewCopies";
@@ -75,7 +76,14 @@ export const FilmPreview = forwardRef<FilmPreviewHandle, Props>(({ film, shape, 
   useEffect(() => player.current?.setFilm(film), [film]);
   useEffect(() => player.current?.setShape(shape), [shape]);
   useEffect(() => player.current?.setVolume(volume), [volume]);
-  useEffect(() => { if (state.stuckOn) copies.check(state.stuckOn); }, [state.stuckOn]);
+  // Videos can't load meanwhile, which says nothing about whether this browser can play them.
+  const stopped = useContext(EditorStopped);
+  useEffect(() => {
+    if (!stopped) return;
+    player.current?.pause();
+    return () => player.current?.recover();
+  }, [stopped]);
+  useEffect(() => { if (state.stuckOn && !stopped) copies.check(state.stuckOn); }, [state.stuckOn, stopped]);
   const watching = state.playing || (state.time > 0 && state.time < film.seconds);
   useEffect(() => {
     onWatching?.(watching);
@@ -97,7 +105,7 @@ export const FilmPreview = forwardRef<FilmPreviewHandle, Props>(({ film, shape, 
     <div className="film-screen" style={{ "--shape": shapeRatio(shape) } as React.CSSProperties}>
       <video ref={first}/><video ref={second}/>
       {empty ? <div className="film-message"><FilmIcon size={28}/><b>No Clips to play yet</b><span>Analyze your footage and keep at least one Clip in the film to preview it.</span></div>
-        : state.stuckOn ? <div className="film-message" role="alert">{stuckMessage(copies.stateOf(state.stuckOn))}</div>
+        : state.stuckOn && !stopped ? <div className="film-message" role="alert">{stuckMessage(copies.stateOf(state.stuckOn))}</div>
         : state.loading && <span className="film-loading" role="status">Loading…</span>}
     </div>
     <div className="player-controls">

@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from urllib.error import URLError
 from urllib.parse import urlsplit
@@ -89,32 +89,61 @@ def ollama() -> Iterator[FakeOllama]:
         yield server
 
 
+class WebApi:
+    """The editor's own service, which a test can stop and start again."""
+
+    def __init__(self, env: dict[str, str]) -> None:
+        port = _free_port()
+        self.url = f"http://127.0.0.1:{port}"
+        self._command = [sys.executable, "-m", "uvicorn", "video_edit_agent.web_api:app"]
+        self._command += ["--port", str(port)]
+        self._env = env
+        self._starts = 0
+        self._running: AbstractContextManager[None] | None = None
+
+    def start(self) -> None:
+        self._starts += 1
+        name = "web-api" if self._starts == 1 else f"web-api-{self._starts}"
+        running = _server(name, self._command, f"{self.url}/api/health", env=self._env)
+        running.__enter__()
+        self._running = running
+
+    def stop(self) -> None:
+        running, self._running = self._running, None
+        if running:
+            running.__exit__(None, None, None)
+
+
 @pytest.fixture
-def editor_url(ollama: FakeOllama, tmp_path: Path) -> Iterator[str]:
+def web_api(ollama: FakeOllama, tmp_path: Path) -> Iterator[WebApi]:
+    """A running service that has no projects yet."""
+    web_api = WebApi(
+        {
+            **os.environ,
+            "VIDEO_PROJECTS_DIR": str(tmp_path / "projects"),
+            "VISION_PROVIDER": "ollama",
+            "OLLAMA_BASE_URL": ollama.url,
+            "OLLAMA_REGISTRY_URL": ollama.url,
+            # The model is fake, so it needs none of the memory a real one would.
+            "OLLAMA_MIN_MEMORY_GB": "0.01",
+        }
+    )
+    web_api.start()
+    try:
+        yield web_api
+    finally:
+        web_api.stop()
+
+
+@pytest.fixture
+def editor_url(web_api: WebApi) -> Iterator[str]:
     """The address of a running editor that has no projects yet."""
-    api_port = _free_port()
-    api_url = f"http://127.0.0.1:{api_port}"
     web_port = _free_port()
     web_url = f"http://127.0.0.1:{web_port}"
-    api_env = {
-        **os.environ,
-        "VIDEO_PROJECTS_DIR": str(tmp_path / "projects"),
-        "VISION_PROVIDER": "ollama",
-        "OLLAMA_BASE_URL": ollama.url,
-        "OLLAMA_REGISTRY_URL": ollama.url,
-        # The model is fake, so it needs none of the memory a real one would.
-        "OLLAMA_MIN_MEMORY_GB": "0.01",
-    }
-    api_command = [sys.executable, "-m", "uvicorn", "video_edit_agent.web_api:app"]
-    api_command += ["--port", str(api_port)]
     web_command = ["node", "node_modules/vite/bin/vite.js", "--host", "127.0.0.1"]
     web_command += ["--port", str(web_port), "--strictPort"]
-    with (
-        _server("web-api", api_command, f"{api_url}/api/health", env=api_env),
-        _server(
-            "web", web_command, web_url, cwd=WEB_DIR, env={**os.environ, "WEB_API_URL": api_url}
-        ),
-    ):
+    web_env = {**os.environ, "WEB_API_URL": web_api.url}
+    with _server("web", web_command, web_url, cwd=WEB_DIR, env=web_env):
         yield web_url
 
 

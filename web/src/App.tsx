@@ -19,6 +19,8 @@ import { projectFileUrl } from "./projectFiles";
 import { ProjectLibrary } from "./ProjectLibrary";
 import { StoryPanel, useStories } from "./StoryPanel";
 import { tabTitle } from "./progress";
+import { EditorStopped, useEditorStopped } from "./editorStatus";
+import { WhileRunning } from "./StoppedBanner";
 import { checkSpace, uploadCheck, useSpaceCheck } from "./diskSpace";
 import { isActive, useExports } from "./exports";
 import { AiHelperMessage } from "./TroubleMessage";
@@ -509,7 +511,12 @@ export default function App() {
     let timer: number | undefined;
     const refresh = async () => {
       try {
-        const response = await fetch("/api/projects/" + projectId);
+        const response = await fetch("/api/projects/" + projectId).catch(() => null);
+        // A banner says so if the editor has stopped. This goes on once it is back.
+        if (!response || response.status >= 500) {
+          if (!cancelled) timer = window.setTimeout(refresh, 2500);
+          return;
+        }
         if (!response.ok) throw new Error("Could not read project status");
         const project = await response.json();
         // Load the film first: changing the status ends this polling effect.
@@ -599,6 +606,12 @@ export default function App() {
     saver?.change({ shape, story: savedStory, previous, clips: shots.length ? toEditClips(shots) : saver.opened.clips });
   }, [saver, shape, shots, savedStory, previous]);
 
+  const stopped = useEditorStopped(() => {
+    // A save that was sent before the editor stopped can still fail now, so try once more.
+    [saver, detailsSaver].forEach(item => item?.finish().catch(() => item.finish()).catch(() => undefined));
+    if (projectId && shots.length) refreshStories();
+  });
+
   // Where to put the focus after a link in Export has opened another step.
   const focusOn = useRef<string[]>([]);
   useEffect(() => {
@@ -634,6 +647,7 @@ export default function App() {
   ];
 
   return <div className={"app-shell" + (stage === "Edit" ? " editing" : "")}>
+    <EditorStopped.Provider value={stopped}><WhileRunning stopped={stopped}>
     <TopBar project={projectId && saver && detailsSaver ? { name: openName, film: saver, details: detailsSaver } : null} busy={busy} onShowProjects={showProjects} onNewProject={newProject} onReload={() => projectId && openProject(projectId, stage)}/>
 
     <main>
@@ -659,6 +673,7 @@ export default function App() {
       </div>
     </main>
     {showProjectLibrary && <ProjectLibrary projects={projects} onOpen={openProject} onRename={renameProject} onClose={() => setShowProjectLibrary(false)}/>}
+    </WhileRunning></EditorStopped.Provider>
     {notice && <div className={"toast " + (noticeIsError ? "toast-error" : "toast-info")} role={noticeIsError ? "alert" : "status"} aria-live={noticeIsError ? "assertive" : "polite"}>{noticeIsError ? <AlertCircle size={16}/> : <Check size={16}/>}{notice}<button onClick={()=>setNotice("")} aria-label="Dismiss notification"><X size={14}/></button></div>}
   </div>;
 }

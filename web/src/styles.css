@@ -336,3 +336,9 @@
   .tool-rail { grid-auto-flow: column; justify-content: start; }
   .tool-rail button { width: 70px; }
 }
+
+/* The editor's own service has stopped. */
+.stopped-banner { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 12px; padding: 12px 42px; background: #3a1f1d; color: #ffdcd7; }
+.stopped-banner svg { flex: none; }
+.stopped-banner p { margin: 0; font-size: 13px; line-height: 1.5; }
+.page-paused { opacity: .55; }

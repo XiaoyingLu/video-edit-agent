@@ -8,6 +8,12 @@ semantic-versioning history.
 
 ## Unreleased
 
+- The page says when the editor itself has stopped: "The editor has stopped. Open Docker and start it
+  again." The banner comes within about 10 seconds, also when nothing is being saved, and not for one
+  lost or slow answer or while a computer wakes up. Meanwhile nothing can be changed and the preview
+  pauses. Once the editor is back, the banner goes and the changes are saved, without a reload.
+  Closing the tab with changes that aren't saved asks first, now also if another tab changed the
+  film.
 - The editor says that something won't fit on the disk before anybody waits for it. Create refuses
   videos that clearly don't fit, before a project is made, and says how much space they need and how
   much is free. Export warns when a video may not fit, with the most it can take, and still makes it.

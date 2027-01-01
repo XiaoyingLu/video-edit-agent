@@ -158,6 +158,15 @@ export class FilmPlayer {
     this.report();
   }
 
+  /** Open the videos again that failed while the editor didn't answer. */
+  recover() {
+    const failed = this.slots.filter(slot => slot.video.error);
+    if (!failed.length || !this.film.stretches.length) return;
+    for (const slot of failed) slot.source = "";
+    this.goTo(this.time);
+    this.step();
+  }
+
   seek(time: number) {
     if (!this.film.stretches.length) return;
     this.goTo(Math.max(0, Math.min(this.film.seconds, time)));
