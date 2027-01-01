@@ -4,7 +4,7 @@ import json
 import shutil
 from pathlib import Path
 
-from ..atomic_io import write_json_atomic
+from ..atomic_io import read_json, write_json_atomic
 from ..media import MediaToolError
 from ..media_runner import run_ffmpeg
 
@@ -25,7 +25,7 @@ def extract_frame(video_path: Path, timestamp: float, destination: Path) -> bool
     timestamp_file = destination.with_suffix(".timestamp")
     if destination.is_file() and destination.stat().st_size > 0 and timestamp_file.is_file():
         try:
-            cached = json.loads(timestamp_file.read_text(encoding="utf-8"))
+            cached = read_json(timestamp_file)
         except (OSError, json.JSONDecodeError):
             cached = {}
         if (

@@ -13,7 +13,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from ..atomic_io import write_json_atomic
+from ..atomic_io import read_json, write_json_atomic
 from .scenes import FoundScene, build_scene
 from .schemas import (
     FailedVideo,
@@ -71,7 +71,7 @@ class SavedProgress:
         if not path.is_file():
             return cls(path, empty)
         try:
-            saved = json.loads(path.read_text(encoding="utf-8"))
+            saved = read_json(path)
         except (OSError, json.JSONDecodeError) as exc:
             raise ValueError(
                 f"Could not read understanding checkpoint {path}: {exc}. "
@@ -278,7 +278,7 @@ def finish_without_ai(root: Path, videos: Iterable[str], model: str) -> VideoUnd
 
 def _read(path: Path) -> dict[str, Any] | None:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return read_json(path)
     except FileNotFoundError:
         return None
 

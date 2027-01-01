@@ -9,12 +9,14 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from ..atomic_io import read_json
+
 
 def _load_fingerprint_index(path: Path | None) -> dict:
     if path is None or not path.is_file():
         return {}
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
+        value = read_json(path)
     except (OSError, ValueError):
         return {}
     return value if isinstance(value, dict) else {}
