@@ -70,15 +70,22 @@ jobs:
   browser:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each part runs every third test file. Together they run all of them.
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - name: Make a tiny film in a real browser
-        run: docker compose run --rm --build browser-test
+        run: |
+          tests=$(ls browser_tests/test_*.py | awk 'NR % 3 == ${{ matrix.part }} % 3')
+          docker compose run --rm --build --entrypoint python browser-test -m pytest -v $tests
       - name: Keep the screenshot and logs of a failure
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: browser-test-results
+          name: browser-test-results-${{ matrix.part }}
           path: browser-test-results
           if-no-files-found: ignore
 
