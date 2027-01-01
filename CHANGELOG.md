@@ -14,6 +14,7 @@ semantic-versioning history.
   pauses. Once the editor is back, the banner goes and the changes are saved, without a reload.
   Closing the tab with changes that aren't saved asks first, now also if another tab changed the
   film.
+- AI models that have just finished downloading are no longer offered again for a moment.
 - The editor says that something won't fit on the disk before anybody waits for it. Create refuses
   videos that clearly don't fit, before a project is made, and says how much space they need and how
   much is free. Export warns when a video may not fit, with the most it can take, and still makes it.
