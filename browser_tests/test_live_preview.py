@@ -216,3 +216,69 @@ def _screen_color(page: Page) -> str:
 
 def _expect_color(page: Page, color: str) -> None:
     page.wait_for_function(f"({LOOK})().color === '{color}'", timeout=10_000)
+
+
+def _go_to(page: Page, step: str) -> None:
+    page.get_by_role("navigation", name="Steps").get_by_role("button", name=step).click()
+
+
+def _expect_position(page: Page, seconds: float) -> None:
+    page.wait_for_function(
+        f"() => Math.abs(document.querySelector('.player-position').value - {seconds}) < 0.05",
+        timeout=5000,
+    )
+
+
+def test_each_step_keeps_its_place_in_the_film(
+    page: Page, make_footage: Callable[..., Path], open_edit: Callable[..., None]
+) -> None:
+    open_edit(make_footage("footage.mp4", ["red", "blue", "red"], seconds=3))
+    _select(page, 2)
+    _expect_position(page, 3)
+    _go_to(page, "Export")
+    _expect_position(page, 0)
+
+    # Leaving a step pauses the film there.
+    position = page.get_by_role("slider", name="Position in the film")
+    position.fill("3.5")
+    _play(page)
+    page.wait_for_function(
+        "() => Number(document.querySelector('.player-position').value) > 4", timeout=10_000
+    )
+    _go_to(page, "Create")
+    _go_to(page, "Export")
+    page.wait_for_function("() => document.querySelector('.player-position').value > 0")
+    left_at = _position(page)
+    assert 4 <= left_at < 5.5
+    _expect_color(page, "blue")
+    expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible()
+    page.wait_for_timeout(500)
+    assert _position(page) == left_at
+
+    # Edit has its own place, and the same Clip is still open.
+    _go_to(page, "Edit")
+    _expect_position(page, 3)
+    # Without the first Clip, the same footage is 3 seconds earlier in the film.
+    _select(page, 1)
+    page.get_by_role("button", name="Leave out").click()
+    expect(page.locator(".strip-clip")).to_have_count(2)
+    position.fill("4")
+    _go_to(page, "Export")
+    _expect_color(page, "blue")
+    _expect_position(page, left_at - 3)
+
+    # It plays on from there, to the end.
+    _play(page)
+    expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible(timeout=15_000)
+    _expect_position(page, 6)
+    _go_to(page, "Edit")
+    _expect_position(page, 4)
+
+    # Opening the project again starts at the beginning.
+    _go_to(page, "Export")
+    page.get_by_role("button", name="All projects").click()
+    page.locator("button", has_text="Tiny film").last.click()
+    expect(page.get_by_role("button", name="Clips", exact=True)).to_be_visible()
+    _expect_position(page, 0)
+    _go_to(page, "Export")
+    _expect_position(page, 0)

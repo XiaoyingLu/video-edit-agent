@@ -4,7 +4,7 @@ import { ClipsTool } from "./ClipsTool";
 import { ClipStrip } from "./ClipStrip";
 import { filmShots, splitShot, trimShot, type Shot } from "./edits";
 import type { Film } from "./film";
-import { FilmPreview, type FilmPreviewHandle } from "./FilmPreview";
+import { FilmPreview, type FilmPlace, type FilmPreviewHandle } from "./FilmPreview";
 import type { PreviewCopies } from "./previewCopies";
 import { moveInFilm } from "./story";
 import { StoryTool, type StoryDetails } from "./StoryTool";
@@ -25,6 +25,8 @@ type Props = {
   copies: PreviewCopies;
   volume: number;
   onVolume: (volume: number) => void;
+  /** Where the preview was left, if Edit was open before. */
+  place: FilmPlace;
   onPlaying: (playing: boolean) => void;
   active: number;
   onActive: (id: number) => void;
@@ -36,7 +38,7 @@ type Props = {
 };
 
 /** One tool at a time beside a large preview, with the film's Clips in a strip below. */
-export function EditWorkspace({ tool, onTool, story, shots, scenes, film, shape, urlOf, copies, volume, onVolume, onPlaying, active, onActive, onChange, onDescribeAgain, onAnnounce, onExport }: Props) {
+export function EditWorkspace({ tool, onTool, story, shots, scenes, film, shape, urlOf, copies, volume, onVolume, place, onPlaying, active, onActive, onChange, onDescribeAgain, onAnnounce, onExport }: Props) {
   const preview = useRef<FilmPreviewHandle>(null);
   const panel = useRef<HTMLElement>(null);
   const inFilm = filmShots(shots);
@@ -50,7 +52,11 @@ export function EditWorkspace({ tool, onTool, story, shots, scenes, film, shape,
   });
 
   // A story can change which Clip is open too, so the preview follows the open Clip.
-  useEffect(() => { if (open) preview.current?.showClip(open.id); }, [open?.id]);
+  const shown = useRef(open?.id);
+  useEffect(() => {
+    if (open && open.id !== shown.current) preview.current?.showClip(open.id);
+    shown.current = open?.id;
+  }, [open?.id]);
 
   const select = (id: number) => {
     onActive(id);
@@ -108,7 +114,7 @@ export function EditWorkspace({ tool, onTool, story, shots, scenes, film, shape,
         onTransition={changeTransition}
         onPutBack={id => include(id, true, id)}/>}
       <section className="preview-panel">
-        <FilmPreview ref={preview} film={film} shape={shape} urlOf={urlOf} copies={copies} volume={volume} onVolume={onVolume} startOn={open?.id} onPlaying={onPlaying}/>
+        <FilmPreview ref={preview} film={film} shape={shape} urlOf={urlOf} copies={copies} volume={volume} onVolume={onVolume} place={place} startOn={open?.id} onPlaying={onPlaying}/>
         <div className="preview-foot"><button className="primary-button" onClick={onExport}>Preview film <ArrowRight size={16}/></button></div>
       </section>
     </div>

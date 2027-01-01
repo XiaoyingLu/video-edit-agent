@@ -2,7 +2,7 @@ import { forwardRef, useContext, useEffect, useImperativeHandle, useRef, useStat
 import { Film as FilmIcon, Maximize2, Minimize2, Pause, Play, Volume2, VolumeX } from "lucide-react";
 import { formatTime } from "./edits";
 import { EditorStopped } from "./editorStatus";
-import { clipPlace, shapeRatio, type Film } from "./film";
+import { clipPlace, followEdit, shapeRatio, type Film } from "./film";
 import { FilmPlayer, type PlayerState } from "./filmPlayer";
 import type { CopyState, PreviewCopies } from "./previewCopies";
 
@@ -16,7 +16,9 @@ type Props = {
   copies: PreviewCopies;
   volume: number;
   onVolume: (volume: number) => void;
-  /** The Clip to start on. Without one, the film starts at its beginning. */
+  /** Where the person was when this preview was last on the page. It starts there, and notes where it is left. */
+  place?: FilmPlace;
+  /** Without such a place, the Clip to start on. Without one, the film starts at its beginning. */
   startOn?: number;
   /** What it plays. */
   name?: "Film" | "Scene";
@@ -24,6 +26,9 @@ type Props = {
   onWatching?: (watching: boolean) => void;
   onPlaying?: (playing: boolean) => void;
 };
+
+/** Empty until the preview has been left. */
+export type FilmPlace = { current: { film: Film; time: number } | null };
 
 export type FilmPreviewHandle = {
   /** Go to where a Clip is first alone on screen. */
@@ -40,7 +45,7 @@ const stuckMessage = (copy: CopyState | undefined) => "This browser can't play t
   : "It will still be in the exported film.");
 
 /** The whole film, played live. */
-export const FilmPreview = forwardRef<FilmPreviewHandle, Props>(({ film, shape, urlOf, copies, volume, onVolume, startOn, name = "Film", onWatching, onPlaying }, ref) => {
+export const FilmPreview = forwardRef<FilmPreviewHandle, Props>(({ film, shape, urlOf, copies, volume, onVolume, place, startOn, name = "Film", onWatching, onPlaying }, ref) => {
   const box = useRef<HTMLDivElement>(null);
   const first = useRef<HTMLVideoElement>(null);
   const second = useRef<HTMLVideoElement>(null);
@@ -63,6 +68,8 @@ export const FilmPreview = forwardRef<FilmPreviewHandle, Props>(({ film, shape, 
 
   const latestUrlOf = useRef(urlOf);
   latestUrlOf.current = urlOf;
+  const latestPlace = useRef(place);
+  latestPlace.current = place;
   useEffect(() => {
     const created = new FilmPlayer([first.current!, second.current!], source => latestUrlOf.current(source), setState);
     player.current = created;
@@ -70,6 +77,7 @@ export const FilmPreview = forwardRef<FilmPreviewHandle, Props>(({ film, shape, 
     document.addEventListener("fullscreenchange", followFullScreen);
     return () => {
       document.removeEventListener("fullscreenchange", followFullScreen);
+      if (latestPlace.current) latestPlace.current.current = created.whereabouts;
       created.destroy();
     };
   }, []);
@@ -93,7 +101,12 @@ export const FilmPreview = forwardRef<FilmPreviewHandle, Props>(({ film, shape, 
     onPlaying?.(state.playing);
     return () => onPlaying?.(false);
   }, [state.playing]);
-  useEffect(() => { if (startOn !== undefined) showClip(startOn); }, []);
+  useEffect(() => {
+    const left = place?.current;
+    // The film can have changed meanwhile.
+    if (left) player.current?.seek(followEdit(left.film, film, left.time));
+    else if (startOn !== undefined) showClip(startOn);
+  }, []);
 
   const awaited = copies.awaited.length;
   const empty = film.stretches.length === 0;

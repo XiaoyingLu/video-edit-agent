@@ -12,7 +12,7 @@ import { planFilm } from "./film";
 import { EditWorkspace, type Tool } from "./EditWorkspace";
 import { ExportList } from "./ExportList";
 import { ExportPage, type ExportSettings, type FilmPart } from "./ExportPage";
-import { FilmPreview } from "./FilmPreview";
+import { FilmPreview, type FilmPlace } from "./FilmPreview";
 import { shortFilmNote, type AcceptedStory } from "./story";
 import { usePreviewCopies } from "./previewCopies";
 import { projectFileUrl } from "./projectFiles";
@@ -70,6 +70,8 @@ export default function App() {
   const [saver, setSaver] = useState<EditSaver | null>(null);
   const shownSaver = useRef(saver);
   shownSaver.current = saver;
+  // Where the film was left in each step. Another project or draft starts afresh.
+  const places = useMemo<Record<"Edit" | "Export", FilmPlace>>(() => ({ Edit: { current: null }, Export: { current: null } }), [saver, draftsOpened]);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   // A project is being made, or its footage is being added.
   const [busy, setBusy] = useState(false);
@@ -629,6 +631,7 @@ export default function App() {
   const placeInFilm = (clipId: string) => shots.filter(shot => shot.selected).findIndex(shot => String(shot.id) === clipId) + 1;
   const goToClip = (clipId: string) => {
     setActive(Number(clipId));
+    places.Edit.current = null;  // Show that Clip instead.
     changePart("clips");
   };
 
@@ -663,12 +666,12 @@ export default function App() {
           {waiting && projectId
             ? <WaitingForDraft key={projectId} projectId={projectId} progress={firstDraft ? <DraftStatus draft={firstDraft} models={neededModels} busy={changingDraft} onOpen={openFirstDraft} onRetry={retryFirstDraft} onSimpleDraft={makeSimpleDraft}/> : analysisState} isRead={firstDraft?.status === "running" || firstDraft?.status === "ready"} description={details.brief} onDescription={brief => changeDetails({ brief })} scenes={foundScenes} watched={watched} onWatch={setWatchedId} film={watchedFilm} shape={shape} urlOf={mediaUrl} copies={copies} volume={previewVolume} onVolume={setPreviewVolume} onWatching={watching => { watchingScene.current = watching; }}/>
             : analysisState}
-          {shots.length > 0 && <EditWorkspace key={projectId + "/" + draftsOpened} tool={tool} onTool={setTool} story={{ description: details.brief, onChangeDescription: () => setStage("Create"), drafts: storyDrafts, story, onEdit: setSavedStory }} shots={shots} scenes={scenes} film={film} shape={shape} urlOf={mediaUrl} copies={copies} volume={previewVolume} onVolume={setPreviewVolume} onPlaying={playing => { playingFilm.current = playing; }} active={active} onActive={setActive} onChange={recut} onDescribeAgain={analysisStatus === "completed" && !startingAnalysis ? startAnalysis : undefined} onAnnounce={message => announce(message, false)} onExport={() => setStage("Export")}/>}
+          {shots.length > 0 && <EditWorkspace key={projectId + "/" + draftsOpened} tool={tool} onTool={setTool} story={{ description: details.brief, onChangeDescription: () => setStage("Create"), drafts: storyDrafts, story, onEdit: setSavedStory }} shots={shots} scenes={scenes} film={film} shape={shape} urlOf={mediaUrl} copies={copies} volume={previewVolume} onVolume={setPreviewVolume} place={places.Edit} onPlaying={playing => { playingFilm.current = playing; }} active={active} onActive={setActive} onChange={recut} onDescribeAgain={analysisStatus === "completed" && !startingAnalysis ? startAnalysis : undefined} onAnnounce={message => announce(message, false)} onExport={() => setStage("Export")}/>}
         </>}
 
         {stage === "Export" && <ExportPage name={openName} film={film} shots={shots} shape={shape} onShape={setShape} onChangePart={changePart} settings={exportSettings} onSettings={setExportSettings} starting={startingExport} littleSpace={littleSpace} onExport={() => exportVideo(exportSettings)}
           videos={projectId && <ExportList projectId={projectId} exports={exports} placeOf={placeInFilm} onGoToClip={goToClip} onCancel={stopExport} onTryAgain={film.stretches.length && !startingExport ? ({ resolution, frame_rate }) => exportVideo({ resolution, frameRate: frame_rate }) : undefined}/>}
-          preview={<FilmPreview key={projectId} film={film} shape={shape} urlOf={mediaUrl} copies={copies} volume={previewVolume} onVolume={setPreviewVolume}/>}/>}
+          preview={<FilmPreview key={projectId} film={film} shape={shape} urlOf={mediaUrl} copies={copies} volume={previewVolume} onVolume={setPreviewVolume} place={places.Export}/>}/>}
         <footer className="page-footer"><span>Made for the moments that matter.</span><span>FRAME <span className="footer-dot">●</span> AI VIDEO EDITOR</span></footer>
       </div>
     </main>
