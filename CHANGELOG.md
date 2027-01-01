@@ -8,6 +8,8 @@ semantic-versioning history.
 
 ## Unreleased
 
+- The editor starts again by itself when Docker does, unless you stopped it. Unfinished work then
+  continues. To use this, run `docker compose up -d --build web-api web` once.
 - The film keeps its place when you switch between Create, Edit and Export. It pauses when you leave a step,
   and is at the same moment when you come back.
 - The time left of an analysis no longer counts a Scene that has just been described.
