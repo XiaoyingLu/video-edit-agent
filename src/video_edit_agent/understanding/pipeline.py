@@ -314,7 +314,6 @@ class _SceneDescriber:
         self._root, self._analyzer, self._progress = root, analyzer, progress
         self._samples_per_scene, self._report = samples_per_scene, report
         self._readiness = readiness
-        self.durations: list[float] = []
 
     def describe(self, scene: FoundScene) -> tuple[VideoScene, dict[str, Any]] | None:
         """Return the described Scene, and what to report about it.
@@ -377,7 +376,6 @@ class _SceneDescriber:
                     return None
                 raise
             elapsed = time.perf_counter() - description_started
-            self.durations.append(elapsed)
             observations = [
                 FrameObservation(
                     timestamp_seconds=picture["timestamp_seconds"], frame_path=name, **seen
@@ -512,6 +510,8 @@ def understand_folder(
     # Scenes that can't be described until the model works again.
     waiting: list[FoundScene] = []
     readiness = _Readiness(check_model)
+    # How long the model took for each of the Scenes described now.
+    durations: list[float] = []
     share_done = 0.0
 
     def report(event: str, **details: Any) -> None:
@@ -519,6 +519,7 @@ def understand_folder(
         nonlocal share_done
         if progress_callback is None:
             return
+        took = list(durations)  # Before counting, because a Scene can be done meanwhile.
         total, done = len(again) + finder.handed_over, len(described)
         searched, is_finding = finder.searched, finder.is_finding
         # The rest of the footage probably has as many Scenes as what was searched.
@@ -526,14 +527,13 @@ def understand_folder(
         described_share = done / expected if expected else 1 - float(is_finding)
         share = _FINDING_SHARE * searched + (1 - _FINDING_SHARE) * described_share
         share_done = max(share_done, min(share, 1))
-        durations = describer.durations
         seconds_left = None
         if done == total and not is_finding:
             seconds_left = 0.0
         elif readiness.error is not None:
             pass  # Nobody knows when the model will work again.
-        elif len(durations) >= 2 and (not is_finding or searched >= _ENOUGH_SEARCHED):
-            seconds_left = sum(durations) / len(durations) * (expected - done)
+        elif len(took) >= 2 and (not is_finding or searched >= _ENOUGH_SEARCHED):
+            seconds_left = sum(took) / len(took) * (expected - done)
         counts: dict[str, Any] = {
             "completed_scenes": done,
             "total_scenes": total,
@@ -564,6 +564,9 @@ def understand_folder(
         if result is None:
             return False
         described[scene], outcome = result
+        # Only now, so that the time left never counts a Scene that is done.
+        if outcome["elapsed_seconds"]:
+            durations.append(outcome["elapsed_seconds"])
         report("scene_completed", **outcome)
         return True
 

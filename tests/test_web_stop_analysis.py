@@ -14,6 +14,7 @@ from test_web_jobs import footage as two_scenes  # noqa: F401
 from test_web_overlapped_analysis import SlowFinder, _add_urgent_job, _is_done, _so_far, _wait
 
 from video_edit_agent import web_api
+from video_edit_agent.understanding import pipeline
 
 
 def _status(footage: Footage) -> str:
@@ -158,3 +159,39 @@ def test_the_progress_never_goes_back_and_the_time_left_needs_an_example(
     left = [p["seconds_left"] for p in seen if p["event"] == "scene_completed"]
     assert 0.3 < left[-2] < 3  # One Scene of 0.4 seconds, on a computer that can be slow.
     assert left[-1] == 0
+
+
+def test_the_time_left_never_counts_a_scene_that_was_just_described(footage, monkeypatch) -> None:
+    finder = SlowFinder(footage, monkeypatch)
+    footage.scenes = {"a.mp4": [(0, 3), (3, 6)], "b.mp4": [(0, 6)]}
+    footage.add("a.mp4", "b.mp4")
+    seen: list[dict] = []
+    original, observation = web_api._update_project, pipeline.FrameObservation
+
+    def watch(path, change):
+        project = original(path, change)
+        seen.append(project["analysis_progress"])
+        return project
+
+    def second_video() -> list[dict]:
+        starts = [progress for progress in seen if progress["event"] == "scene_detection_started"]
+        return starts[1:]
+
+    def observe(**details):
+        """Go on to the second video just after its second Scene was described."""
+        if len(footage.described) == 2 and not second_video():
+            finder.go_on()
+            _wait(lambda: bool(second_video()))
+        return observation(**details)
+
+    monkeypatch.setattr(web_api, "_update_project", watch)
+    monkeypatch.setattr(pipeline, "FrameObservation", observe)
+    assert footage.client.post(f"{footage.url}/analyze").status_code == 202
+    finder.go_on(2)
+    _wait(lambda: bool(second_video()))
+    finder.go_on(2)
+    _wait(lambda: _is_done(footage))
+
+    assert _status(footage) == "completed"
+    assert second_video()[0]["completed_scenes"] == 1
+    assert second_video()[0]["seconds_left"] is None  # One finished Scene isn't enough to tell.

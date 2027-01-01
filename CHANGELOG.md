@@ -8,6 +8,7 @@ semantic-versioning history.
 
 ## Unreleased
 
+- The time left of an analysis no longer counts a Scene that has just been described.
 - On a Mac, an analysis, save or export no longer fails with "Unterminated string" when Docker's shared
   folder returns a file cut short. The file is read again.
 - The page says when the editor itself has stopped: "The editor has stopped. Open Docker and start it
