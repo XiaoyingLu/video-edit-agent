@@ -7,7 +7,7 @@ The React + TypeScript frontend for the local-first Video Edit Agent. The Create
 From the repository root:
 
 ```bash
-docker compose up --build web-api web
+docker compose up -d --build web-api web
 ```
 
 Open http://localhost:5173. The API is also available at http://localhost:8000/api/health.
@@ -24,7 +24,7 @@ If Ollama isn't running or is too old, Create says so until it is fixed. You can
 
 Create a project and upload your footage. Use **All projects** in the top bar to reopen or rename an existing project, and **New project** to start another. The finished analysis and your saved film are restored from that project folder. Go back to Create to change the open project's details. Analysis starts automatically as soon as the upload completes; Edit shows its progress, and the first draft when it finishes. If analysis fails, you can retry it there. A saved film stays open meanwhile, using the last analysis that finished, so you can keep editing and exporting it. The first run can take several minutes depending on video length and hardware. Finished Scenes are saved as it goes, so interrupted runs can resume. Changes to the film, including its aspect ratio, save by themselves in `edit.json` in the project folder, and the top bar says when they are saved. If the same project was changed in another tab, the editor asks you to reload it instead of overwriting the newer version. In Export, choose a resolution, aspect ratio and frame rate, then export the included clips, with their transitions, into a new MP4 under the project's `exports/` directory. Exports run on the server, one at a time, so you can keep editing or close the tab, and an export starts again by itself after a restart. Analysis pauses meanwhile and continues by itself. Finished videos stay in Export to download; original source videos remain unchanged.
 
-To stop the services, press Ctrl+C or run `docker compose down`.
+The editor starts again by itself when Docker does, and continues unfinished work. To stop it, run `docker compose stop`. It then stays stopped until you start it again.
 
 ## Run the frontend alone
 
